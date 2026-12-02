@@ -124,6 +124,10 @@ class PluginTestCase(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Fixture writes do not depend on the workstation's Calibre process.
+        self.enterContext(
+            mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
+        )
         self.scratch = build_scratch(self.tmp / "lib")
         if self.CLEAR_SCRATCH:
             clear_scratch(self.scratch)
@@ -164,12 +168,16 @@ class PluginTestCase(unittest.TestCase):
     ) -> tuple[int, str, str]:
         out_buf = io.StringIO()
         err_buf = io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = run_plugin_verb(
-                self.manifest(plugin_name),
-                self.make_context(
-                    apply=apply, capabilities=capabilities, plugin_name=plugin_name
-                ),
-                argv,
-            )
+        with (
+            PluginContext(
+                plugin_name=plugin_name or self.PLUGIN_NAME,
+                capabilities=capabilities,
+                db_path=str(self.scratch),
+                dry_run=not apply,
+                backup_dir=str(self.backup_dir) if apply else None,
+            ) as ctx,
+            contextlib.redirect_stdout(out_buf),
+            contextlib.redirect_stderr(err_buf),
+        ):
+            code = run_plugin_verb(self.manifest(plugin_name), ctx, argv)
         return code, out_buf.getvalue(), err_buf.getvalue()

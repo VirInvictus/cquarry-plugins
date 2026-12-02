@@ -346,9 +346,12 @@ class TestVerbs(PluginTestCase):
         self.assertEqual(code, 0)
         cfg = self._context().load_config()
         self.assertNotIn("shaCache", cfg)
-        cache_path = self._context().config_path().parent / "sha_cache.json"
+        cache_path = self._context().cache_dir() / "sha_cache.json"
         cache_data = json.loads(cache_path.read_text(encoding="utf-8"))
         self.assertIn(str(self.scratch.resolve()), cache_data)
+        self.assertFalse(
+            (self._context().config_path().parent / "sha_cache.json").exists()
+        )
 
     def test_exempt_remove_author_when_book_exemptions_exist(self) -> None:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -367,10 +370,78 @@ class TestVerbs(PluginTestCase):
             )
         self.assertEqual(code, 0)
         lib_cfg = self._context().load_config()["libraries"][
-            str(self.scratch.resolve())
+            self._context().library_key()
         ]
         self.assertEqual(lib_cfg["bookExemptions"], [[1, 2]])
         self.assertEqual(lib_cfg["authorExemptions"], [])
+
+    def test_binary_search_reuses_hashes_from_legacy_cache(self) -> None:
+        self._seed([("Book One", ["Author"], None), ("Book Two", ["Other"], None)])
+        entries = {}
+        with db_connect(self.scratch) as conn:
+            for bid, folder in conn.execute("SELECT id, path FROM books"):
+                conn.execute(
+                    "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, 'EPUB', 4, 'E')",
+                    (bid,),
+                )
+                epub = self.scratch.parent / folder / "E.epub"
+                epub.parent.mkdir()
+                epub.write_bytes(b"same")
+                entries[f"{bid}:EPUB"] = {
+                    "path": str(epub),
+                    "size": 4,
+                    "mtime": epub.stat().st_mtime,
+                    "sha": "legacy-cache-hit",
+                }
+        ctx = self._context()
+        legacy = ctx.config_path().with_name("sha_cache.json")
+        legacy_data = {str(self.scratch.resolve()): entries}
+        legacy.write_text(json.dumps(legacy_data), encoding="utf-8")
+
+        code, out = self._search(["search", "--type", "binary"])
+        self.assertEqual(code, 0)
+        self.assertIn("1 group(s)", out)
+        migrated = ctx.cache_dir() / "sha_cache.json"
+        self.assertEqual(json.loads(migrated.read_text()), legacy_data)
+        self.assertEqual(json.loads(legacy.read_text()), legacy_data)
+
+    def test_legacy_exemptions_follow_uuid_after_edit(self) -> None:
+        self._seed([("Same Title", ["Author"], None)] * 2)
+        with db_connect(self.scratch) as conn:
+            conn.execute("CREATE TABLE library_id (uuid TEXT)")
+            conn.execute("INSERT INTO library_id VALUES ('stable-library')")
+            ids = [row[0] for row in conn.execute("SELECT id FROM books ORDER BY id")]
+        ctx = self._context()
+        legacy = str(self.scratch.resolve())
+        ctx.save_config({"libraries": {legacy: {"bookExemptions": [ids]}}})
+
+        code, out = self._search(["search"])
+        self.assertEqual(code, 0)
+        self.assertIn("0 group(s)", out)
+        self.assertEqual(set(ctx.load_config()["libraries"]), {legacy})
+        code, out, err = self.run_verb(["exempt", "--remove", "0"])
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(
+            ctx.load_config()["libraries"]["stable-library"]["bookExemptions"], []
+        )
+        self.assertIn("1 group(s)", self._search(["search"])[1])
+
+    def test_search_exports_cross_library_report_and_guards_both_databases(
+        self,
+    ) -> None:
+        against = build_scratch(self.tmp / "against")
+        report = self.tmp / "report.json"
+        argv = ["search", "--against", str(against), "--format", "json", "--output"]
+        code, out, err = self.run_verb([*argv, str(report)])
+        self.assertEqual((code, out, err), (0, "", ""))
+        self.assertIn("matches", json.loads(report.read_text()))
+        for db_path in (self.scratch, against):
+            with self.subTest(db_path=db_path):
+                original = db_path.read_bytes()
+                code, out, err = self.run_verb([*argv, str(db_path)])
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("refusing to write", err)
+                self.assertEqual(db_path.read_bytes(), original)
 
     def test_cross_library_skips_local_scan_respects_options_and_json(self) -> None:
         self._seed(
@@ -450,7 +521,7 @@ class TestVerbs(PluginTestCase):
         report, manifest, _digest = verify(PLUGIN_DIR)
         self.assertTrue(report.ok, report.lines)
         self.assertEqual(manifest.name, "find_duplicates")
-        self.assertEqual(manifest.api_version, 3)
+        self.assertEqual(manifest.api_version, 4)
         self.assertTrue(
             any(
                 "probe 'search --type identifier' exited 0" in line

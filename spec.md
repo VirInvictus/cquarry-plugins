@@ -24,7 +24,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `schema` | Manifest schema version; the host refuses values it does not know, fail-closed. |
 | `name` | Plugin name; must equal the directory name. Unique across a source. |
 | `version` | The plugin's own SemVer, independent of this repository's VERSION. |
-| `api_version` | The host plugin-API contract the plugin targets (integer). |
+| `api_version` | The host plugin-API contract the plugin targets (integer). All three ports target 4. |
 | `license` | SPDX expression; `GPL-3.0-only` for every plugin in this repo. |
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
 | `entry` | `module:function` registration hook the host imports and calls. |
@@ -38,13 +38,27 @@ defaulted:
 - `requires.cquarry`: the minimum supported cquarry engine. The host judges
   this against the engine the process actually imported (its `__version__`),
   never against distribution metadata, which can lag a checkout.
-- `requires.calibrequarry`: the minimum supported host.
+- `requires.calibrequarry`: the minimum supported host. API 4 in this
+  repository requires CalibreQuarry 3.101.0 or newer.
 
 All three version gates (`schema`/`api_version` plus the two floors) are
 checked by the host at install, update, and load, naming the version found,
 the floor required, and the fix. In this repository, the floors are declared
 honestly and re-pinned when the releases they name actually cut; the lint
-suite validates structure, not specific values.
+suite validates manifest structure and that the API 4 host floor is compatible.
+
+### API 4 storage and report behavior
+
+Persistent exemptions and exclusions use the host library key (UUID first,
+path hash for libraries without a UUID). Reads fall back to the old resolved
+database path when the host key is absent. Editing that entry saves it under
+the host key. The binary hash cache and the ten newest distinct EPUB search
+patterns live in the per-plugin cache directory.
+
+Report files use the host's guarded output API. The pager is opt-in for text
+written to stdout. Interactive progress stays out of JSON reports.
+Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
+requires the host's usual apply and backup rails.
 
 ### Source discovery
 

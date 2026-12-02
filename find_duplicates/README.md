@@ -25,7 +25,7 @@ uses the library database's namespaced preferences.
 
 ## Status
 
-Implemented (Phase 2 complete, updated in v0.6.0). Read verbs: `search` (the
+Implemented (Phase 2 complete, updated in v0.7.0). Read verbs: `search` (the
 three search types with the per-field matcher ladder carried verbatim, accepting
 `--type isbn` as an alias for `identifier`; groups render as text or
 `--format json` in upstream's export shape), `exempt` (`--books`/`--authors`
@@ -34,17 +34,22 @@ record not-duplicate sets per library in this plugin's config,
 `--format text|json`), `variations` (the field clusters per matcher, with
 `--format text|json`), and cross-library comparison via `search --against
 /path/to/other/metadata.db` (report-only, no exemptions, upstream's rule;
-honors `--format json`). Action verbs, dry-run by default (`--dry-run`
+honors `--format json`). Use `--output PATH` to save a search report or
+`--page` for interactive text. Exemptions follow the library UUID when present,
+with a fallback to existing path-keyed settings. The binary SHA cache is
+stored in the host cache directory. Action verbs, dry-run by default (`--dry-run`
 overrides `--apply`) and `--apply` behind the host's gates and mandatory
 out-of-tree backup rail: `merge --keeper ID --ids ID,ID [--fields ...]
-[--format text|json]` (calibre's merge: formats copied into the keeper, chosen
+[--trash] [--format text|json]` (calibre's merge: formats copied into the keeper, chosen
 fields fill/union, absorbed rows removed; a conflicting identifier is
 reviewer-visible and never overwritten), `remove-duplicate-formats (--ids ID,...
 | --search QUERY) [--format FMT] [--output-format text|json]` (keep the
 earliest-mtime copy of each byte-identical format), `delete (--ids ID,... |
---search QUERY) [--format text|json]` (upstream's Delete key), and
+--search QUERY) [--trash] [--format text|json]` (upstream's Delete key), and
 `rename --kind --from --to [--format text|json]` (the entity rename behind the
-variations report).
+variations report). By default, merge and delete remove database rows only.
+Pass `--trash` with `--apply` to move removed book directories to Calibre's
+recoverable `.caltrash`.
 
 ## Locking note (`cquarry >= 1.29.9`)
 

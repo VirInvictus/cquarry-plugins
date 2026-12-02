@@ -4,16 +4,16 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.5.0"
-api_version = 3
+version = "0.6.0"
+api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
 entry = "plugin:register"
 description = "Find duplicate books across the matcher ladder (identical/similar/soundex/fuzzy), byte-identical formats, and identifiers, with group reports and gated merge actions (a 1:1 port of kiwidude68's Find Duplicates)."
 
 [requires]
-cquarry = ">=1.32.0"       # get_entities, get_library_uuid, snapshot-leash lock behavior
-calibrequarry = ">=3.98.1" # WriteGate.apply mandatory backup_dir rail
+cquarry = ">=1.32.0"        # get_entities, get_library_uuid, snapshot-leash lock behavior
+calibrequarry = ">=3.101.0" # api_version 4: cache_dir, library_key, open_output, progress, page, plan_remove_book trash
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"

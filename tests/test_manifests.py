@@ -77,6 +77,14 @@ class TestManifestContract(unittest.TestCase):
                 self.assertRegex(requires["cquarry"], FLOOR_RE)
                 self.assertRegex(requires["calibrequarry"], FLOOR_RE)
 
+    def test_ports_target_api_v4_with_compatible_host_floor(self) -> None:
+        for plugin_dir in PLUGIN_DIRS:
+            manifest = _load_manifest(plugin_dir)
+            with self.subTest(plugin=plugin_dir):
+                self.assertEqual(manifest["api_version"], 4)
+                floor = manifest["requires"]["calibrequarry"].removeprefix(">=")
+                self.assertGreaterEqual(tuple(map(int, floor.split("."))), (3, 101, 0))
+
     def test_upstream_provenance(self) -> None:
         for plugin_dir in PLUGIN_DIRS:
             manifest = _load_manifest(plugin_dir)

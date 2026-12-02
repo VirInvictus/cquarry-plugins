@@ -1,5 +1,27 @@
 # Patchnotes
 
+## v0.7.0
+
+Released 2026-12-02. Resolves issues #7 and #9
+(`extract_isbn` 0.4.0, `find_duplicates` 0.6.0, `quality_check` 0.7.0).
+
+- All three manifests now target plugin API 4 and require CalibreQuarry
+  3.101.0 or newer. The cquarry engine floor stays at 1.32.0.
+- Find Duplicates stores the binary hash cache in the host cache directory
+  and reuses existing hashes from the old location. Find Duplicates exemptions
+  and Quality Check exclusions follow the library UUID when available.
+  Existing path-keyed settings are read as a fallback and migrate on edit.
+- Find Duplicates `delete --trash` and `merge --trash` move removed book
+  directories to Calibre's `.caltrash` on apply. Merge keeps the formats
+  copied into the surviving book. Without the flag, removal affects rows only.
+- ISBN scans, duplicate searches, and Quality Check audit and EPUB searches
+  support guarded `--output PATH` exports, opt-in `--page` for text, and
+  host progress on interactive scans. JSON reports keep their existing shape.
+- `quality_check search-epub --history` lists up to ten distinct patterns,
+  newest first, from the host cache. `fix_normalize_fields` normalizes title
+  and writable text custom columns through the host. Custom series wait for
+  a setter that preserves their indices.
+
 ## v0.6.0
 
 Released 2026-12-02. Resolves issue #6 and the in-repo items of issue #5

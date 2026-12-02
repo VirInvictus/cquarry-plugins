@@ -34,7 +34,7 @@ import from here. No GPL bytes enter the MIT repos.**
   to route around the host's seams.
 - Floors (`requires.cquarry`, `requires.calibrequarry`) are re-pinned in the
   same commit that starts using the newer surface. The lint suite validates
-  structure, never values.
+  structure and that the API 4 host floor is compatible.
 - stdlib-only: no third-party dependencies. The plugins load into the host
   without pip.
 

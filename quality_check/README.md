@@ -25,7 +25,7 @@ upstream's own warning (never run against the calibre library itself).
 
 ## Status
 
-Implemented (Phase 3 complete, updated in v0.6.0). Verbs:
+Implemented (Phase 3 complete, updated in v0.7.0). Verbs:
 
 - `check [--family all|metadata|missing|covers|mobi|epub] [--ids ID,... | --search QUERY] [--max-tags N] [--initials-mode A.B.] [--cover-mode no-cover|size|dimensions|aspect] [--format text|json]`:
   runs the full check battery (19 metadata checks including language-aware
@@ -38,16 +38,22 @@ Implemented (Phase 3 complete, updated in v0.6.0). Verbs:
   (alias `fix_author_ascii`), `fix_author_sort`, `fix_title_sort`,
   `check_fix_book_size`, `fix_mobi_asin` (atomic stdlib EXTH 113/504/501
   updater plus stored-size refresh), `fix_normalize_fields` (NFC normalization
-  across writable fields, including `title` and text custom columns on
-  `calibrequarry >= 3.101.0` and reporting them as deferred on older `3.98.1`
-  hosts), and `check_fix_book_paths` (path drift check; apply requires host
+  across writable fields, including `title` and text custom columns.
+  Custom series are reported as deferred to preserve their index), and `check_fix_book_paths` (path drift check; apply requires host
   `PlanGate.plan_update_path`).
   `fix_normalize_notes` stays deferred awaiting a host notes writer;
   `cleanup_opf_files` stays declined per upstream's warning.
 - `search-epub --pattern REGEX [--scope html,plaintext,css,opf,ncx,zip] [--ignore-case|--case-sensitive] [--all-matches] [--exclude-matches] [--ids ID,... | --search QUERY] [--format text|json]`:
   saved-regex content and archive-entry search with 25-character context.
+  `search-epub --history` lists up to ten distinct recent search patterns,
+  newest first.
 - `exclude --list [--check KEY] | --check KEY --add ID | --check KEY --remove ID [--format text|json]`:
   per-library check exclusions (missing-data checks are non-excludable).
+  Exclusions follow the library UUID when available, with a fallback to
+  existing path-keyed settings.
+
+`check` and `search-epub` support `--output PATH` for a guarded export or
+`--page` for interactive text.
 
 ## Locking note (`cquarry >= 1.29.9`)
 

@@ -17,36 +17,35 @@ plugins depend on the host's plugin API; the host depends on nothing here.
 ## Status
 
 All three proof-of-concept ports are implemented, tested, and verified against
-the CalibreQuarry host (`calibrequarry >= 3.98.1`, `cquarry >= 1.32.0`),
+the CalibreQuarry host (`calibrequarry >= 3.101.0`, `cquarry >= 1.32.0`),
 pure stdlib with zero third-party dependencies:
 
-- **extract_isbn** (`0.3.0`): scans EPUB spine windows, PDF page windows
+- **extract_isbn** (`0.4.0`): scans EPUB spine windows, PDF page windows
   (via poppler), and TXT files for printed ISBNs and adopts non-conflicting
   values through the host's WriteGate (`scan [--ids/--search] [--prefixes ...]
   [--format text|json] [--dry-run]`).
-- **find_duplicates** (`0.5.0`): title/author matcher ladder, byte-identical
+- **find_duplicates** (`0.6.0`): title/author matcher ladder, byte-identical
   binary comparison (per-library `sha_cache.json`), exact identifier compare
   (`--type isbn` alias accepted), cross-library comparison (`--against PATH`),
-  per-library exemptions, variations reports, and gated `merge`, `delete`,
+  per-library exemptions, variations reports, opt-in trash for `merge` and
+  `delete`, and gated `merge`, `delete`,
   `remove-duplicate-formats`, and `rename` actions.
-- **quality_check** (`0.6.0`): 19 metadata checks (with language-aware
+- **quality_check** (`0.7.0`): 19 metadata checks (with language-aware
   `check_title_sort`), 11 missing-data saved searches, 4 cover modes, 4
   MOBI/AZW EXTH checks, 41 ePub structure/jacket/cover/conversion/style checks,
-  saved-regex `search-epub`, per-library `exclude` lists, and gated `fix` verbs
+  saved-regex `search-epub` with recent pattern history, per-library `exclude` lists, and gated `fix` verbs
   (author swap/initials/ASCII, author/title sorts, stored format-size repair,
   atomic stdlib MOBI EXTH ASIN/EBOK repair, NFC field normalization, and book
   path drift checks).
 
 Each plugin directory carries a `cquarry-plugin.toml` declaring its
-capabilities, `api_version`, and minimum supported `cquarry` and
+capabilities, `api_version = 4`, and minimum supported `cquarry` and
 `calibrequarry` versions.
 
 ## Install and use
 
 ```
 cquarry plugin add https://github.com/VirInvictus/cquarry-plugins
-cquarry plugin verify extract_isbn find_duplicates quality_check
-cquarry plugin approve extract_isbn find_duplicates quality_check
 ```
 
 The host classifies this repository by discovery (three manifests, one per
@@ -54,7 +53,12 @@ plugin directory, so a multi-plugin source), reports what it found, and gates
 the write-capable plugins behind its verify-and-approve harness. Write verbs
 default to dry-run; passing `--apply` with `--backup-dir` writes through the
 host's WriteGate behind the closed-Calibre guard and mandatory out-of-tree
-backup rail.
+backup rail. Use `cquarry plugin verify NAME` to re-verify and approve a
+specific plugin. Hosts older than 3.101.0 must upgrade before installing or
+updating to these plugin versions.
+
+ISBN scans, duplicate searches, and Quality Check reports support
+`--output PATH` or `--page` for interactive text.
 
 ## Locking behavior (`cquarry >= 1.29.9`)
 

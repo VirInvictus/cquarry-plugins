@@ -308,6 +308,62 @@ class TestActions(PluginTestCase):
         )
         conn.close()
 
+    def test_delete_trash_is_opt_in_and_dry_run_is_read_only(self) -> None:
+        _seed_library(
+            self.scratch, [("Row Only", ["A"], None), ("To Trash", ["A"], None)]
+        )
+        with db_connect(self.scratch) as conn:
+            row_only, to_trash = [
+                row[0] for row in conn.execute("SELECT id FROM books ORDER BY id")
+            ]
+        kept_file = _install_format(self.scratch, row_only, "EPUB", b"keep")
+        moved_file = _install_format(self.scratch, to_trash, "EPUB", b"trash")
+        trash = self.scratch.parent / ".caltrash"
+        argv = ["delete", "--ids", str(to_trash), "--trash", "--format", "json"]
+        code, out, err = self.run_verb(argv)
+        self.assertEqual(code, 0, err)
+        self.assertIn("trash", out)
+        self.assertTrue(moved_file.is_file())
+        self.assertFalse(trash.exists())
+        code, out, err = self.run_verb(argv, apply=True)
+        self.assertEqual(code, 0, (out, err))
+        self.assertFalse(moved_file.exists())
+        self.assertIn(b"trash", [p.read_bytes() for p in trash.rglob("*.epub")])
+        code, out, err = self.run_verb(["delete", "--ids", str(row_only)], apply=True)
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(kept_file.read_bytes(), b"keep")
+
+    def test_merge_trash_keeps_the_copied_format_and_recovers_the_source(self) -> None:
+        _seed_library(
+            self.scratch, [("Keeper", ["A"], None), ("Absorbed", ["A"], None)]
+        )
+        with db_connect(self.scratch) as conn:
+            keeper, absorbed = [
+                row[0] for row in conn.execute("SELECT id FROM books ORDER BY id")
+            ]
+        source = _install_format(self.scratch, absorbed, "EPUB", b"merge me")
+        code, out, err = self.run_verb(
+            [
+                "merge",
+                "--keeper",
+                str(keeper),
+                "--ids",
+                str(absorbed),
+                "--trash",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code, 0, (out, err))
+        self.assertTrue(json.loads(out)["applied"])
+        self.assertFalse(source.exists())
+        self.assertEqual(
+            self.make_context().format_paths(keeper)["EPUB"].read_bytes(), b"merge me"
+        )
+        trash = self.scratch.parent / ".caltrash"
+        self.assertIn(b"merge me", [p.read_bytes() for p in trash.rglob("*.epub")])
+
     def test_variations_report_and_rename(self) -> None:
         _seed_library(
             self.scratch,
@@ -362,7 +418,7 @@ class TestActions(PluginTestCase):
     def test_host_verify_still_passes(self) -> None:
         report, manifest, _digest = verify(PLUGIN_DIR)
         self.assertTrue(report.ok, report.lines)
-        self.assertEqual(manifest.version, "0.5.0")
+        self.assertEqual(manifest.version, "0.6.0")
 
     def test_merge_rating_converts_internal_scale(self) -> None:
         _seed_library(

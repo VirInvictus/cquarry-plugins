@@ -400,6 +400,20 @@ def _ordered_formats(paths: dict) -> list[tuple[str, Path]]:
     return [(fmt, paths[fmt]) for fmt in known + unknown]
 
 
+def _apply_identifiers(context, rows, *, quiet: bool) -> int:
+    actions = [
+        context.write.plan_identifier(book_id, "isbn", isbn) for book_id, isbn in rows
+    ]
+    # PlanGate actions can print to stdout even with quiet=True.
+    output = (
+        contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext()
+    )
+    with output:
+        return context.write.apply(
+            context.db_path, actions, backup_dir=context.backup_dir, quiet=quiet
+        )
+
+
 def scan(context, argv: list[str]) -> int:
     """The scan verb: report found ISBNs; --apply (host flag) writes them."""
     parser = argparse.ArgumentParser(prog="extract_isbn scan")
@@ -416,6 +430,17 @@ def scan(context, argv: list[str]) -> int:
         choices=("text", "json"),
         help="output format (default: text)",
     )
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument(
+        "--output",
+        default=None,
+        help="write report to PATH (guarded against overwriting metadata.db)",
+    )
+    destination.add_argument(
+        "--page",
+        action="store_true",
+        help="display text report through the host pager when interactive",
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -425,6 +450,12 @@ def scan(context, argv: list[str]) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
+    if args.page and args.format != "text":
+        print(
+            "ERROR: --page is only supported for text output on stdout",
+            file=sys.stderr,
+        )
+        return 2
     prefixes = tuple(p.strip() for p in args.prefixes.split(",") if p.strip())
     ids: set[int] | None = None
     if args.ids is not None:
@@ -447,161 +478,174 @@ def scan(context, argv: list[str]) -> int:
     write_rows: list[tuple[int, str]] = []
     records: list[dict] = []
     lines: list[str] = [f"scan: {len(targets)} book(s) in scope"]
-    for book_id in sorted(targets):
-        book = books_by_id.get(book_id)
-        if book is None:
-            book = db.get_book(book_id, include_comments=False)
-        title = book["title"] if book else f"book {book_id}"
-        stored = (book.get("identifiers") or {}).get("isbn") if book else None
-        paths = context.format_paths(book_id)
-        if not paths:
-            counts["noformat"] += 1
-            records.append(
-                {
-                    "book_id": book_id,
-                    "title": title,
-                    "status": "noformat",
-                    "stored": stored,
-                    "found": None,
-                    "detail": "no formats on the book",
-                }
-            )
-            lines.append(f"  #{book_id} {title}: no formats on the book")
-            continue
-        found: str | None = None
-        detail = ""
-        scanned_detail: str | None = None
-        fallback_detail: str | None = None
-        for fmt, path in _ordered_formats(paths):
-            if fmt in ("EPUB", "PDF", "TXT"):
-                if not path.exists():
-                    if scanned_detail is None:
-                        scanned_detail = f"{fmt}: file missing on disk ({path.name})"
-                    continue
-                if fmt == "EPUB":
-                    found, fmt_detail = scan_epub(path, prefixes)
-                elif fmt == "PDF":
-                    found, fmt_detail = scan_pdf(path, prefixes)
-                else:
-                    found, fmt_detail = scan_text_file(path, prefixes)
-                if found:
-                    detail = fmt_detail
-                    break
-                if scanned_detail is None:
-                    scanned_detail = fmt_detail
-            else:
-                if fallback_detail is None:
-                    fallback_detail = (
-                        f"{fmt}: not supported by the stdlib scanner (deferred)"
+    sorted_targets = sorted(targets)
+    with context.progress(
+        len(sorted_targets), "extract_isbn: scanning", quiet=(args.format == "json")
+    ) as bar:
+        for book_id in sorted_targets:
+            try:
+                book = books_by_id.get(book_id)
+                if book is None:
+                    book = db.get_book(book_id, include_comments=False)
+                title = book["title"] if book else f"book {book_id}"
+                stored = (book.get("identifiers") or {}).get("isbn") if book else None
+                paths = context.format_paths(book_id)
+                if not paths:
+                    counts["noformat"] += 1
+                    records.append(
+                        {
+                            "book_id": book_id,
+                            "title": title,
+                            "status": "noformat",
+                            "stored": stored,
+                            "found": None,
+                            "detail": "no formats on the book",
+                        }
                     )
-        if found is None:
-            detail = scanned_detail or fallback_detail or "no supported format"
-            counts["none"] += 1
-            records.append(
-                {
-                    "book_id": book_id,
-                    "title": title,
-                    "status": "none",
-                    "stored": stored,
-                    "found": None,
-                    "detail": detail,
-                }
-            )
-            lines.append(f"  #{book_id} {title}: no isbn found ({detail})")
-        elif stored == found:
-            counts["same"] += 1
-            records.append(
-                {
-                    "book_id": book_id,
-                    "title": title,
-                    "status": "same",
-                    "stored": stored,
-                    "found": found,
-                    "detail": detail,
-                }
-            )
-            lines.append(f"  #{book_id} {title}: same isbn stored ({found}), skipped")
-        elif stored is not None:
-            counts["conflict"] += 1
-            records.append(
-                {
-                    "book_id": book_id,
-                    "title": title,
-                    "status": "conflict",
-                    "stored": stored,
-                    "found": found,
-                    "detail": detail,
-                }
-            )
-            lines.append(
-                f"  #{book_id} {title}: CONFLICT, stored {stored} vs found {found} "
-                f"({detail}); review, never auto-overwritten"
-            )
-        else:
-            counts["write"] += 1
-            write_rows.append((book_id, found))
-            records.append(
-                {
-                    "book_id": book_id,
-                    "title": title,
-                    "status": "write",
-                    "stored": stored,
-                    "found": found,
-                    "detail": detail,
-                }
-            )
-            lines.append(f"  #{book_id} {title}: found {found} ({detail})")
+                    lines.append(f"  #{book_id} {title}: no formats on the book")
+                    continue
+                found: str | None = None
+                detail = ""
+                scanned_detail: str | None = None
+                fallback_detail: str | None = None
+                for fmt, path in _ordered_formats(paths):
+                    if fmt in ("EPUB", "PDF", "TXT"):
+                        if not path.exists():
+                            if scanned_detail is None:
+                                scanned_detail = (
+                                    f"{fmt}: file missing on disk ({path.name})"
+                                )
+                            continue
+                        if fmt == "EPUB":
+                            found, fmt_detail = scan_epub(path, prefixes)
+                        elif fmt == "PDF":
+                            found, fmt_detail = scan_pdf(path, prefixes)
+                        else:
+                            found, fmt_detail = scan_text_file(path, prefixes)
+                        if found:
+                            detail = fmt_detail
+                            break
+                        if scanned_detail is None:
+                            scanned_detail = fmt_detail
+                    else:
+                        if fallback_detail is None:
+                            fallback_detail = (
+                                f"{fmt}: not supported by the stdlib scanner (deferred)"
+                            )
+                if found is None:
+                    detail = scanned_detail or fallback_detail or "no supported format"
+                    counts["none"] += 1
+                    records.append(
+                        {
+                            "book_id": book_id,
+                            "title": title,
+                            "status": "none",
+                            "stored": stored,
+                            "found": None,
+                            "detail": detail,
+                        }
+                    )
+                    lines.append(f"  #{book_id} {title}: no isbn found ({detail})")
+                elif stored == found:
+                    counts["same"] += 1
+                    records.append(
+                        {
+                            "book_id": book_id,
+                            "title": title,
+                            "status": "same",
+                            "stored": stored,
+                            "found": found,
+                            "detail": detail,
+                        }
+                    )
+                    lines.append(
+                        f"  #{book_id} {title}: same isbn stored ({found}), skipped"
+                    )
+                elif stored is not None:
+                    counts["conflict"] += 1
+                    records.append(
+                        {
+                            "book_id": book_id,
+                            "title": title,
+                            "status": "conflict",
+                            "stored": stored,
+                            "found": found,
+                            "detail": detail,
+                        }
+                    )
+                    lines.append(
+                        f"  #{book_id} {title}: CONFLICT, stored {stored} vs found {found} "
+                        f"({detail}); review, never auto-overwritten"
+                    )
+                else:
+                    counts["write"] += 1
+                    write_rows.append((book_id, found))
+                    records.append(
+                        {
+                            "book_id": book_id,
+                            "title": title,
+                            "status": "write",
+                            "stored": stored,
+                            "found": found,
+                            "detail": detail,
+                        }
+                    )
+                    lines.append(f"  #{book_id} {title}: found {found} ({detail})")
+            finally:
+                bar.update(1)
 
     effective_write = context.can_write and not args.dry_run
-    if args.format == "json":
-        code = 0
-        applied = 0
-        if effective_write and write_rows:
-            actions = [
-                context.write.plan_identifier(bid, "isbn", isbn)
-                for bid, isbn in write_rows
-            ]
-            # Host PlanGate actions print per-action lines to stdout even when
-            # WriteGate.apply(..., quiet=True) is called; silence stdout in JSON mode.
-            with contextlib.redirect_stdout(io.StringIO()):
-                code = context.write.apply(
-                    context.db_path,
-                    actions,
-                    backup_dir=context.backup_dir,
-                    quiet=True,
-                )
-            if code == 0:
-                applied = len(write_rows)
-        payload = {
-            "applied": applied,
-            "changed_ids": [bid for bid, _ in write_rows],
-            "counts": counts,
-            "dry_run": not effective_write,
-            "exit_code": code,
-            "results": records,
-            "scope": len(targets),
-        }
-        print(json.dumps(payload, indent=1, sort_keys=True))
-        return code
+    json_mode = args.format == "json"
+    if not json_mode:
+        lines.append(
+            f"summary: {counts['write']} write, {counts['same']} same, "
+            f"{counts['conflict']} conflict, {counts['none']} none-found, "
+            f"{counts['noformat']} no-format"
+        )
+        if write_rows:
+            lines.append("changed ids: " + ",".join(str(bid) for bid, _ in write_rows))
 
-    summary = (
-        f"summary: {counts['write']} write, {counts['same']} same, "
-        f"{counts['conflict']} conflict, {counts['none']} none-found, "
-        f"{counts['noformat']} no-format"
-    )
-    lines.append(summary)
-    if write_rows:
-        lines.append("changed ids: " + ",".join(str(bid) for bid, _ in write_rows))
-    for line in lines:
-        print(line)
-    if not effective_write or not write_rows:
-        return 0
-    actions = [
-        context.write.plan_identifier(bid, "isbn", isbn) for bid, isbn in write_rows
-    ]
-    code = context.write.apply(context.db_path, actions, backup_dir=context.backup_dir)
-    if code == 0:
-        print(f"applied {len(write_rows)} identifier write(s)")
+    code = 0
+    applied = 0
+    applying = False
+    try:
+        with context.open_output(args.output) as (stream, resolved):
+            if resolved is not None and Path(resolved).is_dir():
+                raise ValueError(f"output path is a directory: {resolved}")
+            if not json_mode and not args.page:
+                print("\n".join(lines), file=stream)
+            if effective_write and write_rows:
+                applying = True
+                code = _apply_identifiers(
+                    context,
+                    write_rows,
+                    quiet=json_mode or args.page or bool(args.output),
+                )
+                applying = False
+                if code == 0:
+                    applied = len(write_rows)
+            if json_mode:
+                payload = {
+                    "applied": applied,
+                    "changed_ids": [bid for bid, _ in write_rows],
+                    "counts": counts,
+                    "dry_run": not effective_write,
+                    "exit_code": code,
+                    "results": records,
+                    "scope": len(targets),
+                }
+                print(json.dumps(payload, indent=1, sort_keys=True), file=stream)
+            elif args.page:
+                if applied:
+                    lines.append(f"applied {applied} identifier write(s)")
+                context.page("extract_isbn scan", "\n".join(lines))
+            elif applied:
+                print(f"applied {applied} identifier write(s)", file=stream)
+    except (ValueError, OSError) as exc:
+        if applying or not args.output:
+            raise
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     return code
 
 

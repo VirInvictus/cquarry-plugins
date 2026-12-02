@@ -53,6 +53,7 @@ import json
 import re
 import shutil
 import sys
+import tempfile
 import unicodedata
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -331,6 +332,19 @@ def _parse_args(parser: argparse.ArgumentParser, argv: list[str]):
         return None, code
 
 
+def _emit_search_report(context, args, report: str) -> int:
+    if args.page:
+        context.page("find_duplicates search", report)
+        return 0
+    try:
+        with context.open_output(args.output) as (stream, _path):
+            print(report, file=stream)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _apply_actions(context, actions, *, json_mode: bool) -> int:
     """Execute actions via WriteGate, keeping stdout clean in JSON mode."""
     if json_mode:
@@ -416,13 +430,18 @@ class _Base:
         sort_by_title=True,
         *,
         books_by_id=None,
+        quiet=False,
     ):
         if books_by_id is None:
             books_by_id = _books_by_id(context.db)
         candidates = defaultdict(set)
         extra = {"books_by_id": books_by_id}
-        for book_id in book_ids:
-            self.find_candidate(context, book_id, candidates, include_languages, extra)
+        with context.progress(len(book_ids), "Finding duplicates", quiet=quiet) as bar:
+            for book_id in book_ids:
+                self.find_candidate(
+                    context, book_id, candidates, include_languages, extra
+                )
+                bar.update(1)
         _shrink(candidates)
         return self.run_from_candidates(
             context, candidates, sort_by_title, books_by_id=books_by_id
@@ -567,7 +586,7 @@ class IdentifierAlgorithm(_Base):
 
 def _sha_cache_path(context) -> Path | None:
     try:
-        return context.config_path().parent / "sha_cache.json"
+        return context.cache_dir() / "sha_cache.json"
     except OSError:
         return None
 
@@ -578,7 +597,7 @@ def _load_sha_cache(path: Path | None) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except OSError, json.JSONDecodeError:
+    except OSError, UnicodeError, json.JSONDecodeError:
         return {}
 
 
@@ -586,17 +605,23 @@ def _save_sha_cache(path: Path | None, data: dict) -> None:
     if path is None:
         return
     try:
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-        tmp.replace(path)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as stream:
+            tmp = Path(stream.name)
+            try:
+                json.dump(data, stream, indent=1, sort_keys=True)
+                stream.close()
+                tmp.replace(path)
+            finally:
+                tmp.unlink(missing_ok=True)
     except OSError:
         pass
 
 
 class BinaryCompareAlgorithm(IdentifierAlgorithm):
     """Two passes: exact size collisions, then SHA over the survivors,
-    with a per-library mtime-keyed sha cache stored beside config.json
-    (never mutating config.json during read-only searches)."""
+    with a per-library mtime-keyed SHA cache in the host cache directory."""
 
     def run(
         self,
@@ -606,11 +631,20 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
         sort_by_title=True,
         *,
         books_by_id=None,
+        quiet=False,
     ):
         if books_by_id is None:
             books_by_id = _books_by_id(context.db)
         cache_path = _sha_cache_path(context)
-        all_caches = _load_sha_cache(cache_path)
+        legacy_cache = cache_path is not None and not cache_path.exists()
+        if legacy_cache:
+            try:
+                old_path = context.config_path().parent / "sha_cache.json"
+            except OSError:
+                old_path = None
+            all_caches = _load_sha_cache(old_path)
+        else:
+            all_caches = _load_sha_cache(cache_path)
         library_key = str(Path(context.db_path).resolve())
         cache = dict(all_caches.get(library_key, {}))
         dirty = False
@@ -624,31 +658,35 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
                 sizes[stat.st_size].add((book_id, fmt, path, stat.st_mtime))
         _shrink(sizes)
         candidates: dict = defaultdict(set)
-        for size, group in sizes.items():
-            for book_id, fmt, path, mtime in group:
-                key = f"{book_id}:{fmt}"
-                cached = cache.get(key)
-                if (
-                    cached
-                    and cached.get("mtime") == mtime
-                    and cached.get("size") == size
-                    and cached.get("path") == str(path)
-                ):
-                    sha = cached["sha"]
-                else:
-                    try:
-                        sha = _sha_of(path)
-                    except OSError:
-                        continue
-                    cache[key] = {
-                        "path": str(path),
-                        "mtime": mtime,
-                        "size": size,
-                        "sha": sha,
-                    }
-                    dirty = True
-                candidates[(sha, size)].add(book_id)
-        if dirty:
+        with context.progress(
+            sum(map(len, sizes.values())), "Comparing formats", quiet=quiet
+        ) as bar:
+            for size, group in sizes.items():
+                for book_id, fmt, path, mtime in group:
+                    bar.update(1)
+                    key = f"{book_id}:{fmt}"
+                    cached = cache.get(key)
+                    if (
+                        cached
+                        and cached.get("mtime") == mtime
+                        and cached.get("size") == size
+                        and cached.get("path") == str(path)
+                    ):
+                        sha = cached["sha"]
+                    else:
+                        try:
+                            sha = _sha_of(path)
+                        except OSError:
+                            continue
+                        cache[key] = {
+                            "path": str(path),
+                            "mtime": mtime,
+                            "size": size,
+                            "sha": sha,
+                        }
+                        dirty = True
+                    candidates[(sha, size)].add(book_id)
+        if dirty or (legacy_cache and all_caches):
             all_caches[library_key] = cache
             _save_sha_cache(cache_path, all_caches)
         return self.run_from_candidates(
@@ -656,14 +694,10 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
         )
 
 
-def _make_algorithm(args, context, config):
+def _make_algorithm(args, lib_cfg):
     """(algorithm, error): the error string is a usage refusal (exit 2)."""
-    library_key = str(Path(context.db_path).resolve())
-    lib_cfg = config.setdefault("libraries", {}).setdefault(
-        library_key, {"bookExemptions": [], "authorExemptions": []}
-    )
-    book_ex = lib_cfg.setdefault("bookExemptions", [])
-    author_ex = lib_cfg.setdefault("authorExemptions", [])
+    book_ex = lib_cfg["bookExemptions"]
+    author_ex = lib_cfg["authorExemptions"]
     search_type = args.type
     if search_type == "identifier":
         return IdentifierAlgorithm(
@@ -746,8 +780,8 @@ def search(context, argv: list[str]) -> int:
     if parse_code is not None:
         return parse_code
     db = context.db
-    config = context.load_config()
-    algorithm, error = _make_algorithm(args, context, config)
+    _config, lib_cfg = _library_config(context)
+    algorithm, error = _make_algorithm(args, lib_cfg)
     if error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
@@ -778,6 +812,7 @@ def search(context, argv: list[str]) -> int:
         include_languages=args.include_languages,
         sort_by_title=args.sort != "count",
         books_by_id=books_by_id,
+        quiet=args.format == "json",
     )
 
     if args.format == "json":
@@ -791,9 +826,9 @@ def search(context, argv: list[str]) -> int:
             "library_path": str(Path(context.db_path).resolve()),
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
-        print(json.dumps(payload, indent=1, sort_keys=True))
-        return 0
-    lib_cfg = config.get("libraries", {}).get(str(Path(context.db_path).resolve()), {})
+        return _emit_search_report(
+            context, args, json.dumps(payload, indent=1, sort_keys=True)
+        )
     lines = [
         f"search: {args.type}"
         + (
@@ -819,15 +854,19 @@ def search(context, argv: list[str]) -> int:
         )
     covered = len({b for ids in books_for_group.values() for b in ids})
     lines.append(f"summary: {len(books_for_group)} group(s) covering {covered} book(s)")
-    for line in lines:
-        print(line)
-    return 0
+    return _emit_search_report(context, args, "\n".join(lines))
 
 
 def _cross_library(context, args, db, *, targets=None):
     """The recorded report-only comparison: the second library opens
     read-only, exemptions do not apply (upstream's own rule)."""
     from cquarry.db import CalibreDB
+    from cquarry_cli.output import refused_target
+
+    # open_output guards the bound library. A comparison has a second one.
+    if args.output and (reason := refused_target(args.output, args.against)):
+        print(f"ERROR: refusing to write the output: {reason}", file=sys.stderr)
+        return 2
 
     local_targets = targets if targets is not None else _targets(context, args, db)
     matches: list[dict] = []
@@ -994,12 +1033,11 @@ def _cross_library(context, args, db, *, targets=None):
             "matches": matches,
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
-        print(json.dumps(payload, indent=1, sort_keys=True))
-        return 0
-    for line in lines:
-        print(line)
-    print(f"summary: {len(matches)} cross-library match(es)")
-    return 0
+        return _emit_search_report(
+            context, args, json.dumps(payload, indent=1, sort_keys=True)
+        )
+    lines.append(f"summary: {len(matches)} cross-library match(es)")
+    return _emit_search_report(context, args, "\n".join(lines))
 
 
 def _parse_search_args(argv):
@@ -1020,9 +1058,19 @@ def _parse_search_args(argv):
     parser.add_argument("--sort", default="title", choices=("title", "count"))
     parser.add_argument("--format", default="text", choices=("text", "json"))
     parser.add_argument("--against", default=None)
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument(
+        "--output", metavar="PATH", help="write the report to a file"
+    )
+    destination.add_argument(
+        "--page", action="store_true", help="page the interactive text report"
+    )
     args, code = _parse_args(parser, argv)
     if code is not None:
         return None, code
+    if args.page and args.format != "text":
+        print("ERROR: --page requires text output", file=sys.stderr)
+        return None, 2
     if args.type == "isbn":
         args.type = "identifier"
     return args, None
@@ -1034,10 +1082,12 @@ def match_choices():
 
 def _library_config(context):
     config = context.load_config()
-    key = str(Path(context.db_path).resolve())
-    lib = config.setdefault("libraries", {}).setdefault(
-        key, {"bookExemptions": [], "authorExemptions": []}
-    )
+    key = context.library_key()
+    libraries = config.setdefault("libraries", {})
+    if key not in libraries:
+        legacy = str(Path(context.db_path).resolve())
+        libraries[key] = libraries.pop(legacy, {})
+    lib = libraries[key]
     lib.setdefault("bookExemptions", [])
     lib.setdefault("authorExemptions", [])
     return config, lib
@@ -1195,7 +1245,7 @@ def _book_row(db, book_id):
     return db.get_book(book_id, include_comments=True)
 
 
-def _plan_merge(context, keeper, sources, fields):
+def _plan_merge(context, keeper, sources, fields, *, trash=False):
     """The merge plan: (actions, plan_lines, file_copies).
 
     File copies happen outside the batch (files are not transactional);
@@ -1299,8 +1349,13 @@ def _plan_merge(context, keeper, sources, fields):
                     lines.append(f"    {field}: fill from source -> {source_value!r}")
             else:
                 _field_action(context, keeper, field, source_value)
-        remove_actions.append(context.plan.plan_remove_book(source))
-        lines.append(f"    row: remove #{source} (the merge absorbs it)")
+        remove_actions.append(
+            context.plan.plan_remove_book(
+                source, delete_files="trash" if trash else None
+            )
+        )
+        action = " (move files to trash)" if trash else " (the merge absorbs it)"
+        lines.append(f"    row: remove #{source}{action}")
 
     list_actions: list = []
     if cur_lists["authors"] != orig_lists["authors"]:
@@ -1347,6 +1402,11 @@ def merge(context, argv: list[str]) -> int:
     parser.add_argument("--keeper", type=int, required=True)
     parser.add_argument("--ids", required=True, help="the absorbed book id(s)")
     parser.add_argument("--fields", default=",".join(MERGEABLE_FIELDS))
+    parser.add_argument(
+        "--trash",
+        action="store_true",
+        help="move removed book files to .caltrash with --apply",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(parser, argv)
@@ -1372,7 +1432,9 @@ def merge(context, argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
-    actions, lines, copies = _plan_merge(context, args.keeper, sources, fields)
+    actions, lines, copies = _plan_merge(
+        context, args.keeper, sources, fields, trash=args.trash
+    )
     if actions is None:
         print(f"ERROR: keeper book #{args.keeper} not found", file=sys.stderr)
         return 1
@@ -1573,6 +1635,11 @@ def delete_books(context, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="find_duplicates delete")
     parser.add_argument("--ids", default=None)
     parser.add_argument("--search", default=None)
+    parser.add_argument(
+        "--trash",
+        action="store_true",
+        help="move removed book files to .caltrash with --apply",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(parser, argv)
@@ -1597,9 +1664,18 @@ def delete_books(context, argv: list[str]) -> int:
     for book_id in ids:
         book = _book_entry(db, book_id, books_by_id)
         title = book["title"] if book else "<unknown>"
-        actions.append(context.plan.plan_remove_book(book_id))
-        targets_payload.append({"book_id": book_id, "title": title})
-        lines.append(f"  #{book_id} {title!r}: remove")
+        actions.append(
+            context.plan.plan_remove_book(
+                book_id, delete_files="trash" if args.trash else None
+            )
+        )
+        target = {"book_id": book_id, "title": title}
+        action = "remove"
+        if args.trash:
+            target["delete_files"] = "trash"
+            action = "remove and move files to trash"
+        targets_payload.append(target)
+        lines.append(f"  #{book_id} {title!r}: {action}")
     effective_write = context.can_write and not args.dry_run
     if not effective_write:
         if args.format == "json":

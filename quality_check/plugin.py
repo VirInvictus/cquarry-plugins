@@ -33,6 +33,7 @@ import io
 import json
 import re
 import sys
+import tempfile
 import unicodedata
 import zipfile
 from collections import defaultdict
@@ -189,6 +190,7 @@ SELECTION_ONLY_FIXES = frozenset(
         "fix_mobi_asin",
     }
 )
+SEARCH_HISTORY_LIMIT = 10
 SEARCH_EPUB_SCOPES = frozenset({"html", "plaintext", "css", "opf", "ncx", "zip"})
 
 
@@ -199,6 +201,36 @@ def _parse_args(parser: argparse.ArgumentParser, argv: list[str]):
     except SystemExit as exc:
         code = int(exc.code) if isinstance(exc.code, int) else 2
         return None, code
+
+
+def _add_report_options(parser):
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument(
+        "--output", metavar="PATH", help="write the report to a file"
+    )
+    destination.add_argument(
+        "--page", action="store_true", help="page the interactive text report"
+    )
+
+
+def _emit_report(context, args, report: str, *, title: str) -> int:
+    if args.page:
+        context.page(title, report)
+        return 0
+    try:
+        with context.open_output(args.output) as (stream, _path):
+            print(report, file=stream)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _progress_books(context, book_ids, title: str, *, quiet: bool):
+    with context.progress(len(book_ids), title, quiet=quiet) as bar:
+        for book_id in book_ids:
+            yield book_id
+            bar.update(1)
 
 
 def _apply_actions(context, actions, *, json_mode: bool) -> int:
@@ -232,12 +264,19 @@ def _parse_ids(raw):
     return [int(p.strip()) for p in raw.split(",") if p.strip()]
 
 
+def _exclusions_config(context):
+    config = context.load_config()
+    libraries = config.setdefault("libraries", {})
+    key = context.library_key()
+    if key not in libraries:
+        legacy = str(Path(context.db_path).resolve())
+        libraries[key] = libraries.pop(legacy, {})
+    return config, libraries[key].setdefault("exclusionsByCheck", {})
+
+
 def _exclusions_map(context) -> dict[str, set[int]]:
     """Per-library exclusions loaded once per run: {check_key: {book_ids}}."""
-    config = context.load_config()
-    key = str(Path(context.db_path).resolve())
-    lib = config.get("libraries", {}).get(key, {})
-    raw = lib.get("exclusionsByCheck", {})
+    _config, raw = _exclusions_config(context)
     return {k: set(v) for k, v in raw.items()}
 
 
@@ -267,9 +306,13 @@ def check(context, argv: list[str]) -> int:
     parser.add_argument("--cover-aspect", type=float, default=None)
     parser.add_argument("--cover-tolerance", type=float, default=10.0)
     parser.add_argument("--format", default="text", choices=("text", "json"))
+    _add_report_options(parser)
     args, parse_code = _parse_args(parser, argv)
     if parse_code is not None:
         return parse_code
+    if args.page and args.format != "text":
+        print("ERROR: --page requires text output", file=sys.stderr)
+        return 2
     db = context.db
     books_by_id = {b["id"]: b for b in db.get_all_books()}
     try:
@@ -423,7 +466,9 @@ def check(context, argv: list[str]) -> int:
 
     # -- epub family (cached member reads per EpubBook) --
     if args.family in ("all", "epub"):
-        for book_id in sorted_targets:
+        for book_id in _progress_books(
+            context, sorted_targets, "Checking EPUBs", quiet=args.format == "json"
+        ):
             book_row = books_by_id.get(book_id)
             if book_row is not None and "EPUB" not in {
                 f.upper() for f in (book_row.get("formats") or ())
@@ -459,22 +504,25 @@ def check(context, argv: list[str]) -> int:
             "results": {k: v for k, v in sorted(results.items())},
             "scope": len(targets),
         }
-        print(json.dumps(payload, indent=1, sort_keys=True))
-        return 1 if results else 0
-    total = sum(len(v) for v in results.values())
-    print(f"check: scope {len(targets)} book(s), {len(results)} check(s) with findings")
-    for key in sorted(results):
-        ids = ", ".join(f"#{b}" for b in results[key])
-        print(f"  {key}: {len(results[key])} book(s) [{ids}]")
-    print(f"summary: {total} finding(s)")
-    if errors:
-        print(
-            f"check errors ({len(errors)}): the checks named below raised "
-            "and are NOT counted as findings:"
-        )
-        for line in errors:
-            print(f"  {line}")
-    return 1 if results else 0
+        report = json.dumps(payload, indent=1, sort_keys=True)
+    else:
+        total = sum(len(v) for v in results.values())
+        lines = [
+            f"check: scope {len(targets)} book(s), {len(results)} check(s) with findings"
+        ]
+        for key in sorted(results):
+            ids = ", ".join(f"#{b}" for b in results[key])
+            lines.append(f"  {key}: {len(results[key])} book(s) [{ids}]")
+        lines.append(f"summary: {total} finding(s)")
+        if errors:
+            lines.append(
+                f"check errors ({len(errors)}): the checks named below raised "
+                "and are NOT counted as findings:"
+            )
+            lines.extend(f"  {line}" for line in errors)
+        report = "\n".join(lines)
+    code = _emit_report(context, args, report, title="quality_check check")
+    return code or int(bool(results))
 
 
 def _resolve_asin(book: dict) -> tuple[str, str]:
@@ -958,14 +1006,8 @@ def _plan_fix(context, args, ids, db, books_by_id):
             title = book.get("title") or ""
             norm_title = _normalize_nfc(title)
             if title != norm_title:
-                plan_title = getattr(context.plan, "plan_set_title", None)
-                if callable(plan_title):
-                    actions.append(plan_title(book_id, norm_title))
-                    lines.append(f"  #{book_id}: title NFC normalized")
-                else:
-                    deferred.append(
-                        f"#{book_id} title non-NFC (requires host PlanGate.plan_set_title)"
-                    )
+                actions.append(context.plan.plan_set_title(book_id, norm_title))
+                lines.append(f"  #{book_id}: title NFC normalized")
 
             raw_authors = list(book.get("authors") or [])
             norm_authors = _normalize_nfc(raw_authors)
@@ -1034,16 +1076,19 @@ def _plan_fix(context, args, ids, db, books_by_id):
                 if not val:
                     continue
                 norm_val = _normalize_nfc(val)
-                if val != norm_val:
-                    plan_col = getattr(context.plan, "plan_set_column", None)
-                    if callable(plan_col):
-                        actions.append(plan_col(book_id, label, norm_val))
-                        lines.append(f"  #{book_id} {label}: NFC normalized")
-                    else:
-                        deferred.append(
-                            f"#{book_id} {label} non-NFC "
-                            "(requires host PlanGate.plan_set_column)"
-                        )
+                if val == norm_val:
+                    continue
+                if not col["editable"]:
+                    deferred.append(f"#{book_id} {label} non-NFC (column is read-only)")
+                    continue
+                if col["datatype"].lower() == "series":
+                    deferred.append(
+                        f"#{book_id} {label} non-NFC "
+                        "(requires a host series setter that preserves its index)"
+                    )
+                    continue
+                actions.append(context.plan.plan_set_column(book_id, label, norm_val))
+                lines.append(f"  #{book_id} {label}: NFC normalized")
 
     return actions, lines, deferred
 
@@ -1056,12 +1101,51 @@ def _match_context(text: str, match: re.Match[str], chars: int = 25) -> str:
     return f"...{prefix}[{match.group(0)}]{suffix}..."
 
 
+def _read_search_history(path: Path) -> list[str]:
+    try:
+        patterns = json.loads(path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return []
+    if not isinstance(patterns, list):
+        return []
+    return list(dict.fromkeys(p for p in patterns if isinstance(p, str)))[
+        :SEARCH_HISTORY_LIMIT
+    ]
+
+
+def _search_history(context, pattern: str | None = None) -> list[str]:
+    try:
+        path = context.cache_dir() / "search_history.json"
+        history = _read_search_history(path)
+        if pattern is not None:
+            history = [pattern, *(p for p in history if p != pattern)][
+                :SEARCH_HISTORY_LIMIT
+            ]
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=path.parent, delete=False
+            ) as stream:
+                tmp = Path(stream.name)
+                try:
+                    json.dump(history, stream, indent=1)
+                    stream.close()
+                    tmp.replace(path)
+                finally:
+                    tmp.unlink(missing_ok=True)
+        return history
+    except OSError:
+        return []
+
+
 def search_epub(context, argv: list[str]) -> int:
     """Upstream's saved-regex content search: scopes, ignore-case,
     all-matches with 25-char context, and the does-not-contain flag (a book
     flags when the expression matched NOTHING)."""
     parser = argparse.ArgumentParser(prog="quality_check search-epub")
-    parser.add_argument("--pattern", required=True)
+    operation = parser.add_mutually_exclusive_group(required=True)
+    operation.add_argument("--pattern", help="regular expression to search for")
+    operation.add_argument(
+        "--history", action="store_true", help="list recent patterns"
+    )
     parser.add_argument(
         "--scope", default="html", help="comma list from html,plaintext,css,opf,ncx,zip"
     )
@@ -1076,9 +1160,21 @@ def search_epub(context, argv: list[str]) -> int:
     parser.add_argument("--ids", default=None)
     parser.add_argument("--search", default=None)
     parser.add_argument("--format", default="text", choices=("text", "json"))
+    _add_report_options(parser)
     args, parse_code = _parse_args(parser, argv)
     if parse_code is not None:
         return parse_code
+    if args.page and args.format != "text":
+        print("ERROR: --page requires text output", file=sys.stderr)
+        return 2
+    if args.history:
+        history = _search_history(context)
+        report = (
+            json.dumps({"history": history}, indent=1)
+            if args.format == "json"
+            else "\n".join(history) or "(no search history)"
+        )
+        return _emit_report(context, args, report, title="quality_check search history")
     db = context.db
     books_by_id = {b["id"]: b for b in db.get_all_books()}
     try:
@@ -1105,7 +1201,9 @@ def search_epub(context, argv: list[str]) -> int:
     flagged: list[int] = []
     match_records: list[dict] = []
     lines: list[str] = []
-    for book_id in sorted(targets):
+    for book_id in _progress_books(
+        context, sorted(targets), "Searching EPUBs", quiet=args.format == "json"
+    ):
         book_row = books_by_id.get(book_id)
         if book_row is not None and "EPUB" not in {
             f.upper() for f in (book_row.get("formats") or ())
@@ -1182,28 +1280,31 @@ def search_epub(context, argv: list[str]) -> int:
                     f"  #{book_id}: flagged ({'matched' if matched else 'no match'})"
                 )
     if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "exclude_matches": args.exclude_matches,
-                    "flagged": flagged,
-                    "matches": match_records,
-                    "pattern": args.pattern,
-                    "scopes": sorted(scopes),
-                },
-                indent=1,
-                sort_keys=True,
-            )
+        report = json.dumps(
+            {
+                "exclude_matches": args.exclude_matches,
+                "flagged": flagged,
+                "matches": match_records,
+                "pattern": args.pattern,
+                "scopes": sorted(scopes),
+            },
+            indent=1,
+            sort_keys=True,
         )
-        return 0
-    print(
-        f"search-epub: {args.pattern!r} scopes {sorted(scopes)}; "
-        f"{len(flagged)} book(s) flagged"
-    )
-    for line in lines:
-        print(line)
-    print("changed ids: " + ",".join(str(b) for b in flagged) if flagged else "")
-    return 0
+    else:
+        lines.insert(
+            0,
+            f"search-epub: {args.pattern!r} scopes {sorted(scopes)}; "
+            f"{len(flagged)} book(s) flagged",
+        )
+        lines.append(
+            "changed ids: " + ",".join(str(b) for b in flagged) if flagged else ""
+        )
+        report = "\n".join(lines)
+    code = _emit_report(context, args, report, title="quality_check search-epub")
+    if code == 0:
+        _search_history(context, args.pattern)
+    return code
 
 
 def exclusions(context, argv: list[str]) -> int:
@@ -1218,10 +1319,7 @@ def exclusions(context, argv: list[str]) -> int:
     args, parse_code = _parse_args(parser, argv)
     if parse_code is not None:
         return parse_code
-    config = context.load_config()
-    key = str(Path(context.db_path).resolve())
-    lib = config.setdefault("libraries", {}).setdefault(key, {"exclusionsByCheck": {}})
-    by_check = lib.setdefault("exclusionsByCheck", {})
+    config, by_check = _exclusions_config(context)
     if args.list or (args.add is None and args.remove is None):
         items = (
             {args.check: by_check.get(args.check, [])}

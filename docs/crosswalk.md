@@ -73,7 +73,7 @@ cites are upstream files. A check lands in code only after it has a row here.
 | Row deletion: not implemented upstream (the GUI Delete key) | extension | Gated delete verb, same class as merge; dry-run default names every removal. |
 | Binary-format auto-removal: keep the earliest-timestamp copy, `remove_format` the same-size same-sha rest (`duplicates.py:762-788`) | ported | Behind the WriteGate; `autoDeleteBinaryDups` default False carried. |
 | Mark-as-exempt (group or all remaining) with confirmations (`duplicates.py:374-425`) | ported | An exempt verb; no confirmation dialog (the dry run is the review). |
-| Exemption persistence: per-library `db.prefs` namespaced `FindDuplicatesPlugin/settings` (`bookExemptions`, `authorExemptions`, schema 1.7; legacy global-JSON migration) (`config.py:23-123`) | substituted | Host persistent config keyed per library. Upstream stores INSIDE the library DB; the CQ store is separate, so GUI-plugin and CQ-plugin exemption sets are independent (the recorded coexistence answer: they do not co-mingle). |
+| Exemption persistence: per-library `db.prefs` namespaced `FindDuplicatesPlugin/settings` (`bookExemptions`, `authorExemptions`, schema 1.7; legacy global-JSON migration) (`config.py:23-123`) | substituted | Host persistent config keyed by library UUID with legacy path fallback. Upstream stores INSIDE the library DB; the CQ store is separate, so GUI-plugin and CQ-plugin exemption sets are independent (the recorded coexistence answer: they do not co-mingle). |
 | Cross-library mode: read-only second db, exemptions NOT applied, three comparison paths (author / binary / title-identifier), `marked:library_duplicate` surfacing, save-log (`duplicates.py:791-1110`) | ported | Second root opened read-only through the host read API; report-only (the mark becomes report output); the log save becomes the report file. |
 | Export groups JSON (`books_for_group`, `entangled_groups_for_book`, library uuid/path, timestamp) (`action.py:332-367`) | ported | The JSON report carries the same field set. |
 | Group navigation: skip/next/previous, highlight, one-at-a-time restriction, tag-browser author boxing, sort-history (`duplicates.py:692-758`) | declined | Pure GUI navigation; the report replaces it (recorded). |
@@ -149,7 +149,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 |---|---|---|
 | Regex search with scopes (html / plaintext / css / opf / ncx / zip), `ignore_case` default True, show-all-matches with 25-char context, first-match-stop | ported | A plugin verb; scope semantics carried (`check_epub.py:256-293`). |
 | "Does not contain" (`exclude_matches`; flags books the expression matched NOTHING in; disables show-all) | ported | Carried (the 1.15.0 feature; negative lookahead does not work, this does). |
-| History: gprefs `previous_finds`, deduped newest-first, `searchHistoryLength` default 10 | substituted | Plugin config storage (same cap, same dedupe order); gprefs is calibre's store. |
+| History: gprefs `previous_finds`, deduped newest-first, `searchHistoryLength` default 10 | substituted | Host cache storage, newest distinct patterns first, capped at ten. View with `search-epub --history`. |
 
 ### Fix actions (11)
 
@@ -163,7 +163,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported (apply host-gated) | Path-construction and drift detection ported in `quality_check`; applying path relayout wires to `PlanGate.plan_update_path` once exposed by the host (refuses to bypass `WriteGate`). |
 | `cleanup_opf_files` (save-to-disk orphan cleanup) | declined | On upstream's own warning: never run against the calibre library itself. Recorded. |
 | `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Atomic stdlib MOBI EXTH updater in `quality_check/mobi_exth.py` (shifts PalmDB offsets, preserves existing EXTH/DRM/title, rolls back on apply failure) plus `plan_refresh_format_size`. |
-| `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | Exclusion list carried verbatim; writable fields apply through `PlanGate` (`title` and text custom columns apply on hosts exposing `plan_set_title`/`plan_set_column`, `calibrequarry >= 3.101.0`, and report as deferred on older `3.98.1` hosts). |
+| `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | Exclusion list carried verbatim; writable fields apply through `PlanGate` (including `title` and writable text custom columns). Custom series report as deferred until the host can preserve their indices. |
 | `fix_normalize_notes` (NFC over category notes; calibre >= 7 notes API) | deferred | Needs a host notes surface; recorded as the named deferred shape until the host exposes notes access. |
 
 ### Config and exclusions
@@ -171,5 +171,5 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | Surface | Disposition | Notes |
 |---|---|---|
 | `maxTags`, `maxTagExclusions`, `authorInitialsMode`, `searchScope`, `hiddenMenus`, `suppressFixDialog`, `searchHistoryLength` (`config.py:174-177`) | ported / declined | The first four port as plugin config/flags; `hiddenMenus` and `suppressFixDialog` are GUI idioms, declined (recorded). |
-| Exclusion lists per check (`exclusionsByCheck`, library-DB namespaced `QualityCheckPlugin/settings`, schema 1.9 migration, dead-id pruning) | substituted | Host persistent config keyed per library; the missing-data checks stay non-excludable (carried rule). |
+| Exclusion lists per check (`exclusionsByCheck`, library-DB namespaced `QualityCheckPlugin/settings`, schema 1.9 migration, dead-id pruning) | substituted | Host persistent config keyed by library UUID with legacy path fallback; the missing-data checks stay non-excludable (carried rule). |
 | Action Chains hook (`action_chains.py`) | substituted | The plugin's verb surface IS the headless entry shape (fix key + target ids); no separate hook needed. |

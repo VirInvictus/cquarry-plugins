@@ -1076,7 +1076,7 @@ class TestFixAndSearch(PluginTestCase):
             ).fetchone()[0]
         self.assertEqual(stored_size, mpath.stat().st_size)
 
-    def test_fix_normalize_fields_nfc_and_deferred_title(self) -> None:
+    def test_fix_normalize_fields_nfc_includes_title(self) -> None:
         nfd_author = unicodedata.normalize("NFD", "Ren\u00e9 Descartes")
         nfc_author = unicodedata.normalize("NFC", nfd_author)
         nfd_pub = unicodedata.normalize("NFD", "Caf\u00e9 Press")
@@ -1133,9 +1133,6 @@ class TestFixAndSearch(PluginTestCase):
         payload = json.loads(out_a)
         self.assertTrue(payload["applied"])
         nfc_title = unicodedata.normalize("NFC", nfd_title)
-        has_title_setter = callable(
-            getattr(self._context(False).plan, "plan_set_title", None)
-        )
         with db_connect(self.scratch) as conn:
             got_title = conn.execute(
                 "SELECT title FROM books WHERE id = ?", (bid,)
@@ -1155,15 +1152,48 @@ class TestFixAndSearch(PluginTestCase):
             got_comment = conn.execute(
                 "SELECT text FROM comments WHERE book = ?", (bid,)
             ).fetchone()[0]
-        if has_title_setter:
-            self.assertEqual(got_title, nfc_title)
-            self.assertEqual(payload["deferred"], [])
-        else:
-            self.assertTrue(any("plan_set_title" in d for d in payload["deferred"]))
+        self.assertEqual(got_title, nfc_title)
+        self.assertEqual(payload["deferred"], [])
         self.assertEqual(got_author, nfc_author)
         self.assertEqual(got_pub, nfc_pub)
         self.assertEqual(got_tag, nfc_tag)
         self.assertEqual(got_comment, nfc_comment)
+
+    def test_normalization_updates_custom_text_and_preserves_series_index(self) -> None:
+        from cquarry.write import WritableCalibreDB
+
+        bid = self._seed_author("Author")
+        nfc = "Café"
+        nfd = unicodedata.normalize("NFD", nfc)
+        with db_connect(self.scratch) as conn:
+            conn.execute("ALTER TABLE custom_columns ADD COLUMN editable BOOL")
+            conn.execute("ALTER TABLE custom_columns ADD COLUMN display TEXT")
+            conn.execute("ALTER TABLE custom_columns ADD COLUMN normalized BOOL")
+        with contextlib.closing(WritableCalibreDB(str(self.scratch))) as db:
+            db.create_custom_column("subtitle", "Subtitle", "text")
+            db.create_custom_column("cycle", "Cycle", "series")
+            db.set_custom_column(bid, "#subtitle", nfd)
+            db.set_custom_column(bid, "#cycle", nfd)
+            db.set_custom_series_index(bid, "#cycle", 8.25)
+
+        code, out, err = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "fix_normalize_fields",
+                "--ids",
+                str(bid),
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code, 0, (out, err))
+        db = self._context(False).db
+        self.assertEqual(db.field(bid, "#subtitle"), nfc)
+        self.assertEqual(db.field(bid, "#cycle_index"), 8.25)
+        self.assertEqual(db.field(bid, "#cycle"), nfd)
+        self.assertIn("#cycle", " ".join(json.loads(out)["deferred"]))
 
     def test_check_fix_book_paths_detects_drift_and_refuses_gate_bypass(self) -> None:
         bid = self._seed_author("Bronte| Anne")
@@ -1310,6 +1340,78 @@ class TestFixAndSearch(PluginTestCase):
             [a.replace("|", ",") for a in authors], ["Smith, Alice", "Jones, Bob"]
         )
         self.assertEqual(sort_val, "Petit Prince, Le")
+
+    def test_search_history_records_valid_patterns_once_and_caps_at_ten(self) -> None:
+        for pattern in [*(f"term{i}" for i in range(11)), "term3"]:
+            code, out, err = self.run_verb(
+                ["search-epub", "--pattern", pattern, "--ids", "999"]
+            )
+            self.assertEqual(code, 0, (out, err))
+        self.assertEqual(self.run_verb(["search-epub", "--pattern", "["])[0], 2)
+        report = self.tmp / "history.json"
+        code, out, err = self.run_verb(
+            ["search-epub", "--history", "--format", "json", "--output", str(report)]
+        )
+        self.assertEqual((code, out, err), (0, "", ""))
+        patterns = json.loads(report.read_text())["history"]
+        self.assertEqual(
+            patterns,
+            [
+                "term3",
+                "term10",
+                "term9",
+                "term8",
+                "term7",
+                "term6",
+                "term5",
+                "term4",
+                "term2",
+                "term1",
+            ],
+        )
+        ctx = self._context(False)
+        self.assertEqual(
+            json.loads((ctx.cache_dir() / "search_history.json").read_text()), patterns
+        )
+        self.assertEqual(ctx.load_config(), {})
+
+    def test_legacy_exclusion_reads_and_removes_via_stable_library_key(self) -> None:
+        book_id = self._seed_author("Author")
+        with db_connect(self.scratch) as conn:
+            conn.execute("CREATE TABLE library_id (uuid TEXT)")
+            conn.execute("INSERT INTO library_id VALUES ('stable-library')")
+        ctx = self._context(False)
+        check = "check_cover_no_cover"
+        legacy = str(self.scratch.resolve())
+        ctx.save_config(
+            {"libraries": {legacy: {"exclusionsByCheck": {check: [book_id]}}}}
+        )
+        argv = [
+            "check",
+            "--family",
+            "covers",
+            "--ids",
+            str(book_id),
+            "--format",
+            "json",
+        ]
+        code, out, err = self.run_verb(argv)
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(json.loads(out)["results"], {})
+        self.assertEqual(set(ctx.load_config()["libraries"]), {legacy})
+        code, out, err = self.run_verb(
+            ["exclude", "--check", check, "--remove", str(book_id)]
+        )
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(
+            ctx.load_config()["libraries"]["stable-library"]["exclusionsByCheck"][
+                check
+            ],
+            [],
+        )
+        code, out, err = self.run_verb(argv)
+        self.assertEqual(code, 1, (out, err))
+        self.assertEqual(json.loads(out)["results"][check], [book_id])
 
     def test_strict_cli_rejects_typos_and_json_on_search_and_exclude(self) -> None:
         for argv in (

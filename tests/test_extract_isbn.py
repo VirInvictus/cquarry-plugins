@@ -556,6 +556,48 @@ class TestVerbEndToEnd(PluginTestCase):
         self.assertEqual(code, 1)
         self.assertNotIn("applied ", buf.getvalue())
 
+    def test_scan_export_refusal_precedes_apply(self) -> None:
+        fixture = self.tmp / "book.epub"
+        _make_epub(fixture, [f"<html><p>ISBN {GOOD_13}</p></html>"])
+        self._install_format(2, "EPUB", fixture)
+        bad_directory = self.tmp / "report-dir"
+        bad_directory.mkdir()
+        for destination in (self.scratch, bad_directory):
+            with self.subTest(destination=destination):
+                code, out, err = self.run_verb(
+                    [
+                        "scan",
+                        "--ids",
+                        "2",
+                        "--format",
+                        "json",
+                        "--output",
+                        str(destination),
+                    ],
+                    apply=True,
+                )
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("output", err)
+                with db_connect(self.scratch) as conn:
+                    row = conn.execute(
+                        "SELECT val FROM identifiers WHERE book = 2 AND type = 'isbn'"
+                    ).fetchone()
+                self.assertIsNone(row)
+
+    def test_scan_reports_use_file_or_pager(self) -> None:
+        report = self.tmp / "scan.txt"
+        code, out, err = self.run_verb(["scan", "--ids", "1", "--output", str(report)])
+        self.assertEqual((code, out, err), (0, "", ""))
+        self.assertIn("summary:", report.read_text())
+        ctx = self._context(True)
+        with mock.patch.object(type(ctx), "page", autospec=True) as page:
+            self.assertEqual(
+                self.run_verb(["scan", "--ids", "1", "--page"]), (0, "", "")
+            )
+        self.assertEqual(page.call_args.args[1], "extract_isbn scan")
+        self.assertIn("summary:", page.call_args.args[2])
+        self.assertEqual(self.run_verb(["scan", "--page", "--format", "json"])[0], 2)
+
     def test_scan_json_dry_run_apply_and_prefetch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fixture = Path(tmp) / "book.epub"

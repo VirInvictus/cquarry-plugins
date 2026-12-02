@@ -21,12 +21,13 @@ per-book report (identical stored / missing stored / none found).
 
 ## Status
 
-Implemented (Phase 1, updated in v0.6.0). One verb:
+Implemented (Phase 1, updated in v0.7.0). One verb:
 `cquarry plugin run extract_isbn scan [--ids ID,...] [--search QUERY]
-[--prefixes 977,978,979] [--format text|json] [--dry-run]`, dry-run by default
+[--prefixes 977,978,979] [--format text|json] [--output PATH | --page]
+[--dry-run]`, dry-run by default
 (the report is the prompt; the changed-ids line is pipe-ready) and `--apply`
 writes through the host's WriteGate behind the mandatory out-of-tree backup
-rail. Supported scanning: EPUB (spine windows), PDF (page windows via poppler),
+rail. `--page` is for text reports. Supported scanning: EPUB (spine windows), PDF (page windows via poppler),
 and TXT; other formats report the recorded deferral (the EbookIterator
 substitution class). When Calibre holds a write lock past `cquarry`'s
 `SNAPSHOT_LEASH` (10 seconds, since `cquarry >= 1.29.9`), opening the library

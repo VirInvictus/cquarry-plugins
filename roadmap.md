@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.6.0.
+What is done, what is next. Updated as of v0.7.0.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.6.0)
+## Completed phases (v0.1.0 - v0.7.0)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -37,20 +37,19 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       and `SNAPSHOT_LEASH` lock-raise docs, N+1 removal across all three
       plugins, shared `tests/_harness.py`, and full bug/parity sweep.
 
+- [x] **Adopt host API 4 (v0.7.0, issues #7 and #9)**: CalibreQuarry
+      3.101.0 floor, host cache directories, UUID-first library settings with
+      legacy path fallback, guarded reports, progress and paging, recoverable
+      trash, and title and text custom-field normalization.
+
 ## Deferred & next lanes
 
-- [ ] **Adopt host `api_version = 4` (`calibrequarry >= 3.101.0`) and remaining host seams**:
-  - Migrate plugin storage/UX to `CalibreQuarry 3.101.0`'s shipped `api_version = 4`
-    seams (`PluginContext.cache_dir()`, UUID-first `library_key()`,
-    `open_output()`, `delete_files="trash"` on `plan_remove_book`, and
-    `context.progress()` / `context.page()`) and pin `calibrequarry >= 3.101.0`.
-  - Remaining host/engine seams needed to complete full parity without bypassing
-    `WriteGate`: `PlanGate.plan_update_path` (for `check_fix_book_paths --apply`),
-    `quiet=True` propagation on `PlanGate` action builders, and a `.calnotes/notes.db`
-    write seam to unblock `quality_check`'s `fix_normalize_notes` (`cquarry 1.31.0`
-    added read-only `get_entity_notes()`).
+- [ ] **Remaining host/engine seams**: `PlanGate.plan_update_path` (for
+      `check_fix_book_paths --apply`), `quiet=True` propagation on action
+      builders, a custom series setter that preserves its index, and a
+      `.calnotes/notes.db` write seam for `fix_normalize_notes`.
 - [ ] **Next CLI-native `kiwidude68` upstream ports** (gated on
       `docs/crosswalk.md` enumeration first): `count_pages`, `modify_epub`,
-      and `manage_series`.
+      and `manage_series` (parked in #8 pending the crosswalk and host write seams).
 - [ ] **Optional `CalibreQuarry/scripts/` migration (issue #1)**: parked in
       its own lane for the 9 optional/workflow scripts in `CalibreQuarry`.
