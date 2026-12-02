@@ -9,11 +9,9 @@ host is a declared test dependency; ci.yml installs it).
 """
 
 import contextlib
-import importlib.util
 import io
-import os
+import json
 import shutil
-import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -22,33 +20,19 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[1]
+from tests._harness import (
+    HOST_AVAILABLE,
+    REPO,
+    PluginTestCase,
+    db_connect,
+    load_plugin,
+    run_plugin_verb,
+    verify,
+)
+
 PLUGIN_DIR = REPO / "extract_isbn"
-
-try:
-    from cquarry_cli.plugins.gates import PluginContext
-    from cquarry_cli.plugins.harness import verify
-    from cquarry_cli.plugins.manifest import load_manifest as _load_manifest
-    from cquarry_cli.plugins.scratch import build_scratch
-    from cquarry_cli.plugins.verbs import run_plugin_verb
-
-    HOST_AVAILABLE = True
-except ImportError:  # pragma: no cover - CI installs the host before the suite
-    HOST_AVAILABLE = False
-
 PDF_TOOLS = bool(shutil.which("pdftotext") and shutil.which("pdfinfo"))
-
-
-def _load_plugin():
-    spec = importlib.util.spec_from_file_location(
-        "cquarry_plugin_extract_isbn_test", PLUGIN_DIR / "plugin.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-plugin = _load_plugin()
+plugin = load_plugin("extract_isbn")
 
 CONTAINER = """<?xml version="1.0"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -415,47 +399,27 @@ class TestPdfLive(unittest.TestCase):
 
 
 @unittest.skipUnless(HOST_AVAILABLE, "the calibrequarry host is not installed")
-class TestVerbEndToEnd(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="cq-eisbn-"))
-        self.backup_dir = self.tmp / "backups"
-        self.backup_dir.mkdir()
-        patcher = mock.patch.dict(
-            os.environ, {"CQUARRY_PLUGIN_HOME": str(self.tmp / "plugin-home")}
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.scratch = build_scratch(self.tmp / "scratch")
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+class TestVerbEndToEnd(PluginTestCase):
+    PLUGIN_NAME = "extract_isbn"
 
     def _install_format(self, book_id: int, fmt: str, source: Path) -> None:
-        conn = sqlite3.connect(self.scratch)
-        row = conn.execute("SELECT path FROM books WHERE id = ?", (book_id,)).fetchone()
-        conn.execute(
-            "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, ?, ?, ?)",
-            (book_id, fmt, source.stat().st_size, "Ebook"),
-        )
-        conn.commit()
-        conn.close()
+        with db_connect(self.scratch) as conn:
+            row = conn.execute(
+                "SELECT path FROM books WHERE id = ?", (book_id,)
+            ).fetchone()
+            conn.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, ?, ?, ?)",
+                (book_id, fmt, source.stat().st_size, "Ebook"),
+            )
         target = self.scratch.parent / row[0]
         target.mkdir(parents=True, exist_ok=True)
         shutil.copy(source, target / f"Ebook.{fmt.lower()}")
 
-    def _context(self, dry_run: bool) -> PluginContext:
-        ctx = PluginContext(
-            plugin_name="extract_isbn",
-            capabilities=("read", "write"),
-            db_path=str(self.scratch),
-            dry_run=dry_run,
-            backup_dir=None if dry_run else str(self.backup_dir),
-        )
-        self.addCleanup(ctx.close)
-        return ctx
+    def _context(self, dry_run: bool):
+        return self.make_context(apply=not dry_run)
 
     def _manifest(self):
-        return _load_manifest(PLUGIN_DIR / "cquarry-plugin.toml")
+        return self.manifest()
 
     def test_conflict_same_and_write_classes(self) -> None:
         # First-hit-stops means one book yields one class, so the three
@@ -466,21 +430,19 @@ class TestVerbEndToEnd(unittest.TestCase):
             _make_epub(other, ["<html><p>ISBN 978-0-19-501919-3</p></html>"])
             same = Path(tmp) / "same.epub"
             _make_epub(same, ["<html><p>ISBN 978-0-14-044568-8</p></html>"])
-            conn = sqlite3.connect(self.scratch)
-            conn.execute(
-                "INSERT INTO books (title, sort, author_sort, timestamp, pubdate,"
-                " has_cover, last_modified, series_index, path, uuid)"
-                " VALUES ('Scratch Three', 'Three, Scratch', 'Three, Scratch',"
-                " '2026-01-03 00:00:00+00:00', '2026-01-03 00:00:00+00:00', 0,"
-                " '2026-01-03 00:00:00+00:00', 1.0, 'Scratch Three (3)',"
-                " 'uuid-scratch-3')"
-            )
-            conn.execute(
-                "INSERT INTO identifiers (book, type, val) VALUES (2, 'isbn', ?)",
-                (GOOD_13,),
-            )
-            conn.commit()
-            conn.close()
+            with db_connect(self.scratch) as conn:
+                conn.execute(
+                    "INSERT INTO books (title, sort, author_sort, timestamp, pubdate,"
+                    " has_cover, last_modified, series_index, path, uuid)"
+                    " VALUES ('Scratch Three', 'Three, Scratch', 'Three, Scratch',"
+                    " '2026-01-03 00:00:00+00:00', '2026-01-03 00:00:00+00:00', 0,"
+                    " '2026-01-03 00:00:00+00:00', 1.0, 'Scratch Three (3)',"
+                    " 'uuid-scratch-3')"
+                )
+                conn.execute(
+                    "INSERT INTO identifiers (book, type, val) VALUES (2, 'isbn', ?)",
+                    (GOOD_13,),
+                )
             self._install_format(1, "EPUB", other)
             self._install_format(2, "EPUB", same)
             self._install_format(3, "EPUB", same)
@@ -508,11 +470,10 @@ class TestVerbEndToEnd(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(f"found {GOOD_13}", buffer.getvalue())
         self.assertIn("changed ids: 2", buffer.getvalue())
-        conn = sqlite3.connect(self.scratch)
-        stored = conn.execute(
-            "SELECT val FROM identifiers WHERE book = 2 AND type = 'isbn'"
-        ).fetchone()
-        conn.close()
+        with db_connect(self.scratch) as conn:
+            stored = conn.execute(
+                "SELECT val FROM identifiers WHERE book = 2 AND type = 'isbn'"
+            ).fetchone()
         self.assertIsNone(stored, "dry run must not write")
 
         buffer = io.StringIO()
@@ -522,11 +483,10 @@ class TestVerbEndToEnd(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         self.assertIn("applied 1 identifier write(s)", buffer.getvalue())
-        conn = sqlite3.connect(self.scratch)
-        stored = conn.execute(
-            "SELECT val FROM identifiers WHERE book = 2 AND type = 'isbn'"
-        ).fetchone()
-        conn.close()
+        with db_connect(self.scratch) as conn:
+            stored = conn.execute(
+                "SELECT val FROM identifiers WHERE book = 2 AND type = 'isbn'"
+            ).fetchone()
         self.assertEqual(stored[0], GOOD_13)
 
     def test_no_formats_declines(self) -> None:
@@ -595,6 +555,51 @@ class TestVerbEndToEnd(unittest.TestCase):
                 code = run_plugin_verb(self._manifest(), ctx, ["scan", "--ids", "2"])
         self.assertEqual(code, 1)
         self.assertNotIn("applied ", buf.getvalue())
+
+    def test_scan_json_dry_run_apply_and_prefetch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "book.epub"
+            _make_epub(fixture, [f"<html><p>ISBN {GOOD_13}</p></html>"])
+            self._install_format(2, "EPUB", fixture)
+            # --dry-run overrides --apply and emits pure JSON
+            code, out, _err = self.run_verb(
+                ["scan", "--ids", "2", "--format", "json", "--dry-run"], apply=True
+            )
+            self.assertEqual(code, 0)
+            dry_payload = json.loads(out)
+            self.assertTrue(dry_payload["dry_run"])
+            self.assertEqual(dry_payload["applied"], 0)
+            self.assertEqual(dry_payload["changed_ids"], [2])
+
+            # Prefetch: no per-book get_book or get_identifiers queries
+            ctx = self.make_context(apply=False)
+            with (
+                mock.patch.object(
+                    ctx.db, "get_book", side_effect=AssertionError("N+1 get_book")
+                ),
+                mock.patch.object(
+                    ctx.db,
+                    "get_identifiers",
+                    side_effect=AssertionError("N+1 get_identifiers"),
+                ),
+            ):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code_p = run_plugin_verb(
+                        self.manifest(),
+                        ctx,
+                        ["scan", "--ids", "1,2", "--format", "json"],
+                    )
+            self.assertEqual(code_p, 0)
+
+            # --apply with --format json emits pure valid JSON
+            code_a, out_a, _err_a = self.run_verb(
+                ["scan", "--ids", "2", "--format", "json"], apply=True
+            )
+            self.assertEqual(code_a, 0)
+            app_payload = json.loads(out_a)
+            self.assertFalse(app_payload["dry_run"])
+            self.assertEqual(app_payload["applied"], 1)
 
 
 if __name__ == "__main__":

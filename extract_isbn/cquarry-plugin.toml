@@ -1,12 +1,10 @@
 # The CalibreQuarry plugin manifest contract; the field semantics live in the
 # repo spec.md and the host checks all three version gates fail-closed at
-# install, update, and load. Skeleton: the implementation lands in the Phase 1
-# port; the calibrequarry floor names the host release expected to carry the
-# plugin API and is re-pinned when that release cuts.
+# install, update, and load.
 
 schema = 1
 name = "extract_isbn"
-version = "0.2.1"
+version = "0.3.0"
 api_version = 1
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -14,7 +12,7 @@ entry = "plugin:register"
 description = "Extract printed ISBNs from a book's own text and adopt them into the library metadata (a 1:1 port of kiwidude68's Extract ISBN)."
 
 [requires]
-cquarry = ">=1.29.2"       # verified against the current engine release
+cquarry = ">=1.32.0"       # isbn_check_digit_is_valid, snapshot-leash lock behavior
 calibrequarry = ">=3.98.1" # WriteGate.apply mandatory backup_dir rail
 
 [upstream]

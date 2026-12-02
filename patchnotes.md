@@ -1,5 +1,71 @@
 # Patchnotes
 
+## v0.6.0
+
+Released 2026-12-02. Resolves issue #6 and the in-repo items of issue #5
+(`extract_isbn` 0.3.0, `find_duplicates` 0.5.0, `quality_check` 0.6.0).
+
+- Engine floor and lock behavior (#6):
+  - Bumped all three plugin manifests' `requires.cquarry` floor to `>=1.32.0`
+    while keeping `requires.calibrequarry = ">=3.98.1"`.
+  - Upgraded `quality_check`'s `check_title_sort` and `fix_title_sort` to use
+    `cquarry >= 1.32.0`'s language- and preference-aware `title_sort(...)`,
+    reading `per_language_title_sort_articles` and `title_series_sorting` from
+    `db.get_preference(...)`.
+  - Documented `cquarry >= 1.29.9`'s `SNAPSHOT_LEASH` (10 s) lock-raise
+    behavior (`sqlite3.OperationalError` when Calibre holds a write lock) in
+    `README.md` and each plugin's `README.md`.
+- Engine helper reuse (#5):
+  - `extract_isbn` and `quality_check` now delegate ISBN-10 / ISBN-13 check
+    digit validation to `cquarry.helpers.isbn_check_digit_is_valid`.
+  - `quality_check` resolves cover files via `db.get_cover_path()` and reads
+    `title_sort` from hydrated book rows instead of ad-hoc SQL and manual path
+    assembly.
+- `quality_check` v0.6.0 crosswalk parity (#5):
+  - Added the 7 missing ePub checks (`check_epub_jacket`,
+    `check_epub_no_jacket`, `check_epub_legacy_jacket`,
+    `check_epub_multiple_jackets`, `check_epub_no_repl_cover`,
+    `check_epub_no_svg_cover`, `check_epub_not_converted`), bringing
+    `EPUB_CHECKS` to all 41 crosswalk checks.
+  - Added `check_fix_book_size` (stored format-size repair via
+    `PlanGate.plan_refresh_format_size`), `fix_mobi_asin` (atomic stdlib
+    BOOKMOBI EXTH 113/504/501 writer in `quality_check/mobi_exth.py` with
+    PalmDB record-offset shifting, rollback on apply failure, and stored-size
+    refresh), `fix_normalize_fields` (Unicode NFC normalization over writable
+    fields, reporting non-NFC `title` and custom text columns as deferred until
+    host `PlanGate` exposes setters), and `check_fix_book_paths` (Calibre path
+    drift detection, wired to `PlanGate.plan_update_path` when exposed and
+    refusing to bypass `WriteGate` otherwise).
+  - Accepted crosswalk aliases `fix_author_initials` and `fix_author_ascii`,
+    applied first-author polarity in `fix_swap_author_names`, and added
+    `--search` targeting across `fix` and `search-epub`.
+- Performance and N+1 elimination (#5):
+  - Prefetched `db.get_all_books()` once per run in `extract_isbn scan`,
+    `find_duplicates search`, and `quality_check check`; prefetched
+    `db.get_comments()` once for metadata HTML checks; rewrote
+    `find_duplicates` `_unique_names` to use one `db.get_entities()` query;
+    read each MOBI header once per book across all 4 MOBI checks; and cached
+    decompressed member bytes/text on `EpubBook` so every HTML/CSS/NCX entry is
+    decoded at most once across all 41 ePub checks.
+- Strict CLI contracts and JSON output (#5):
+  - Replaced `parse_known_args` across all verbs in `find_duplicates` and
+    `quality_check` with strict `argparse` parsers (flag typos exit 2,
+    `-h`/`--help` exits 0).
+  - Standardized `--format {text,json}` (and `--output-format {text,json}` on
+    `find_duplicates remove-duplicate-formats` to keep its `--format FMT`
+    ebook-format filter backward-compatible) plus `--dry-run` override across
+    write verbs, keeping JSON stdout clean during `--apply`.
+- Test harness and documentation hygiene (#5):
+  - Added `tests/__init__.py` and `tests/_harness.py` (isolated
+    `CQUARRY_PLUGIN_HOME`, out-of-tree `backup_dir`, context-managed SQLite
+    helpers, repo-wide `SyntaxWarning` check), replaced the weak
+    `test_clean_book_has_no_findings` assertion with real behavioral checks,
+    and added 18 new tests (123 tests OK).
+  - Replaced stale `"Skeleton"` / `"Implementation pending"` text in
+    `README.md`, `quality_check/README.md`, `__init__.py` files, manifests,
+    and `roadmap.md`, and removed duplicate `# Patchnotes` headings from
+    historical entries in `patchnotes.md`.
+
 ## v0.5.4
 
 Released 2026-12-02. Fixes issues #2 and #3 in `quality_check` (manifest
@@ -84,8 +150,6 @@ Released 2026-12-02. Fixes issue #4 and adopts CalibreQuarry 3.98.1's mandatory
 - Tests: isolated `CQUARRY_PLUGIN_HOME` and out-of-tree `backup_dir` across the
   suite, plus 19 regression tests covering every fix (93 tests OK).
 
-# Patchnotes
-
 ## v0.5.2
 
 TESTS: the quality_check suite's own `_load_plugin` helper never
@@ -95,8 +159,6 @@ imports resolve their parent THROUGH sys.modules, so the suite failed
 to import wherever the harness's registration hadn't already primed
 the name. Registration added; suite 74 OK. (The single-file plugins'
 helpers never hit it: no relative imports, no parent lookup.)
-
-# Patchnotes
 
 ## v0.5.1
 
@@ -113,7 +175,6 @@ gate passed, the missing-family battery flagged the scratch's blank
 fields, the corrupt-placeholder file tripped corrupt_zip honestly, the
 swap-fix dry plan named the swap, and search-epub's does-not-contain
 ran clean.
-# Patchnotes
 
 ## v0.5.0
 
@@ -144,7 +205,6 @@ verb's error handling is honest: a raising check lands in a visible
 check-errors section instead of vanishing (found live: the first
 check_isbn port imported from plugin.py circularly and silently
 vanished behind the battery's exception handler).
-# Patchnotes
 
 ## v0.4.2
 
@@ -154,8 +214,6 @@ and pyproject), and the actions suite's version pin still asserted
 0.4.0 -- the version-sync gate caught both, and the release went out
 anyway, which is exactly the failure mode the gate exists to prevent.
 This release moves the carriers and the pin; no other code moved.
-
-# Patchnotes
 
 ## v0.4.1
 
@@ -169,7 +227,6 @@ missing). The host shipped them as calibrequarry 3.95.3; this release
 changes exactly one thing: the manifest floor moves to
 `calibrequarry >= 3.95.3`, so the version gates refuse v0.4.0's broken
 dependency window the honest way. No other code moved.
-# Patchnotes
 
 ## v0.4.0
 
@@ -191,7 +248,6 @@ matcher) supplies `rename --kind --from --to`. All actions are dry-run
 by default, plan through the contract-3 plan seam, and execute through
 the WriteGate's action seams (host >=3.95.2). Manifest: find_duplicates
 0.4.0, api_version 3.
-# Patchnotes
 
 ## v0.3.0
 
@@ -215,7 +271,6 @@ Manifest: find_duplicates 0.3.0 on api_version 2, floor calibrequarry
 >=3.95.0. The actions half (merge, binary-format removal, row deletion,
 bulk rename, the variations reports) stays the recorded Phase 2 actions
 box.
-# Patchnotes
 
 ## v0.2.0
 

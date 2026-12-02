@@ -5,7 +5,7 @@
 
 schema = 1
 name = "quality_check"
-version = "0.5.2"
+version = "0.6.0"
 api_version = 3
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -13,8 +13,8 @@ entry = "plugin:register"
 description = "A battery of cover, ePub-structure, ePub-style, MOBI/AZW, and metadata-quality checks with gated fixes (a 1:1 port of kiwidude68's Quality Check)."
 
 [requires]
-cquarry = ">=1.29.2"       # verified against the current engine release
-calibrequarry = ">=3.98.1" # WriteGate.apply mandatory backup_dir rail
+cquarry = ">=1.32.0"       # language-aware title_sort, isbn_check_digit_is_valid, get_cover_path, snapshot-leash lock behavior
+calibrequarry = ">=3.98.1" # WriteGate.apply mandatory backup_dir rail and PlanGate sort/size setters
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"

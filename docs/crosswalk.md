@@ -46,7 +46,7 @@ cites are upstream files. A check lands in code only after it has a row here.
 | Non-PDF spine windows `EPUB_FILE_SCANS` `((15,10,-5),(10,6,-4),(6,4,-2),(3,2,-1),(2,1,-1),(1,1,0))`, front forward / rear reversed / middle forward, stop on first hit (`nonpdf.py:17-22, 63-78`) | ported | Table carried verbatim; spine iteration via stdlib zip + OPF parsing through the host's file resolver instead of calibre's `EbookIterator`. |
 | Markup skipping + scan regex (`scan.py:17-20`: style blocks deleted, tags to `!`, the 9-22 char window ending in digit/x) | ported | Verbatim (pure logic). |
 | Cleanup: `-10 `/`-13 ` 4-char prefix strip, non-`[0-9X]` strip, all-identical-digit rejection (`scan.py:65-90`) | ported | Verbatim. |
-| Validation: ISBN-10 checksum unrestricted; ISBN-13 prefix gate (default `977/978/979`, comma-extended) then checksum; first ISBN-13 else first ISBN-10 (`scan.py:32-37`, calibre `check_isbn`) | ported | Checksum via the mod-11 / mod-10 formulas ported locally (stdlib, no calibre import); prefix list as config. |
+| Validation: ISBN-10 checksum unrestricted; ISBN-13 prefix gate (default `977/978/979`, comma-extended) then checksum; first ISBN-13 else first ISBN-10 (`scan.py:32-37`, calibre `check_isbn`) | ported | Checksum delegates to `cquarry.helpers.isbn_check_digit_is_valid` (`cquarry >= 1.32.0`); prefix list as config. |
 | Classification: extracted / same-isbn / failed / no-format (`jobs.py:83-92, 101-131`) | ported | The four classes and the detail-line format carried into the report. |
 | Write: bulk `set_field('identifiers', ...)`, key `isbn`, identical-skip (`action.py:160-177`) | ported | Through the host WriteGate (`set_identifier` seams); identical-skip policy carried. |
 | Staleness re-check before apply (`action.py:132-159`) | substituted | The host's read-back verify owns this class; the plan names the snapshot. |
@@ -160,10 +160,10 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | `fix_author_ascii` (unidecode rename) | substituted | The NFKD approximation (same substitution as the check; recorded). |
 | `fix_author_sort` / `fix_title_sort` (recompute + write) | ported | Through the host's sort seams. |
 | `check_fix_book_size` (stored size vs filesystem; `format_metadata(update_db=True)`) | ported | Upstream requires calibre >= 5.9's API; the port's equivalent is the host's format-metadata rescan; floor note in the manifest when pinned. |
-| `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported | The path-construction rule ports (author `|` -> `,` re-clause); the host's tree audit verifies the result. |
+| `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported (apply host-gated) | Path-construction and drift detection ported in `quality_check`; applying path relayout wires to `PlanGate.plan_update_path` once exposed by the host (refuses to bypass `WriteGate`). |
 | `cleanup_opf_files` (save-to-disk orphan cleanup) | declined | On upstream's own warning: never run against the calibre library itself. Recorded. |
-| `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | The EXTH rebuild is a stdlib MOBI updater port (upstream extends calibre's `MetadataUpdater`); the recorded port work. |
-| `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | The exclusion list carried verbatim. |
+| `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Atomic stdlib MOBI EXTH updater in `quality_check/mobi_exth.py` (shifts PalmDB offsets, preserves existing EXTH/DRM/title, rolls back on apply failure) plus `plan_refresh_format_size`. |
+| `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported (title/custom host-gated) | Exclusion list carried verbatim; writable fields (`authors`, `publisher`, `series`, `tags`, `comments`, `author_sort`, `title_sort`) apply through `PlanGate`; non-NFC `title` and text custom columns report as deferred until `PlanGate` exposes `plan_set_title`/`plan_set_column`. |
 | `fix_normalize_notes` (NFC over category notes; calibre >= 7 notes API) | deferred | Needs a host notes surface; recorded as the named deferred shape until the host exposes notes access. |
 
 ### Config and exclusions

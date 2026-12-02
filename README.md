@@ -16,21 +16,53 @@ plugins depend on the host's plugin API; the host depends on nothing here.
 
 ## Status
 
-Skeleton. The plugin system host ships in CalibreQuarry itself (Phase 21 of its
-roadmap); until it does, the manifests in this repository are the live contract
-and the code is placeholders. Each plugin directory carries a
-`cquarry-plugin.toml` declaring its capabilities and its minimum supported
-cquarry and calibrequarry versions.
+All three proof-of-concept ports are implemented, tested, and verified against
+the CalibreQuarry host (`calibrequarry >= 3.98.1`, `cquarry >= 1.32.0`),
+pure stdlib with zero third-party dependencies:
 
-## Install (once the host ships)
+- **extract_isbn** (`0.3.0`): scans EPUB spine windows, PDF page windows
+  (via poppler), and TXT files for printed ISBNs and adopts non-conflicting
+  values through the host's WriteGate (`scan [--ids/--search] [--prefixes ...]
+  [--format text|json] [--dry-run]`).
+- **find_duplicates** (`0.5.0`): title/author matcher ladder, byte-identical
+  binary comparison (per-library `sha_cache.json`), exact identifier compare
+  (`--type isbn` alias accepted), cross-library comparison (`--against PATH`),
+  per-library exemptions, variations reports, and gated `merge`, `delete`,
+  `remove-duplicate-formats`, and `rename` actions.
+- **quality_check** (`0.6.0`): 19 metadata checks (with language-aware
+  `check_title_sort`), 11 missing-data saved searches, 4 cover modes, 4
+  MOBI/AZW EXTH checks, 41 ePub structure/jacket/cover/conversion/style checks,
+  saved-regex `search-epub`, per-library `exclude` lists, and gated `fix` verbs
+  (author swap/initials/ASCII, author/title sorts, stored format-size repair,
+  atomic stdlib MOBI EXTH ASIN/EBOK repair, NFC field normalization, and book
+  path drift checks).
+
+Each plugin directory carries a `cquarry-plugin.toml` declaring its
+capabilities, `api_version`, and minimum supported `cquarry` and
+`calibrequarry` versions.
+
+## Install and use
 
 ```
 cquarry plugin add https://github.com/VirInvictus/cquarry-plugins
+cquarry plugin verify extract_isbn find_duplicates quality_check
+cquarry plugin approve extract_isbn find_duplicates quality_check
 ```
 
 The host classifies this repository by discovery (three manifests, one per
 plugin directory, so a multi-plugin source), reports what it found, and gates
-the write-capable plugins behind its verify-and-approve harness.
+the write-capable plugins behind its verify-and-approve harness. Write verbs
+default to dry-run; passing `--apply` with `--backup-dir` writes through the
+host's WriteGate behind the closed-Calibre guard and mandatory out-of-tree
+backup rail.
+
+## Locking behavior (`cquarry >= 1.29.9`)
+
+When Calibre holds a write lock on `metadata.db` for longer than `cquarry`'s
+`SNAPSHOT_LEASH` (10 seconds), opening the library raises
+`sqlite3.OperationalError` rather than falling back to a raw file copy that
+could read uncommitted rows. Close Calibre (or retry once Calibre releases
+the lock) before running plugins or `--against` cross-library scans.
 
 ## Layout
 

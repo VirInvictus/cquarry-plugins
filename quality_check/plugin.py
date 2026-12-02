@@ -14,29 +14,39 @@ saved-regex ePub content search.
 Verbs (all dry-run safe; fixes demand --apply):
 
   check [--family all|metadata|missing|covers|mobi|epub] [--ids/--search]
-        [--max-tags N] [--soundex...] [--format json]
-  fix --key swap-author-names|reformat-initials|ascii-authors|author-sort|
-        title-sort [--ids ID,...] [--initials-mode A.B.]
-  search-epub --pattern P [--scope html,css,opf,ncx,zip] [--ignore-case]
-        [--all-matches] [--exclude-matches] [--ids ID,...]
-  exclude --check KEY --add ID | --list [--check KEY] | --remove KEY ID
+        [--max-tags N] [--initials-mode A.B.] [--cover-mode ...]
+        [--format text|json]
+  fix --key KEY [--ids ID,... | --search QUERY] [--initials-mode A.B.]
+        [--dry-run] [--format text|json]
+  search-epub --pattern P [--scope html,plaintext,css,opf,ncx,zip]
+        [--ignore-case|--case-sensitive] [--all-matches] [--exclude-matches]
+        [--ids ID,... | --search QUERY] [--format text|json]
+  exclude --check KEY --add ID | --list [--check KEY] | --remove ID --check KEY
+        [--format text|json]
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import sys
+import unicodedata
 import zipfile
 from collections import defaultdict
 from pathlib import Path
 
-from . import checks_db, checks_epub
-from .checks_db import MISSING_SEARCHES, DEFAULT_MAX_TAGS
+from . import checks_db, checks_epub, mobi_exth
+from .checks_db import DEFAULT_MAX_TAGS, MISSING_SEARCHES, MOBI_FORMATS
 
 #: The ePub battery: check_key -> evaluate(epub_book) -> bool|None.
 EPUB_CHECKS = {
+    "check_epub_jacket": checks_epub.check_epub_jacket,
+    "check_epub_no_jacket": checks_epub.check_epub_no_jacket,
+    "check_epub_legacy_jacket": checks_epub.check_epub_legacy_jacket,
+    "check_epub_multiple_jackets": checks_epub.check_epub_multiple_jackets,
     "check_epub_no_container": checks_epub.check_no_container,
     "check_epub_namespaces": checks_epub.check_namespaces,
     "check_epub_non_dc_metadata": checks_epub.check_non_dc_metadata,
@@ -55,8 +65,11 @@ EPUB_CHECKS = {
     "check_epub_toc_broken": checks_epub.check_toc_broken_links,
     "check_epub_guide_broken": checks_epub.check_guide_broken_links,
     "check_epub_repl_cover": checks_epub.check_replaceable_cover,
+    "check_epub_no_repl_cover": checks_epub.check_no_replaceable_cover,
     "check_epub_svg_cover": checks_epub.check_calibre_svg_cover,
+    "check_epub_no_svg_cover": checks_epub.check_no_calibre_svg_cover,
     "check_epub_converted": checks_epub.check_conversion,
+    "check_epub_not_converted": checks_epub.check_not_converted,
     "check_epub_html_oversize": checks_epub.check_html_size,
     "check_epub_drm": checks_epub.check_drm,
     "check_epub_adobe_meta_tags": checks_epub.check_drm_meta,
@@ -73,41 +86,57 @@ EPUB_CHECKS = {
     "check_epub_smarten_punctuation": checks_epub.check_smarten_punctuation,
 }
 
-#: The metadata-quality family: check_key -> (fn(db, book_id, ...)).
+#: The metadata-quality family: check_key -> (fn(db, book_id, **kw)).
 METADATA_CHECKS = {
-    "check_title_sort": lambda db, bid, **kw: checks_db.check_title_sort(db, bid),
-    "check_author_sort": lambda db, bid, **kw: checks_db.check_author_sort(db, bid),
-    "check_isbn": lambda db, bid, **kw: checks_db.check_isbn_checksum(db, bid),
-    "check_pubdate": lambda db, bid, **kw: checks_db.check_pubdate_unchanged(db, bid),
+    "check_title_sort": lambda db, bid, **kw: checks_db.check_title_sort(
+        db,
+        bid,
+        book=kw.get("book"),
+        ts_order=kw.get("ts_order"),
+        ts_articles=kw.get("ts_articles"),
+    ),
+    "check_author_sort": lambda db, bid, **kw: checks_db.check_author_sort(
+        db, bid, book=kw.get("book")
+    ),
+    "check_isbn": lambda db, bid, **kw: checks_db.check_isbn_checksum(
+        db, bid, book=kw.get("book")
+    ),
+    "check_pubdate": lambda db, bid, **kw: checks_db.check_pubdate_unchanged(
+        db, bid, book=kw.get("book")
+    ),
     "check_excess_tags": lambda db, bid, **kw: checks_db.check_excess_tags(
-        db, bid, kw.get("max_tags", DEFAULT_MAX_TAGS)
+        db, bid, kw.get("max_tags", DEFAULT_MAX_TAGS), book=kw.get("book")
     ),
     "check_html_comments": lambda db, bid, **kw: checks_db.check_html_in_comments(
-        db, bid
+        db, bid, comments_map=kw.get("comments_map")
     ),
     "check_no_html_comments": lambda db, bid, **kw: checks_db.check_no_html_in_comments(
-        db, bid
+        db, bid, comments_map=kw.get("comments_map")
     ),
     "check_authors_commas": lambda db, bid, **kw: checks_db.check_authors_commas(
-        db, bid
+        db, bid, book=kw.get("book")
     ),
     "check_authors_no_commas": lambda db, bid, **kw: checks_db.check_authors_no_commas(
-        db, bid
+        db, bid, book=kw.get("book")
     ),
-    "check_authors_case": lambda db, bid, **kw: checks_db.check_authors_case(db, bid),
+    "check_authors_case": lambda db, bid, **kw: checks_db.check_authors_case(
+        db, bid, book=kw.get("book")
+    ),
     "check_authors_non_alphabetic": lambda db, bid, **kw: (
-        checks_db.check_authors_non_alpha(db, bid)
+        checks_db.check_authors_non_alpha(db, bid, book=kw.get("book"))
     ),
     "check_authors_non_ascii": lambda db, bid, **kw: checks_db.check_authors_non_ascii(
-        db, bid
+        db, bid, book=kw.get("book")
     ),
     "check_authors_initials": lambda db, bid, **kw: checks_db.check_authors_initials(
-        db, bid, kw.get("initials_mode", "A.B.")
+        db, bid, kw.get("initials_mode", "A.B."), book=kw.get("book")
     ),
     "check_titles_series": lambda db, bid, **kw: (
-        checks_db.check_titles_with_series_info(db, bid)
+        checks_db.check_titles_with_series_info(db, bid, book=kw.get("book"))
     ),
-    "check_title_case": lambda db, bid, **kw: checks_db.check_title_case(db, bid),
+    "check_title_case": lambda db, bid, **kw: checks_db.check_title_case(
+        db, bid, book=kw.get("book")
+    ),
     "check_dup_isbn": lambda db, bid, **kw: False,
     "check_duplicate_series": lambda db, bid, **kw: False,
     "check_series_gaps": lambda db, bid, **kw: False,
@@ -116,16 +145,16 @@ METADATA_CHECKS = {
 
 MOBI_CHECKS = {
     "check_mobi_missing_ebok": lambda db, bid, **kw: checks_db.check_mobi_missing_ebok(
-        db, bid
+        db, bid, exth_by_fmt=kw.get("exth_by_fmt")
     ),
     "check_mobi_missing_asin": lambda db, bid, **kw: checks_db.check_mobi_missing_asin(
-        db, bid
+        db, bid, exth_by_fmt=kw.get("exth_by_fmt")
     ),
     "check_mobi_share_disabled": lambda db, bid, **kw: (
-        checks_db.check_mobi_share_disabled(db, bid)
+        checks_db.check_mobi_share_disabled(db, bid, exth_by_fmt=kw.get("exth_by_fmt"))
     ),
     "check_mobi_clipping_limit": lambda db, bid, **kw: (
-        checks_db.check_mobi_clipping_limit(db, bid)
+        checks_db.check_mobi_clipping_limit(db, bid, exth_by_fmt=kw.get("exth_by_fmt"))
     ),
 }
 
@@ -137,13 +166,65 @@ FAMILIES = {
     "epub": EPUB_CHECKS,
 }
 
+FIX_KEYS = (
+    "fix_swap_author_names",
+    "fix_reformat_initials",
+    "fix_author_initials",
+    "fix_ascii_authors",
+    "fix_author_ascii",
+    "fix_author_sort",
+    "fix_title_sort",
+    "check_fix_book_size",
+    "check_fix_book_paths",
+    "fix_mobi_asin",
+    "fix_normalize_fields",
+)
+SELECTION_ONLY_FIXES = frozenset(
+    {
+        "fix_swap_author_names",
+        "fix_reformat_initials",
+        "fix_author_initials",
+        "fix_ascii_authors",
+        "fix_author_ascii",
+        "fix_mobi_asin",
+    }
+)
+SEARCH_EPUB_SCOPES = frozenset({"html", "plaintext", "css", "opf", "ncx", "zip"})
 
-def _scope(context, args, db):
-    db = context.db
+
+def _parse_args(parser: argparse.ArgumentParser, argv: list[str]):
+    """Strict argparse wrapper: exits 2 on bad flags/typos, 0 on --help."""
+    try:
+        return parser.parse_args(argv), None
+    except SystemExit as exc:
+        code = int(exc.code) if isinstance(exc.code, int) else 2
+        return None, code
+
+
+def _apply_actions(context, actions, *, json_mode: bool) -> int:
+    """Execute actions via WriteGate, keeping stdout clean in JSON mode."""
+    if json_mode:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return context.write.apply(
+                context.db_path,
+                actions,
+                backup_dir=context.backup_dir,
+                quiet=True,
+            )
+    return context.write.apply(
+        context.db_path,
+        actions,
+        backup_dir=context.backup_dir,
+    )
+
+
+def _scope(context, args, db, books_by_id=None):
     if getattr(args, "ids", None):
         return set(_parse_ids(args.ids))
     if getattr(args, "search", None):
         return set(db.search(args.search))
+    if books_by_id is not None:
+        return set(books_by_id)
     return set(db.all_ids())
 
 
@@ -151,12 +232,13 @@ def _parse_ids(raw):
     return [int(p.strip()) for p in raw.split(",") if p.strip()]
 
 
-def _exclusions_for(context, check_key):
-    """Per-library exclusion list for one check (contract-2 config)."""
+def _exclusions_map(context) -> dict[str, set[int]]:
+    """Per-library exclusions loaded once per run: {check_key: {book_ids}}."""
     config = context.load_config()
     key = str(Path(context.db_path).resolve())
     lib = config.get("libraries", {}).get(key, {})
-    return set(lib.get("exclusionsByCheck", {}).get(check_key, []))
+    raw = lib.get("exclusionsByCheck", {})
+    return {k: set(v) for k, v in raw.items()}
 
 
 def check(context, argv: list[str]) -> int:
@@ -184,12 +266,21 @@ def check(context, argv: list[str]) -> int:
     parser.add_argument("--cover-height", type=int, default=0)
     parser.add_argument("--cover-aspect", type=float, default=None)
     parser.add_argument("--cover-tolerance", type=float, default=10.0)
-    parser.add_argument("--format", default=None)
-    args, _unknown = parser.parse_known_args(argv)
+    parser.add_argument("--format", default="text", choices=("text", "json"))
+    args, parse_code = _parse_args(parser, argv)
+    if parse_code is not None:
+        return parse_code
     db = context.db
-    targets = _scope(context, args, db)
+    books_by_id = {b["id"]: b for b in db.get_all_books()}
+    try:
+        targets = _scope(context, args, db, books_by_id=books_by_id)
+    except ValueError as exc:
+        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+        return 2
+    exclusions_by_check = _exclusions_map(context)
     results: dict[str, list[int]] = defaultdict(list)
     errors: list[str] = []
+    sorted_targets = sorted(targets)
 
     # -- missing family: saved-search expressions carried verbatim --
     if args.family in ("all", "missing"):
@@ -199,48 +290,65 @@ def check(context, argv: list[str]) -> int:
             except Exception:
                 found = set()
             if found:
-                excluded = _exclusions_for(context, key)
-                results[key] = sorted(found - excluded)
+                excluded = exclusions_by_check.get(key, set())
+                kept = sorted(found - excluded)
+                if kept:
+                    results[key] = kept
 
-    # -- metadata family --
+    # -- metadata family (bulk-prefetched rows & comments, zero N+1 queries) --
     if args.family in ("all", "metadata"):
-        # duplicate-isbn groups once, then per-book predicate
-        isbn_groups: dict = defaultdict(set)
-        for book_id in targets:
-            isbn = db.get_identifiers(book_id).get("isbn", "")
+        ts_order, ts_articles = checks_db.title_sort_prefs(db)
+        comments_map = db.get_comments()
+        isbn_groups: dict[str, set[int]] = defaultdict(set)
+        series_groups: dict[tuple[str, float], set[int]] = defaultdict(set)
+        series_ints: dict[str, set[int]] = defaultdict(set)
+        for book_id in sorted_targets:
+            book = books_by_id.get(book_id)
+            if not book:
+                continue
+            isbn = (book.get("identifiers") or {}).get("isbn", "")
             if isbn:
                 isbn_groups[isbn].add(book_id)
-        series_groups: dict = defaultdict(set)
-        series_ints: dict = defaultdict(set)
-        for book_id in targets:
-            book = db.get_book(book_id, include_comments=False)
-            series = book.get("series") if book else None
+            series = book.get("series")
             if series:
                 idx = float(book.get("series_index") or 0)
                 series_groups[(series, round(idx, 4))].add(book_id)
                 if idx > 0 and idx == int(idx):
                     series_ints[series].add(int(idx))
-        series_disordered = checks_db.find_disordered_series_books(db, targets)
-        kw = {"max_tags": args.max_tags, "initials_mode": args.initials_mode}
+        series_disordered = checks_db.find_disordered_series_books(
+            db, sorted_targets, books_by_id=books_by_id
+        )
+        base_kw = {
+            "max_tags": args.max_tags,
+            "initials_mode": args.initials_mode,
+            "comments_map": comments_map,
+            "ts_order": ts_order,
+            "ts_articles": ts_articles,
+        }
         for key, fn in METADATA_CHECKS.items():
-            excluded = _exclusions_for(context, key)
+            excluded = exclusions_by_check.get(key, set())
             flagged = []
-            for book_id in sorted(targets):
+            for book_id in sorted_targets:
+                book = books_by_id.get(book_id)
                 try:
                     if key in ("check_dup_isbn", "check_duplicate_isbn"):
-                        hit = checks_db.check_duplicate_isbn(db, book_id, isbn_groups)
+                        hit = checks_db.check_duplicate_isbn(
+                            db, book_id, isbn_groups, book=book
+                        )
                     elif key == "check_duplicate_series":
                         hit = checks_db.check_duplicate_series(
-                            db, book_id, series_groups
+                            db, book_id, series_groups, book=book
                         )
                     elif key == "check_series_gaps":
-                        hit = checks_db.check_series_gaps(db, book_id, series_ints)
+                        hit = checks_db.check_series_gaps(
+                            db, book_id, series_ints, book=book
+                        )
                     elif key == "check_series_pubdate":
                         hit = checks_db.check_series_pubdate_order(
                             db, book_id, series_disordered
                         )
                     else:
-                        hit = fn(db, book_id, **kw)
+                        hit = fn(db, book_id, book=book, **base_kw)
                 except Exception as exc:
                     errors.append(f"{key} #{book_id}: {exc!r}")
                     continue
@@ -262,9 +370,9 @@ def check(context, argv: list[str]) -> int:
             cover_mode = "no-cover"
     if args.family in ("all", "covers") and cover_mode is not None:
         cover_key = f"check_cover_{cover_mode.replace('-', '_')}"
-        excluded = _exclusions_for(context, cover_key)
+        excluded = exclusions_by_check.get(cover_key, set())
         flagged = []
-        for book_id in sorted(targets):
+        for book_id in sorted_targets:
             try:
                 if cover_mode == "no-cover":
                     hit = checks_db.check_cover_size(db, book_id, None, 0)
@@ -292,21 +400,35 @@ def check(context, argv: list[str]) -> int:
         if flagged:
             results[cover_key] = flagged
 
-    # -- mobi family --
+    # -- mobi family (read each MOBI header at most once per book) --
     if args.family in ("all", "mobi"):
+        mobi_upper = {f.upper() for f in MOBI_FORMATS}
+        exth_cache: dict[int, dict[str, dict[int, bytes]]] = {}
+        for book_id in sorted_targets:
+            book = books_by_id.get(book_id)
+            fmts = {f.upper() for f in (book.get("formats") or ())} if book else None
+            if fmts is not None and not (fmts & mobi_upper):
+                exth_cache[book_id] = {}
+            else:
+                exth_cache[book_id] = checks_db.read_book_mobi_exth(db, book_id)
         for key, fn in MOBI_CHECKS.items():
-            excluded = _exclusions_for(context, key)
-            flagged = [b for b in sorted(targets) if fn(db, b)]
-            flagged = [b for b in flagged if b not in excluded]
+            excluded = exclusions_by_check.get(key, set())
+            flagged = [
+                b
+                for b in sorted_targets
+                if b not in excluded and fn(db, b, exth_by_fmt=exth_cache[b])
+            ]
             if flagged:
                 results[key] = flagged
 
-    # -- epub family --
+    # -- epub family (cached member reads per EpubBook) --
     if args.family in ("all", "epub"):
-        excluded_any = {}
-        for key in EPUB_CHECKS:
-            excluded_any[key] = _exclusions_for(context, key)
-        for book_id in sorted(targets):
+        for book_id in sorted_targets:
+            book_row = books_by_id.get(book_id)
+            if book_row is not None and "EPUB" not in {
+                f.upper() for f in (book_row.get("formats") or ())
+            }:
+                continue
             formats = context.format_paths(book_id)
             epub = next((p for f, p in formats.items() if f.upper() == "EPUB"), None)
             if epub is None or not Path(epub).exists():
@@ -314,22 +436,28 @@ def check(context, argv: list[str]) -> int:
             try:
                 book = checks_epub.EpubBook(Path(epub))
             except zipfile.BadZipFile, KeyError:
-                results["check_epub_corrupt_zip"].append(book_id)
+                if book_id not in exclusions_by_check.get(
+                    "check_epub_corrupt_zip", set()
+                ):
+                    results["check_epub_corrupt_zip"].append(book_id)
                 continue
             with book:
                 for key, fn in EPUB_CHECKS.items():
+                    if book_id in exclusions_by_check.get(key, set()):
+                        continue
                     try:
                         hit = fn(book)
                     except Exception:
                         hit = False
-                    if hit is True and book_id not in excluded_any[key]:
+                    if hit is True:
                         results[key].append(book_id)
 
     if args.format == "json":
         payload = {
+            "checks_run": len(results),
+            "errors": errors,
             "results": {k: v for k, v in sorted(results.items())},
             "scope": len(targets),
-            "checks_run": len(results),
         }
         print(json.dumps(payload, indent=1, sort_keys=True))
         return 1 if results else 0
@@ -349,74 +477,403 @@ def check(context, argv: list[str]) -> int:
     return 1 if results else 0
 
 
+def _resolve_asin(book: dict) -> tuple[str, str]:
+    """Upstream check_fix.py ASIN priority: asin/mobi-asin -> amazon ->
+    amazon_* -> book uuid."""
+    identifiers = book.get("identifiers") or {}
+    for key, val in identifiers.items():
+        if key.lower() in ("asin", "mobi-asin") and val:
+            return f"ASIN identifier ({key})", val
+    for key, val in identifiers.items():
+        if key.lower() == "amazon" and val:
+            return "Amazon.com identifier", val
+    for key in sorted(identifiers):
+        if key.lower().startswith("amazon_") and identifiers[key]:
+            return f"{key} identifier", identifiers[key]
+    return "book uuid", book.get("uuid") or ""
+
+
+def _swap_author_name(author: str, target_with_comma: bool) -> str:
+    if not target_with_comma and "," in author:
+        parts = author.split(",")
+        if len(parts) <= 1:
+            return author
+        surname = parts[0].strip()
+        given = " ".join(p.strip() for p in parts[1:] if p.strip())
+        return f"{given} {surname}".strip()
+    if target_with_comma and "," not in author:
+        parts = author.split()
+        if len(parts) <= 1:
+            return author
+        return f"{parts[-1]}, {' '.join(parts[:-1])}"
+    return author
+
+
+def _normalize_nfc(value):
+    if isinstance(value, str):
+        return unicodedata.normalize("NFC", value)
+    if isinstance(value, list):
+        return [
+            unicodedata.normalize("NFC", v) if isinstance(v, str) else v for v in value
+        ]
+    if isinstance(value, tuple):
+        return tuple(
+            unicodedata.normalize("NFC", v) if isinstance(v, str) else v for v in value
+        )
+    return value
+
+
 def fix(context, argv: list[str]) -> int:
     """The gated fixes (upstream's fix menus, CLI-mapped)."""
     parser = argparse.ArgumentParser(prog="quality_check fix")
-    parser.add_argument(
-        "--key",
-        required=True,
-        choices=(
-            "fix_swap_author_names",
-            "fix_reformat_initials",
-            "fix_ascii_authors",
-            "fix_author_sort",
-            "fix_title_sort",
-        ),
-    )
-    parser.add_argument("--ids", required=True)
+    parser.add_argument("--key", required=True, choices=FIX_KEYS)
+    parser.add_argument("--ids", default=None)
+    parser.add_argument("--search", default=None)
     parser.add_argument(
         "--initials-mode", default="A.B.", choices=("A.B.", "A. B.", "A B", "AB")
     )
-    args, _unknown = parser.parse_known_args(argv)
-    ids = _parse_ids(args.ids)
-    if not ids:
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--format", default="text", choices=("text", "json"))
+    args, parse_code = _parse_args(parser, argv)
+    if parse_code is not None:
+        return parse_code
+
+    db = context.db
+    books_by_id = {b["id"]: b for b in db.get_all_books()}
+    if args.key in SELECTION_ONLY_FIXES and not args.ids and not args.search:
         print(
-            "ERROR: fix needs --ids (upstream's selection-only scope)", file=sys.stderr
+            "ERROR: fix needs --ids or --search (upstream's selection-only scope)",
+            file=sys.stderr,
         )
         return 2
-    db = context.db
-    if not context.can_write:
-        actions, lines = _plan_fix(context, args, ids, db)
-        lines.insert(0, "DRY RUN: fix plan (--apply executes)")
+    try:
+        if args.ids is not None:
+            ids = _parse_ids(args.ids)
+            if not ids:
+                print("ERROR: --ids must name at least one book id", file=sys.stderr)
+                return 2
+        elif args.search is not None:
+            ids = sorted(set(db.search(args.search)))
+        else:
+            ids = sorted(books_by_id)
+    except ValueError as exc:
+        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+        return 2
+
+    effective_write = context.can_write and not args.dry_run
+    if args.key == "fix_mobi_asin":
+        return _run_fix_mobi_asin(
+            context, args, ids, db, books_by_id, effective_write=effective_write
+        )
+
+    actions, lines, deferred = _plan_fix(context, args, ids, db, books_by_id)
+
+    if not effective_write:
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action_count": len(actions),
+                        "actions": [label for label, _act in actions],
+                        "applied": False,
+                        "deferred": deferred,
+                        "dry_run": True,
+                        "exit_code": 0,
+                        "key": args.key,
+                        "plan_lines": lines,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+            return 0
+        print("DRY RUN: fix plan (--apply executes)")
         for line in lines:
             print(line)
+        for note in deferred:
+            print(f"  DEFERRED: {note}")
         print(f"plan: {len(actions)} action(s)")
         return 0
-    actions, lines = _plan_fix(context, args, ids, db)
-    for line in lines:
-        print(line)
+
+    if args.key == "check_fix_book_paths" and deferred and not actions:
+        msg = (
+            "check_fix_book_paths found path drift, but this host does not yet "
+            "expose PlanGate.plan_update_path; refusing to bypass WriteGate"
+        )
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action_count": 0,
+                        "actions": [],
+                        "applied": False,
+                        "deferred": deferred,
+                        "dry_run": False,
+                        "error": msg,
+                        "exit_code": 1,
+                        "key": args.key,
+                        "plan_lines": lines,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        else:
+            for line in lines:
+                print(line)
+            print(f"ERROR: {msg}", file=sys.stderr)
+        return 1
+
+    if args.format == "text":
+        for line in lines:
+            print(line)
+        for note in deferred:
+            print(f"  DEFERRED: {note}")
     if not actions:
-        print("nothing to apply")
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action_count": 0,
+                        "actions": [],
+                        "applied": False,
+                        "deferred": deferred,
+                        "dry_run": False,
+                        "exit_code": 0,
+                        "key": args.key,
+                        "plan_lines": lines,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        else:
+            print("nothing to apply")
         return 0
-    code = context.write.apply(context.db_path, actions, backup_dir=context.backup_dir)
-    if code == 0:
+
+    code = _apply_actions(context, actions, json_mode=(args.format == "json"))
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "action_count": len(actions),
+                    "actions": [label for label, _act in actions],
+                    "applied": code == 0,
+                    "deferred": deferred,
+                    "dry_run": False,
+                    "exit_code": code,
+                    "key": args.key,
+                    "plan_lines": lines,
+                },
+                indent=1,
+                sort_keys=True,
+            )
+        )
+    elif code == 0:
         print(f"applied {len(actions)} fix action(s)")
     return code
 
 
-def _plan_fix(context, args, ids, db):
-    from cquarry.helpers import author_to_author_sort, title_sort
-
-    actions = []
-    lines = []
+def _run_fix_mobi_asin(
+    context,
+    args,
+    ids: list[int],
+    db,
+    books_by_id: dict[int, dict],
+    *,
+    effective_write: bool,
+) -> int:
+    """Plan and optionally apply EXTH 113/504/501 ASIN/EBOK updates to MOBI/AZW/AZW3
+    files atomically, then refresh stored format sizes through WriteGate."""
+    updates: list[tuple[int, str, Path, str, str, str]] = []
+    lines: list[str] = []
     for book_id in ids:
-        book = db.get_book(book_id, include_comments=False)
+        book = books_by_id.get(book_id)
         if not book:
             lines.append(f"  #{book_id}: MISSING BOOK, skipped")
             continue
-        authors = list(book.get("authors") or [])
-        if args.key == "fix_swap_author_names":
-            swapped = []
-            for a in authors:
-                if "," in a:
-                    last, _sep, first = a.partition(",")
-                    swapped.append(f"{first.strip()} {last.strip()}")
-                else:
-                    parts = a.rsplit(" ", 1)
-                    swapped.append(f"{parts[1]}, {parts[0]}" if len(parts) == 2 else a)
-            actions.append(context.plan.plan_set_authors(book_id, swapped))
-            lines.append(f"  #{book_id}: authors swap -> {swapped}")
-        elif args.key == "fix_reformat_initials":
+        formats = db.get_formats(book_id)
+        found_any = False
+        asin_source, asin = _resolve_asin(book)
+        if not asin:
+            lines.append(f"  #{book_id}: no ASIN or uuid available, skipped")
+            continue
+        for fmt in MOBI_FORMATS:
+            detail = formats.get(fmt)
+            if detail is None:
+                continue
+            path = Path(detail["path"])
+            if not path.is_file():
+                lines.append(f"  #{book_id} {fmt}: FILE MISSING ({path.name}), skipped")
+                continue
+            found_any = True
+            if not mobi_exth.is_bookmobi(path):
+                lines.append(f"  #{book_id} {fmt}: skipped (not a BOOKMOBI file)")
+                continue
+            try:
+                exth = mobi_exth.read_exth(path)
+            except (mobi_exth.NotMobiError, OSError) as exc:
+                lines.append(f"  #{book_id} {fmt}: skipped ({exc})")
+                continue
+            asin_bytes = asin.encode("utf-8", "replace")
+            if (
+                exth.get(113) == asin_bytes
+                and exth.get(504) == asin_bytes
+                and exth.get(501) == b"EBOK"
+            ):
+                lines.append(
+                    f"  #{book_id} {fmt}: EXTH ASIN/EBOK already matches {asin!r}"
+                )
+                continue
+            updates.append((book_id, fmt, path, detail["name"], asin, asin_source))
+            lines.append(
+                f"  #{book_id} {fmt}: set EXTH 113/504={asin!r} ({asin_source}), 501=EBOK"
+            )
+        if not found_any:
+            lines.append(f"  #{book_id}: no MOBI/AZW/AZW3 format on disk, skipped")
+
+    if not effective_write:
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action_count": len(updates),
+                        "actions": [
+                            f"update EXTH ASIN={asin} (EBOK) on book {bid} {fmt}"
+                            for bid, fmt, _p, _n, asin, _s in updates
+                        ],
+                        "applied": False,
+                        "deferred": [],
+                        "dry_run": True,
+                        "exit_code": 0,
+                        "key": args.key,
+                        "plan_lines": lines,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+            return 0
+        print("DRY RUN: fix plan (--apply executes)")
+        for line in lines:
+            print(line)
+        print(f"plan: {len(updates)} MOBI EXTH update(s)")
+        return 0
+
+    if not updates:
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action_count": 0,
+                        "actions": [],
+                        "applied": False,
+                        "deferred": [],
+                        "dry_run": False,
+                        "exit_code": 0,
+                        "key": args.key,
+                        "plan_lines": lines,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        else:
+            for line in lines:
+                print(line)
+            print("nothing to apply")
+        return 0
+
+    originals: list[tuple[Path, bytes]] = []
+    actions = []
+    try:
+        for book_id, fmt, path, name, asin, _src in updates:
+            originals.append((path, path.read_bytes()))
+            new_size = mobi_exth.update_exth_asin(path, asin, b"EBOK")
+            actions.append(
+                context.plan.plan_refresh_format_size(book_id, fmt, name, new_size)
+            )
+        code = _apply_actions(context, actions, json_mode=(args.format == "json"))
+    except BaseException:
+        for path, data in reversed(originals):
+            path.write_bytes(data)
+        raise
+    if code != 0:
+        for path, data in reversed(originals):
+            path.write_bytes(data)
+
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "action_count": len(actions),
+                    "actions": [label for label, _act in actions],
+                    "applied": code == 0,
+                    "deferred": [],
+                    "dry_run": False,
+                    "exit_code": code,
+                    "key": args.key,
+                    "plan_lines": lines,
+                },
+                indent=1,
+                sort_keys=True,
+            )
+        )
+        return code
+    for line in lines:
+        print(line)
+    if code == 0:
+        print(f"applied {len(actions)} MOBI EXTH update(s)")
+    return code
+
+
+def _plan_fix(context, args, ids, db, books_by_id):
+    from cquarry.helpers import unpipe_author
+
+    actions = []
+    lines = []
+    deferred: list[str] = []
+    key = args.key
+    if key == "fix_author_initials":
+        key = "fix_reformat_initials"
+    elif key == "fix_author_ascii":
+        key = "fix_ascii_authors"
+
+    ts_order, ts_articles = (
+        checks_db.title_sort_prefs(db) if key == "fix_title_sort" else (None, None)
+    )
+    comments_map = db.get_comments() if key == "fix_normalize_fields" else None
+    custom_text_cols = (
+        [
+            col
+            for col in db.get_custom_columns().values()
+            if (col.get("datatype") or "").lower() in ("text", "comments", "series")
+        ]
+        if key == "fix_normalize_fields"
+        else []
+    )
+    seen_entity_renames: set[tuple[str, str, str]] = set()
+
+    for book_id in ids:
+        book = books_by_id.get(book_id)
+        if not book:
+            lines.append(f"  #{book_id}: MISSING BOOK, skipped")
+            continue
+        authors = [unpipe_author(a) for a in (book.get("authors") or [])]
+
+        if key == "fix_swap_author_names":
+            if not authors:
+                lines.append(f"  #{book_id}: no authors, skipped")
+                continue
+            target_with_comma = "," not in authors[0]
+            swapped = [_swap_author_name(a, target_with_comma) for a in authors]
+            if swapped != authors:
+                actions.append(context.plan.plan_set_authors(book_id, swapped))
+                lines.append(f"  #{book_id}: authors swap -> {swapped}")
+            else:
+                lines.append(f"  #{book_id}: authors unchanged")
+
+        elif key == "fix_reformat_initials":
             new_authors = [
                 checks_db.formatted_author_initials(a, args.initials_mode)
                 for a in authors
@@ -428,19 +885,167 @@ def _plan_fix(context, args, ids, db):
                 lines.append(
                     f"  #{book_id}: initials already match {args.initials_mode}"
                 )
-        elif args.key == "fix_ascii_authors":
+
+        elif key == "fix_ascii_authors":
             new_authors = [checks_db._decode_ascii(a) for a in authors]
-            actions.append(context.plan.plan_set_authors(book_id, new_authors))
-            lines.append(f"  #{book_id}: ascii -> {new_authors}")
-        elif args.key == "fix_author_sort":
-            computed = " & ".join(author_to_author_sort(a) for a in authors)
-            actions.append(context.plan.plan_set_author_sort(book_id, computed))
-            lines.append(f"  #{book_id}: author sort -> {computed!r}")
-        elif args.key == "fix_title_sort":
-            computed = title_sort(book.get("title", ""))
-            actions.append(context.plan.plan_set_title_sort(book_id, computed))
-            lines.append(f"  #{book_id}: title sort -> {computed!r}")
-    return actions, lines
+            if new_authors != authors:
+                actions.append(context.plan.plan_set_authors(book_id, new_authors))
+                lines.append(f"  #{book_id}: ascii -> {new_authors}")
+            else:
+                lines.append(f"  #{book_id}: authors already ASCII")
+
+        elif key == "fix_author_sort":
+            computed = checks_db.compute_author_sort(db, book_id, book)
+            stored = book.get("author_sort") or ""
+            if computed and computed != stored:
+                actions.append(context.plan.plan_set_author_sort(book_id, computed))
+                lines.append(f"  #{book_id}: author sort -> {computed!r}")
+            else:
+                lines.append(f"  #{book_id}: author sort already current")
+
+        elif key == "fix_title_sort":
+            computed = checks_db.compute_title_sort(
+                book, ts_order=ts_order, ts_articles=ts_articles
+            )
+            stored = book.get("title_sort") or ""
+            if computed != stored:
+                actions.append(context.plan.plan_set_title_sort(book_id, computed))
+                lines.append(f"  #{book_id}: title sort -> {computed!r}")
+            else:
+                lines.append(f"  #{book_id}: title sort already current")
+
+        elif key == "check_fix_book_size":
+            formats = db.get_formats(book_id)
+            if not formats:
+                continue
+            for fmt, detail in sorted(formats.items()):
+                path = Path(detail["path"])
+                if not path.is_file():
+                    lines.append(
+                        f"  #{book_id} {fmt}: FILE MISSING ({path.name}), skipped"
+                    )
+                    continue
+                actual = path.stat().st_size
+                stored_size = detail.get("size_bytes")
+                if actual != stored_size:
+                    actions.append(
+                        context.plan.plan_refresh_format_size(
+                            book_id, fmt, detail["name"], actual
+                        )
+                    )
+                    lines.append(
+                        f"  #{book_id} {fmt}: size {stored_size} -> {actual} bytes"
+                    )
+
+        elif key == "check_fix_book_paths":
+            existing = (book.get("path") or "").replace("\\", "/")
+            expected = checks_db.construct_expected_book_path(
+                book_id, book.get("title") or "", book.get("authors") or []
+            )
+            if existing == expected:
+                continue
+            lines.append(f"  #{book_id}: path {existing!r} -> {expected!r}")
+            plan_update = getattr(context.plan, "plan_update_path", None)
+            if callable(plan_update):
+                actions.append(plan_update(book_id))
+            else:
+                deferred.append(
+                    f"#{book_id} path {existing!r} -> {expected!r} "
+                    "(requires host PlanGate.plan_update_path)"
+                )
+
+        elif key == "fix_normalize_fields":
+            title = book.get("title") or ""
+            norm_title = _normalize_nfc(title)
+            if title != norm_title:
+                plan_title = getattr(context.plan, "plan_set_title", None)
+                if callable(plan_title):
+                    actions.append(plan_title(book_id, norm_title))
+                    lines.append(f"  #{book_id}: title NFC normalized")
+                else:
+                    deferred.append(
+                        f"#{book_id} title non-NFC (requires host PlanGate.plan_set_title)"
+                    )
+
+            raw_authors = list(book.get("authors") or [])
+            norm_authors = _normalize_nfc(raw_authors)
+            if raw_authors != norm_authors:
+                actions.append(
+                    context.plan.plan_set_authors(
+                        book_id, [unpipe_author(a) for a in norm_authors]
+                    )
+                )
+                lines.append(f"  #{book_id}: authors NFC normalized -> {norm_authors}")
+
+            asort = book.get("author_sort") or ""
+            norm_asort = _normalize_nfc(asort)
+            if asort != norm_asort:
+                actions.append(context.plan.plan_set_author_sort(book_id, norm_asort))
+                lines.append(f"  #{book_id}: author_sort NFC normalized")
+
+            tsort = book.get("title_sort") or ""
+            norm_tsort = _normalize_nfc(tsort)
+            if tsort != norm_tsort:
+                actions.append(context.plan.plan_set_title_sort(book_id, norm_tsort))
+                lines.append(f"  #{book_id}: title_sort NFC normalized")
+
+            publisher = book.get("publisher") or ""
+            norm_pub = _normalize_nfc(publisher)
+            if publisher != norm_pub:
+                actions.append(context.plan.plan_set_publisher(book_id, norm_pub))
+                lines.append(f"  #{book_id}: publisher NFC normalized -> {norm_pub!r}")
+
+            comments = comments_map.get(book_id) if comments_map is not None else None
+            if comments:
+                norm_comments = _normalize_nfc(comments)
+                if comments != norm_comments:
+                    actions.append(
+                        context.plan.plan_set_comments(book_id, norm_comments)
+                    )
+                    lines.append(f"  #{book_id}: comments NFC normalized")
+
+            series = book.get("series") or ""
+            norm_series = _normalize_nfc(series)
+            if series and series != norm_series:
+                rkey = ("series", series, norm_series)
+                if rkey not in seen_entity_renames:
+                    seen_entity_renames.add(rkey)
+                    actions.append(
+                        context.plan.plan_rename_entity("series", series, norm_series)
+                    )
+                    lines.append(
+                        f"  series {series!r}: NFC normalized -> {norm_series!r}"
+                    )
+
+            for tag in book.get("tags") or []:
+                norm_tag = _normalize_nfc(tag)
+                if tag != norm_tag:
+                    rkey = ("tags", tag, norm_tag)
+                    if rkey not in seen_entity_renames:
+                        seen_entity_renames.add(rkey)
+                        actions.append(
+                            context.plan.plan_rename_entity("tags", tag, norm_tag)
+                        )
+                        lines.append(f"  tag {tag!r}: NFC normalized -> {norm_tag!r}")
+
+            for col in custom_text_cols:
+                label = "#" + col["label"]
+                val = db.field(book_id, label)
+                if not val:
+                    continue
+                norm_val = _normalize_nfc(val)
+                if val != norm_val:
+                    plan_col = getattr(context.plan, "plan_set_column", None)
+                    if callable(plan_col):
+                        actions.append(plan_col(book_id, label, norm_val))
+                        lines.append(f"  #{book_id} {label}: NFC normalized")
+                    else:
+                        deferred.append(
+                            f"#{book_id} {label} non-NFC "
+                            "(requires host PlanGate.plan_set_column)"
+                        )
+
+    return actions, lines, deferred
 
 
 def _match_context(text: str, match: re.Match[str], chars: int = 25) -> str:
@@ -469,9 +1074,18 @@ def search_epub(context, argv: list[str]) -> int:
         help="flag books where the expression matched NOTHING",
     )
     parser.add_argument("--ids", default=None)
-    args, _unknown = parser.parse_known_args(argv)
+    parser.add_argument("--search", default=None)
+    parser.add_argument("--format", default="text", choices=("text", "json"))
+    args, parse_code = _parse_args(parser, argv)
+    if parse_code is not None:
+        return parse_code
     db = context.db
-    targets = set(_parse_ids(args.ids)) if args.ids else set(db.all_ids())
+    books_by_id = {b["id"]: b for b in db.get_all_books()}
+    try:
+        targets = _scope(context, args, db, books_by_id=books_by_id)
+    except ValueError as exc:
+        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+        return 2
     flags = 0 if args.case_sensitive else re.IGNORECASE
     try:
         pattern = re.compile(args.pattern, flags)
@@ -479,10 +1093,24 @@ def search_epub(context, argv: list[str]) -> int:
         print(f"ERROR: invalid regex pattern {args.pattern!r}: {exc}", file=sys.stderr)
         return 2
     scopes = {s.strip().lower() for s in args.scope.split(",") if s.strip()}
+    unknown_scopes = sorted(scopes - SEARCH_EPUB_SCOPES)
+    if not scopes or unknown_scopes:
+        print(
+            f"ERROR: invalid --scope {args.scope!r} "
+            f"(allowed: {', '.join(sorted(SEARCH_EPUB_SCOPES))})",
+            file=sys.stderr,
+        )
+        return 2
     show_all = args.all_matches and not args.exclude_matches
     flagged: list[int] = []
+    match_records: list[dict] = []
     lines: list[str] = []
     for book_id in sorted(targets):
+        book_row = books_by_id.get(book_id)
+        if book_row is not None and "EPUB" not in {
+            f.upper() for f in (book_row.get("formats") or ())
+        }:
+            continue
         formats = context.format_paths(book_id)
         epub = next((p for f, p in formats.items() if f.upper() == "EPUB"), None)
         if epub is None or not Path(epub).exists():
@@ -517,9 +1145,16 @@ def search_epub(context, argv: list[str]) -> int:
                     for m in pattern.finditer(text):
                         matched = True
                         if not args.exclude_matches:
-                            lines.append(
-                                f"  #{book_id} {name}: {_match_context(text, m)}"
+                            ctx = _match_context(text, m)
+                            match_records.append(
+                                {
+                                    "book_id": book_id,
+                                    "context": ctx,
+                                    "member": name,
+                                    "scope": "content",
+                                }
                             )
+                            lines.append(f"  #{book_id} {name}: {ctx}")
                         if not show_all:
                             stop_book = True
                             break
@@ -527,9 +1162,16 @@ def search_epub(context, argv: list[str]) -> int:
                     for m in pattern.finditer(name):
                         matched = True
                         if not args.exclude_matches:
-                            lines.append(
-                                f"  #{book_id} [zip] {name}: {_match_context(name, m)}"
+                            ctx = _match_context(name, m)
+                            match_records.append(
+                                {
+                                    "book_id": book_id,
+                                    "context": ctx,
+                                    "member": name,
+                                    "scope": "zip",
+                                }
                             )
+                            lines.append(f"  #{book_id} [zip] {name}: {ctx}")
                         if not show_all:
                             stop_book = True
                             break
@@ -539,6 +1181,21 @@ def search_epub(context, argv: list[str]) -> int:
                 lines.append(
                     f"  #{book_id}: flagged ({'matched' if matched else 'no match'})"
                 )
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "exclude_matches": args.exclude_matches,
+                    "flagged": flagged,
+                    "matches": match_records,
+                    "pattern": args.pattern,
+                    "scopes": sorted(scopes),
+                },
+                indent=1,
+                sort_keys=True,
+            )
+        )
+        return 0
     print(
         f"search-epub: {args.pattern!r} scopes {sorted(scopes)}; "
         f"{len(flagged)} book(s) flagged"
@@ -557,15 +1214,32 @@ def exclusions(context, argv: list[str]) -> int:
     parser.add_argument("--check", default=None)
     parser.add_argument("--add", type=int, default=None)
     parser.add_argument("--remove", type=int, default=None, metavar="BOOK_ID")
-    args, _unknown = parser.parse_known_args(argv)
+    parser.add_argument("--format", default="text", choices=("text", "json"))
+    args, parse_code = _parse_args(parser, argv)
+    if parse_code is not None:
+        return parse_code
     config = context.load_config()
     key = str(Path(context.db_path).resolve())
     lib = config.setdefault("libraries", {}).setdefault(key, {"exclusionsByCheck": {}})
     by_check = lib.setdefault("exclusionsByCheck", {})
     if args.list or (args.add is None and args.remove is None):
-        for check_key, ids in sorted(by_check.items()):
+        items = (
+            {args.check: by_check.get(args.check, [])}
+            if args.check is not None
+            else by_check
+        )
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {"action": "list", "exclusions": items},
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+            return 0
+        for check_key, ids in sorted(items.items()):
             print(f"  {check_key}: {', '.join('#' + str(i) for i in ids)}")
-        if not by_check:
+        if not items:
             print("(no exclusions recorded for this library)")
         return 0
     if args.check is None:
@@ -579,16 +1253,51 @@ def exclusions(context, argv: list[str]) -> int:
         return 2
     entries = by_check.setdefault(args.check, [])
     if args.add is not None:
-        if args.add not in entries:
+        added = args.add not in entries
+        if added:
             entries.append(args.add)
+        context.save_config(config)
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action": "add",
+                        "added": added,
+                        "book_id": args.add,
+                        "check": args.check,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        elif added:
             print(f"excluded #{args.add} from {args.check}")
-    elif args.remove is not None:
-        if args.remove in entries:
+        else:
+            print(f"#{args.add} already excluded under {args.check}")
+        return 0
+    if args.remove is not None:
+        removed = args.remove in entries
+        if removed:
             entries.remove(args.remove)
+        context.save_config(config)
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action": "remove",
+                        "book_id": args.remove,
+                        "check": args.check,
+                        "removed": removed,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        elif removed:
             print(f"removed #{args.remove} from {args.check}")
         else:
             print(f"#{args.remove} not excluded under {args.check}")
-    context.save_config(config)
+        return 0
     return 0
 
 

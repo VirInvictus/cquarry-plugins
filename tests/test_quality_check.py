@@ -3,49 +3,30 @@ scratch library, the ePub battery over crafted EPUBs, the content search,
 and the gated fixes."""
 
 import contextlib
-import importlib.util
 import io
-import os
+import json
 import shutil
 import sqlite3
 import struct
-import sys
 import tempfile
+import unicodedata
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[1]
+from tests._harness import (
+    HOST_AVAILABLE,
+    REPO,
+    PluginTestCase,
+    db_connect,
+    load_plugin,
+    run_plugin_verb,
+    verify,
+)
+
 PLUGIN_DIR = REPO / "quality_check"
-
-try:
-    from cquarry_cli.plugins.gates import PluginContext
-    from cquarry_cli.plugins.harness import verify
-    from cquarry_cli.plugins.manifest import load_manifest as _load_manifest
-    from cquarry_cli.plugins.scratch import build_scratch
-    from cquarry_cli.plugins.verbs import run_plugin_verb
-
-    HOST_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    HOST_AVAILABLE = False
-
-
-def _load_plugin():
-    spec = importlib.util.spec_from_file_location(
-        "cquarry_plugin_quality_check_test",
-        PLUGIN_DIR / "plugin.py",
-        submodule_search_locations=[str(PLUGIN_DIR)],
-    )
-    module = importlib.util.module_from_spec(spec)
-    # register before exec: the package's relative imports resolve their
-    # parent through sys.modules (the harness's own registration pattern)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-plugin = _load_plugin()
+plugin = load_plugin("quality_check")
 
 
 def _make_epub(
@@ -85,74 +66,48 @@ def _make_epub(
 
 
 @unittest.skipUnless(HOST_AVAILABLE, "the calibrequarry host is not installed")
-class TestCheckVerb(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="cq-qc-"))
-        self.backup_dir = self.tmp / "backups"
-        self.backup_dir.mkdir()
-        patcher = mock.patch.dict(
-            os.environ, {"CQUARRY_PLUGIN_HOME": str(self.tmp / "plugin-home")}
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.scratch = build_scratch(self.tmp / "lib")
-        conn = sqlite3.connect(self.scratch)
-        for table in ("books_authors_link", "books", "authors", "identifiers", "data"):
-            conn.execute(f"DELETE FROM {table}")
-        conn.commit()
-        conn.close()
+class TestCheckVerb(PluginTestCase):
+    PLUGIN_NAME = "quality_check"
+    CLEAR_SCRATCH = True
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _context(self, apply: bool = False) -> PluginContext:
-        ctx = PluginContext(
-            plugin_name="quality_check",
-            capabilities=("read", "write"),
-            db_path=str(self.scratch),
-            dry_run=not apply,
-            backup_dir=str(self.backup_dir) if apply else None,
-        )
-        self.addCleanup(ctx.close)
-        return ctx
+    def _context(self, apply: bool = False):
+        return self.make_context(apply=apply)
 
     def _manifest(self):
-        return _load_manifest(PLUGIN_DIR / "cquarry-plugin.toml")
+        return self.manifest()
 
     def _seed(self, title, authors=("Author",), isbn=None):
-        conn = sqlite3.connect(self.scratch)
-        conn.execute(
-            "INSERT INTO books (title, sort, author_sort, timestamp, pubdate,"
-            " has_cover, last_modified, series_index, path, uuid)"
-            " VALUES (?, ?, ?, '2026-01-01', '2026-01-01', 0, '2026-01-01',"
-            " 1.0, ?, ?)",
-            (title, title, ", ".join(authors), f"p{title[:8]}", f"u{title[:8]}"),
-        )
-        bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        for a in authors:
-            row = conn.execute("SELECT id FROM authors WHERE name = ?", (a,)).fetchone()
-            aid = row[0] if row else None
-            if aid is None:
-                conn.execute("INSERT INTO authors (name) VALUES (?)", (a,))
-                aid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        with db_connect(self.scratch) as conn:
             conn.execute(
-                "INSERT INTO books_authors_link (book, author) VALUES (?, ?)",
-                (bid, aid),
+                "INSERT INTO books (title, sort, author_sort, timestamp, pubdate,"
+                " has_cover, last_modified, series_index, path, uuid)"
+                " VALUES (?, ?, ?, '2026-01-01', '2026-01-01', 0, '2026-01-01',"
+                " 1.0, ?, ?)",
+                (title, title, ", ".join(authors), f"p{title[:8]}", f"u{title[:8]}"),
             )
-        if isbn:
-            conn.execute(
-                "INSERT INTO identifiers (book, type, val) VALUES (?, 'isbn', ?)",
-                (bid, isbn),
-            )
-        conn.commit()
-        conn.close()
+            bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            for a in authors:
+                row = conn.execute(
+                    "SELECT id FROM authors WHERE name = ?", (a,)
+                ).fetchone()
+                aid = row[0] if row else None
+                if aid is None:
+                    conn.execute("INSERT INTO authors (name) VALUES (?)", (a,))
+                    aid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+                conn.execute(
+                    "INSERT INTO books_authors_link (book, author) VALUES (?, ?)",
+                    (bid, aid),
+                )
+            if isbn:
+                conn.execute(
+                    "INSERT INTO identifiers (book, type, val) VALUES (?, 'isbn', ?)",
+                    (bid, isbn),
+                )
         return bid
 
     def _check(self, argv):
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            code = run_plugin_verb(self._manifest(), self._context(), argv)
-        return code, buffer.getvalue()
+        code, out, _err = self.run_verb(argv, apply=False)
+        return code, out
 
     def test_missing_family_flags_blank_isbn(self) -> None:
         self._seed("Book One")
@@ -180,26 +135,88 @@ class TestCheckVerb(unittest.TestCase):
         self.assertIn("check_dup_isbn", out)
         del _re
 
-    def test_clean_book_has_no_findings(self) -> None:
-        self._seed("The Design of Design", isbn="9780140445688")
+    def test_clean_book_has_no_metadata_defects(self) -> None:
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO books (title, sort, author_sort, timestamp, pubdate,"
+                " has_cover, last_modified, series_index, path, uuid)"
+                " VALUES ('The Design of Design', 'Design of Design, The',"
+                " 'Brooks, Frederick', '2026-01-02 00:00:00+00:00',"
+                " '2010-04-01 00:00:00+00:00', 0, '2026-01-02 00:00:00+00:00',"
+                " 1.0, 'Frederick Brooks/The Design of Design (1)', 'uuid-clean')"
+            )
+            bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO authors (name, sort) VALUES ('Frederick Brooks', 'Brooks, Frederick')"
+            )
+            aid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO books_authors_link (book, author) VALUES (?, ?)",
+                (bid, aid),
+            )
+            conn.execute(
+                "INSERT INTO identifiers (book, type, val) VALUES (?, 'isbn', '9780140445688')",
+                (bid,),
+            )
         code, out = self._check(
-            [
-                "check",
-                "--family",
-                "metadata",
-                "--ids",
-                # the seeded id
-                str(
-                    sqlite3.connect(self.scratch)
-                    .execute("SELECT MAX(id) FROM books")
-                    .fetchone()[0]
-                ),
-            ]
+            ["check", "--family", "metadata", "--ids", str(bid), "--format", "json"]
         )
-        # some checks flag by design (html-in-none is not in metadata; the
-        # conservative set may flag the plain-title book under title_case)
-        # the honest assertion: the run exits and reports
-        self.assertIn("check:", out)
+        payload = json.loads(out)
+        # Authors either have commas or do not (mutually exclusive preference
+        # checks); every defect check must stay clean.
+        self.assertEqual(payload["errors"], [])
+        self.assertEqual(set(payload["results"]), {"check_authors_no_commas"})
+        self.assertEqual(code, 1)
+
+    def test_metadata_family_prefetches_without_n_plus_one_get_book(self) -> None:
+        self._seed("Book Alpha", isbn="9780140445688")
+        self._seed("Book Beta", isbn="9780195019193")
+        ctx = self._context(False)
+        with mock.patch.object(
+            ctx.db, "get_book", side_effect=AssertionError("N+1 get_book call")
+        ):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                run_plugin_verb(
+                    self._manifest(), ctx, ["check", "--family", "metadata"]
+                )
+        self.assertNotIn("check errors", buf.getvalue())
+
+    def test_language_aware_title_sort_and_strictly_alphabetic_pref(self) -> None:
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO books (title, sort, author_sort, timestamp, pubdate,"
+                " has_cover, last_modified, series_index, path, uuid)"
+                " VALUES ('Le Petit Prince', 'Petit Prince, Le', 'Saint-Exupery',"
+                " '2026-01-01', '1943-04-06', 0, '2026-01-01', 1.0, 'p_fr', 'u_fr')"
+            )
+            bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute("INSERT OR IGNORE INTO languages (lang_code) VALUES ('fra')")
+            lid = conn.execute(
+                "SELECT id FROM languages WHERE lang_code = 'fra'"
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO books_languages_link (book, lang_code) VALUES (?, ?)",
+                (bid, lid),
+            )
+        _code, out = self._check(
+            ["check", "--family", "metadata", "--ids", str(bid), "--format", "json"]
+        )
+        payload = json.loads(out)
+        self.assertNotIn("check_title_sort", payload["results"])
+
+        # Flipping title_series_sorting to strictly_alphabetic makes 'Petit Prince, Le'
+        # mismatch the expected 'Le Petit Prince'.
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO preferences (key, val)"
+                " VALUES ('title_series_sorting', '\"strictly_alphabetic\"')"
+            )
+        _code2, out2 = self._check(
+            ["check", "--family", "metadata", "--ids", str(bid), "--format", "json"]
+        )
+        payload2 = json.loads(out2)
+        self.assertIn("check_title_sort", payload2["results"])
 
     def test_json_shape(self) -> None:
         self._seed("Book One")
@@ -242,28 +259,45 @@ def _make_mobi(
     exth_records: list[tuple[int, bytes]] | None,
     *,
     palm_type: bytes = b"BOOK",
+    title: bytes = b"Sample Mobi Title",
+    extra_records: list[bytes] | None = None,
 ) -> bytes:
-    """Build a minimal valid MOBI/PalmDB binary with optional EXTH records."""
-    rec0_offset = 86
-    header = bytearray(rec0_offset)
-    header[0:4] = b"Test"
-    header[60:64] = palm_type
-    header[64:68] = b"MOBI"
-    struct.pack_into(">H", header, 76, 1)  # 1 record
-    struct.pack_into(">I", header, 78, rec0_offset)
-    # Record 0: 16-byte PalmDOC header + 232-byte MOBI header
+    """Build a minimal valid single- or multi-record MOBI/PalmDB binary."""
+    extra_records = extra_records or []
+    nrecs = 1 + len(extra_records)
+    rec0_offset = 78 + nrecs * 8 + 2
     mobi_hdr_len = 232
     rec0 = bytearray(16 + mobi_hdr_len)
     rec0[16:20] = b"MOBI"
     struct.pack_into(">I", rec0, 20, mobi_hdr_len)
+    struct.pack_into(">I", rec0, 28, 65001)  # UTF-8
+    exth_bytes = b""
     if exth_records is not None:
         struct.pack_into(">I", rec0, 128, 0x40)
         body = bytearray()
         for rtype, rval in exth_records:
             body += struct.pack(">II", rtype, len(rval) + 8) + rval
-        exth = b"EXTH" + struct.pack(">II", 12 + len(body), len(exth_records)) + body
-        rec0 += exth
-    return bytes(header + rec0)
+        pad = b"\x00" * (4 - (len(body) % 4))
+        exth_bytes = (
+            b"EXTH" + struct.pack(">II", 12 + len(body), len(exth_records)) + body + pad
+        )
+    title_offset = 16 + mobi_hdr_len + len(exth_bytes)
+    struct.pack_into(">I", rec0, 0x54, title_offset)
+    struct.pack_into(">I", rec0, 0x58, len(title))
+    rec0 += exth_bytes + title
+    rec0 += b"\x00" * (4 - (len(rec0) % 4))
+
+    header = bytearray(rec0_offset)
+    header[0:4] = b"Test"
+    header[60:64] = palm_type
+    header[64:68] = b"MOBI"
+    struct.pack_into(">H", header, 76, nrecs)
+    off = rec0_offset
+    all_recs = [bytes(rec0), *extra_records]
+    for idx, rec in enumerate(all_recs):
+        struct.pack_into(">I", header, 78 + idx * 8, off)
+        off += len(rec)
+    return bytes(header) + b"".join(all_recs)
 
 
 def _make_jpeg_with_large_exif(width: int, height: int) -> bytes:
@@ -456,49 +490,158 @@ class TestQualityCheckUnits(unittest.TestCase):
             with ce.EpubBook(p) as book:
                 self.assertTrue(ce.check_toc_hierarchical(book))
 
+    def test_seven_new_epub_checks_and_member_read_caching(self) -> None:
+        ce = plugin.checks_epub
+        self.assertEqual(len(plugin.EPUB_CHECKS), 41)
+        container = (
+            '<?xml version="1.0"?>'
+            '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf"'
+            ' media-type="application/oebps-package+xml"/></rootfiles></container>'
+        )
+        opf = (
+            '<?xml version="1.0"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf"'
+            ' xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">'
+            "<metadata>"
+            "<dc:title>Jacket Book</dc:title>"
+            '<meta name="calibre:timestamp" content="2026-01-01"/>'
+            '<meta name="cover" content="cov"/>'
+            "</metadata>"
+            "<manifest>"
+            '<item id="j1" href="jacket.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="j2" href="jacket2.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="covpage" href="titlepage.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="cov" href="cover.jpg" media-type="image/jpeg"/>'
+            '<item id="css" href="style.css" media-type="text/css"/>'
+            "</manifest>"
+            '<spine><itemref idref="j1"/></spine>'
+            '<guide><reference type="cover" href="titlepage.xhtml"/></guide>'
+            "</package>"
+        )
+        cur_jacket = (
+            '<html><head><meta name="calibre-content" content="jacket"/></head>'
+            "<body><p>jacket</p></body></html>"
+        )
+        leg_jacket = '<html><body><h1 class="calibrerescale">Legacy</h1></body></html>'
+        svg_cover = (
+            '<html><head><meta name="calibre:cover" content="true"/></head>'
+            '<body><svg xmlns="http://www.w3.org/2000/svg"></svg></body></html>'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p_full = Path(tmp) / "full.epub"
+            with zipfile.ZipFile(p_full, "w") as z:
+                z.writestr("mimetype", "application/epub+zip")
+                z.writestr("META-INF/container.xml", container)
+                z.writestr("OEBPS/content.opf", opf)
+                z.writestr("OEBPS/jacket.xhtml", cur_jacket)
+                z.writestr("OEBPS/jacket2.xhtml", leg_jacket)
+                z.writestr("OEBPS/titlepage.xhtml", svg_cover)
+                z.writestr("OEBPS/cover.jpg", b"\xff\xd8\xff\xd9")
+                z.writestr("OEBPS/style.css", "body { text-align: justify; }")
+            with ce.EpubBook(p_full) as book:
+                self.assertTrue(ce.check_epub_jacket(book))
+                self.assertFalse(ce.check_epub_no_jacket(book))
+                self.assertTrue(ce.check_epub_legacy_jacket(book))
+                self.assertTrue(ce.check_epub_multiple_jackets(book))
+                self.assertFalse(ce.check_no_replaceable_cover(book))
+                self.assertFalse(ce.check_no_calibre_svg_cover(book))
+                self.assertFalse(ce.check_not_converted(book))
+
+            # Verify archive.read is called at most once per member across all 41 checks
+            with ce.EpubBook(p_full) as book:
+                read_counts: dict[str, int] = {}
+                orig_read = book.archive.read
+
+                def _counting_read(name, *a, **kw):
+                    read_counts[name] = read_counts.get(name, 0) + 1
+                    return orig_read(name, *a, **kw)
+
+                book.archive.read = _counting_read
+                for fn in plugin.EPUB_CHECKS.values():
+                    fn(book)
+                for member, count in read_counts.items():
+                    self.assertEqual(
+                        count, 1, f"{member} was decompressed {count} times"
+                    )
+
+            p_bare = Path(tmp) / "bare.epub"
+            _make_epub(p_bare, {"ch1": "<html><body><p>plain</p></body></html>"})
+            with ce.EpubBook(p_bare) as book:
+                self.assertFalse(ce.check_epub_jacket(book))
+                self.assertTrue(ce.check_epub_no_jacket(book))
+                self.assertFalse(ce.check_epub_legacy_jacket(book))
+                self.assertFalse(ce.check_epub_multiple_jackets(book))
+                self.assertTrue(ce.check_no_replaceable_cover(book))
+                self.assertTrue(ce.check_no_calibre_svg_cover(book))
+                self.assertTrue(ce.check_not_converted(book))
+
+    def test_mobi_update_exth_asin_roundtrip_shifts_records_and_preserves_payloads(
+        self,
+    ) -> None:
+        from quality_check.mobi_exth import NotMobiError, read_exth, update_exth_asin
+
+        rec1 = b"RECORD-ONE-BODY-PAYLOAD" * 10
+        rec2 = b"RECORD-TWO-TAIL-PAYLOAD" * 15
+        raw = _make_mobi(
+            [(100, b"Original Author"), (401, b"\x64")],
+            title=b"My Mobi Title",
+            extra_records=[rec1, rec2],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "multi.mobi"
+            p.write_bytes(raw)
+            new_size = update_exth_asin(p, "B09TEST123", b"EBOK")
+            self.assertEqual(new_size, p.stat().st_size)
+            exth = read_exth(p)
+            self.assertEqual(exth[113], b"B09TEST123")
+            self.assertEqual(exth[504], b"B09TEST123")
+            self.assertEqual(exth[501], b"EBOK")
+            self.assertEqual(exth[100], b"Original Author")
+            self.assertEqual(exth[401], b"\x64")
+
+            # Verify PalmDB record offsets and record payloads survived shift intact
+            updated = p.read_bytes()
+            nrecs = struct.unpack(">H", updated[76:78])[0]
+            self.assertEqual(nrecs, 3)
+            offs = [
+                struct.unpack(">I", updated[78 + i * 8 : 82 + i * 8])[0]
+                for i in range(nrecs)
+            ]
+            self.assertEqual(updated[offs[1] : offs[2]], rec1)
+            self.assertEqual(updated[offs[2] :], rec2)
+            # Title offset inside record 0 still points at 'My Mobi Title'
+            rec0 = updated[offs[0] : offs[1]]
+            t_off, t_len = struct.unpack(">II", rec0[0x54:0x5C])
+            self.assertEqual(rec0[t_off : t_off + t_len], b"My Mobi Title")
+
+            # Topaz is rejected cleanly
+            tpz = Path(tmp) / "book.azw"
+            tpz.write_bytes(b"TPZ0" + b"\x00" * 128)
+            with self.assertRaises(NotMobiError):
+                update_exth_asin(tpz, "B09TEST123", b"EBOK")
+
 
 @unittest.skipUnless(HOST_AVAILABLE, "the calibrequarry host is not installed")
-class TestFixAndSearch(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="cq-qc-fix-"))
-        self.backup_dir = self.tmp / "backups"
-        self.backup_dir.mkdir()
-        patcher = mock.patch.dict(
-            os.environ, {"CQUARRY_PLUGIN_HOME": str(self.tmp / "plugin-home")}
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.scratch = build_scratch(self.tmp / "lib")
+class TestFixAndSearch(PluginTestCase):
+    PLUGIN_NAME = "quality_check"
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _context(self, apply: bool) -> PluginContext:
-        ctx = PluginContext(
-            plugin_name="quality_check",
-            capabilities=("read", "write"),
-            db_path=str(self.scratch),
-            dry_run=not apply,
-            backup_dir=str(self.backup_dir) if apply else None,
-        )
-        self.addCleanup(ctx.close)
-        return ctx
+    def _context(self, apply: bool):
+        return self.make_context(apply=apply)
 
     def _manifest(self):
-        return _load_manifest(PLUGIN_DIR / "cquarry-plugin.toml")
+        return self.manifest()
 
     def _seed_author(self, name) -> int:
-        conn = sqlite3.connect(self.scratch)
-        conn.execute("INSERT INTO books (title, path, uuid) VALUES ('B', 'p', 'u')")
-        bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        conn.execute("INSERT INTO authors (name) VALUES (?)", (name,))
-        aid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        conn.execute(
-            "INSERT INTO books_authors_link (book, author) VALUES (?, ?)",
-            (bid, aid),
-        )
-        conn.commit()
-        conn.close()
+        with db_connect(self.scratch) as conn:
+            conn.execute("INSERT INTO books (title, path, uuid) VALUES ('B', 'p', 'u')")
+            bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute("INSERT INTO authors (name) VALUES (?)", (name,))
+            aid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO books_authors_link (book, author) VALUES (?, ?)",
+                (bid, aid),
+            )
         return bid
 
     def test_fix_swap_dry_then_apply(self) -> None:
@@ -817,6 +960,376 @@ class TestFixAndSearch(unittest.TestCase):
                 ["search-epub", "--pattern", "[unclosed", "--ids", str(bid)],
             )
         self.assertEqual(code, 2)
+
+    def test_fix_book_size_repairs_stale_uncompressed_size(self) -> None:
+        bid = self._seed_author("Size Author")
+        d = self.scratch.parent / "sz_dir"
+        d.mkdir(parents=True, exist_ok=True)
+        payload = b"real ebook bytes" * 30
+        (d / "Book.epub").write_bytes(payload)
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET path = 'sz_dir' WHERE id = ?", (bid,))
+            conn.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name)"
+                " VALUES (?, 'EPUB', 12, 'Book')",
+                (bid,),
+            )
+        code_d, out_d, _ = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "check_fix_book_size",
+                "--ids",
+                str(bid),
+                "--format",
+                "json",
+            ],
+            apply=False,
+        )
+        self.assertEqual(code_d, 0)
+        self.assertEqual(json.loads(out_d)["action_count"], 1)
+
+        code_a, out_a, _ = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "check_fix_book_size",
+                "--ids",
+                str(bid),
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code_a, 0)
+        self.assertTrue(json.loads(out_a)["applied"])
+        with db_connect(self.scratch) as conn:
+            stored = conn.execute(
+                "SELECT uncompressed_size FROM data WHERE book = ? AND format = 'EPUB'",
+                (bid,),
+            ).fetchone()[0]
+        self.assertEqual(stored, len(payload))
+
+    def test_fix_mobi_asin_dry_apply_priority_and_rollback(self) -> None:
+        from quality_check.mobi_exth import read_exth
+
+        bid = self._seed_author("Mobi Author")
+        d = self.scratch.parent / "mobi_fix"
+        d.mkdir(parents=True, exist_ok=True)
+        initial = _make_mobi([(501, b"PDOC")], extra_records=[b"BODY-REC"])
+        mpath = d / "Book.mobi"
+        mpath.write_bytes(initial)
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET path = 'mobi_fix' WHERE id = ?", (bid,))
+            conn.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name)"
+                " VALUES (?, 'MOBI', ?, 'Book')",
+                (bid, len(initial)),
+            )
+            conn.execute(
+                "INSERT INTO identifiers (book, type, val) VALUES (?, 'amazon_uk', 'UK12345678')",
+                (bid,),
+            )
+            conn.execute(
+                "INSERT INTO identifiers (book, type, val) VALUES (?, 'amazon', 'B00AMAZON1')",
+                (bid,),
+            )
+
+        # Dry run touches nothing on disk
+        code_d, out_d, _ = self.run_verb(
+            ["fix", "--key", "fix_mobi_asin", "--ids", str(bid), "--format", "json"],
+            apply=False,
+        )
+        self.assertEqual(code_d, 0)
+        self.assertEqual(json.loads(out_d)["action_count"], 1)
+        self.assertEqual(mpath.read_bytes(), initial)
+
+        # Rollback when WriteGate.apply returns non-zero restores exact bytes
+        ctx_fail = self._context(True)
+        with (
+            mock.patch.object(type(ctx_fail.write), "apply", return_value=1),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code_f = run_plugin_verb(
+                self._manifest(),
+                ctx_fail,
+                ["fix", "--key", "fix_mobi_asin", "--ids", str(bid)],
+            )
+        self.assertEqual(code_f, 1)
+        self.assertEqual(mpath.read_bytes(), initial)
+
+        # Real apply updates EXTH (amazon beats amazon_uk) and refreshes stored size
+        code_a, out_a, _ = self.run_verb(
+            ["fix", "--key", "fix_mobi_asin", "--ids", str(bid), "--format", "json"],
+            apply=True,
+        )
+        self.assertEqual(code_a, 0)
+        self.assertTrue(json.loads(out_a)["applied"])
+        exth = read_exth(mpath)
+        self.assertEqual(exth[113], b"B00AMAZON1")
+        self.assertEqual(exth[504], b"B00AMAZON1")
+        self.assertEqual(exth[501], b"EBOK")
+        with db_connect(self.scratch) as conn:
+            stored_size = conn.execute(
+                "SELECT uncompressed_size FROM data WHERE book = ? AND format = 'MOBI'",
+                (bid,),
+            ).fetchone()[0]
+        self.assertEqual(stored_size, mpath.stat().st_size)
+
+    def test_fix_normalize_fields_nfc_and_deferred_title(self) -> None:
+        nfd_author = unicodedata.normalize("NFD", "Ren\u00e9 Descartes")
+        nfc_author = unicodedata.normalize("NFC", nfd_author)
+        nfd_pub = unicodedata.normalize("NFD", "Caf\u00e9 Press")
+        nfc_pub = unicodedata.normalize("NFC", nfd_pub)
+        nfd_tag = unicodedata.normalize("NFD", "Philosoph\u00e9")
+        nfc_tag = unicodedata.normalize("NFC", nfd_tag)
+        nfd_title = unicodedata.normalize("NFD", "M\u00e9ditations")
+        nfd_comment = unicodedata.normalize("NFD", "<p>Na\u00efve note</p>")
+        nfc_comment = unicodedata.normalize("NFC", nfd_comment)
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO books (title, sort, author_sort, path, uuid)"
+                " VALUES (?, ?, ?, 'nfd_dir', 'uuid-nfd')",
+                (nfd_title, nfd_title, nfd_author),
+            )
+            bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO authors (name, sort) VALUES (?, ?)",
+                (nfd_author, nfd_author),
+            )
+            aid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO books_authors_link (book, author) VALUES (?, ?)",
+                (bid, aid),
+            )
+            conn.execute("INSERT INTO publishers (name) VALUES (?)", (nfd_pub,))
+            pid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO books_publishers_link (book, publisher) VALUES (?, ?)",
+                (bid, pid),
+            )
+            conn.execute("INSERT INTO tags (name) VALUES (?)", (nfd_tag,))
+            tid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO books_tags_link (book, tag) VALUES (?, ?)", (bid, tid)
+            )
+            conn.execute(
+                "INSERT INTO comments (book, text) VALUES (?, ?)", (bid, nfd_comment)
+            )
+
+        code_a, out_a, _ = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "fix_normalize_fields",
+                "--ids",
+                str(bid),
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code_a, 0)
+        payload = json.loads(out_a)
+        self.assertTrue(payload["applied"])
+        self.assertTrue(any("plan_set_title" in d for d in payload["deferred"]))
+        with db_connect(self.scratch) as conn:
+            got_author = conn.execute(
+                "SELECT a.name FROM books_authors_link bl JOIN authors a ON a.id = bl.author WHERE bl.book = ?",
+                (bid,),
+            ).fetchone()[0]
+            got_pub = conn.execute(
+                "SELECT p.name FROM books_publishers_link bl JOIN publishers p ON p.id = bl.publisher WHERE bl.book = ?",
+                (bid,),
+            ).fetchone()[0]
+            got_tag = conn.execute(
+                "SELECT t.name FROM books_tags_link bl JOIN tags t ON t.id = bl.tag WHERE bl.book = ?",
+                (bid,),
+            ).fetchone()[0]
+            got_comment = conn.execute(
+                "SELECT text FROM comments WHERE book = ?", (bid,)
+            ).fetchone()[0]
+        self.assertEqual(got_author, nfc_author)
+        self.assertEqual(got_pub, nfc_pub)
+        self.assertEqual(got_tag, nfc_tag)
+        self.assertEqual(got_comment, nfc_comment)
+
+    def test_check_fix_book_paths_detects_drift_and_refuses_gate_bypass(self) -> None:
+        bid = self._seed_author("Bronte| Anne")
+        # Dry run detects drift from 'p' -> 'Bronte, Anne/B (<bid>)'
+        code_d, out_d, _ = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "check_fix_book_paths",
+                "--ids",
+                str(bid),
+                "--format",
+                "json",
+            ],
+            apply=False,
+        )
+        self.assertEqual(code_d, 0)
+        dry = json.loads(out_d)
+        self.assertTrue(
+            any(f"Bronte, Anne/B ({bid})" in line for line in dry["plan_lines"])
+        )
+        self.assertTrue(any("plan_update_path" in note for note in dry["deferred"]))
+
+        # Apply without host plan_update_path refuses cleanly (exit 1)
+        code_a, out_a, _ = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "check_fix_book_paths",
+                "--ids",
+                str(bid),
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code_a, 1)
+        self.assertFalse(json.loads(out_a)["applied"])
+
+        # A book already at its expected path reports zero drift and exits 0
+        expected = plugin.checks_db.construct_expected_book_path(
+            bid, "B", ["Bronte| Anne"]
+        )
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET path = ? WHERE id = ?", (expected, bid))
+        code_ok, out_ok, _ = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "check_fix_book_paths",
+                "--ids",
+                str(bid),
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code_ok, 0)
+        self.assertEqual(json.loads(out_ok)["deferred"], [])
+
+        # Forward compatibility: when a future host exposes plan_update_path, it is invoked
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET path = 'stale/dir' WHERE id = ?", (bid,))
+        ctx = self._context(True)
+        called_ids: list[int] = []
+
+        def fake_plan_update_path(book_id: int):
+            called_ids.append(book_id)
+            return (f"update path on book {book_id}", lambda _wdb: (0, "applied"))
+
+        with (
+            mock.patch.object(
+                type(ctx.plan),
+                "plan_update_path",
+                staticmethod(fake_plan_update_path),
+                create=True,
+            ),
+            mock.patch.object(type(ctx.write), "apply", return_value=0),
+        ):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code_fwd = run_plugin_verb(
+                    self._manifest(),
+                    ctx,
+                    [
+                        "fix",
+                        "--key",
+                        "check_fix_book_paths",
+                        "--ids",
+                        str(bid),
+                        "--format",
+                        "json",
+                    ],
+                )
+        self.assertEqual(code_fwd, 0)
+        self.assertEqual(called_ids, [bid])
+        self.assertTrue(json.loads(buf.getvalue())["applied"])
+
+    def test_fix_swap_first_author_polarity_and_french_title_sort(self) -> None:
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO books (title, sort, author_sort, path, uuid)"
+                " VALUES ('Le Petit Prince', 'WRONG', 'WRONG', 'p_fr2', 'u_fr2')"
+            )
+            bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute("INSERT OR IGNORE INTO languages (lang_code) VALUES ('fra')")
+            lid = conn.execute(
+                "SELECT id FROM languages WHERE lang_code = 'fra'"
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO books_languages_link (book, lang_code) VALUES (?, ?)",
+                (bid, lid),
+            )
+            for name in ("Alice Smith", "Jones, Bob"):
+                conn.execute("INSERT INTO authors (name) VALUES (?)", (name,))
+                aid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+                conn.execute(
+                    "INSERT INTO books_authors_link (book, author) VALUES (?, ?)",
+                    (bid, aid),
+                )
+
+        code_s, _out_s, _ = self.run_verb(
+            ["fix", "--key", "fix_swap_author_names", "--ids", str(bid)], apply=True
+        )
+        code_t, _out_t, _ = self.run_verb(
+            ["fix", "--key", "fix_title_sort", "--ids", str(bid)], apply=True
+        )
+        self.assertEqual(code_s, 0)
+        self.assertEqual(code_t, 0)
+        with db_connect(self.scratch) as conn:
+            authors = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT a.name FROM books_authors_link bl JOIN authors a ON a.id = bl.author"
+                    " WHERE bl.book = ? ORDER BY bl.id",
+                    (bid,),
+                ).fetchall()
+            ]
+            sort_val = conn.execute(
+                "SELECT sort FROM books WHERE id = ?", (bid,)
+            ).fetchone()[0]
+        # First author had no comma -> target_with_comma=True -> second author stays comma form
+        self.assertEqual(
+            [a.replace("|", ",") for a in authors], ["Smith, Alice", "Jones, Bob"]
+        )
+        self.assertEqual(sort_val, "Petit Prince, Le")
+
+    def test_strict_cli_rejects_typos_and_json_on_search_and_exclude(self) -> None:
+        for argv in (
+            ["check", "--bogus"],
+            ["fix", "--key", "fix_title_sort", "--bogus"],
+            ["search-epub", "--pattern", "hi", "--scope", "notascope"],
+            ["exclude", "--bogus"],
+        ):
+            code, _out, err = self.run_verb(argv)
+            self.assertEqual(code, 2, argv)
+            self.assertTrue(err.strip())
+
+        code_s, out_s, _ = self.run_verb(
+            ["search-epub", "--pattern", "hi", "--format", "json"]
+        )
+        self.assertEqual(code_s, 0)
+        self.assertIn("flagged", json.loads(out_s))
+
+        code_e, out_e, _ = self.run_verb(
+            [
+                "exclude",
+                "--check",
+                "check_title_case",
+                "--add",
+                "1",
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(code_e, 0)
+        self.assertTrue(json.loads(out_e)["added"])
 
 
 if __name__ == "__main__":

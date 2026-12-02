@@ -9,42 +9,25 @@ harness against scratch libraries seeded with duplicate-shaped books.
 """
 
 import contextlib
-import importlib.util
 import io
 import json
-import os
-import shutil
-import sqlite3
-import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[1]
+from tests._harness import (
+    HOST_AVAILABLE,
+    REPO,
+    PluginTestCase,
+    build_scratch,
+    clear_scratch,
+    db_connect,
+    load_plugin,
+    run_plugin_verb,
+    verify,
+)
+
 PLUGIN_DIR = REPO / "find_duplicates"
-
-try:
-    from cquarry_cli.plugins.gates import PluginContext
-    from cquarry_cli.plugins.harness import verify
-    from cquarry_cli.plugins.manifest import load_manifest as _load_manifest
-    from cquarry_cli.plugins.scratch import build_scratch
-    from cquarry_cli.plugins.verbs import run_plugin_verb
-
-    HOST_AVAILABLE = True
-except ImportError:  # pragma: no cover - CI installs the host before the suite
-    HOST_AVAILABLE = False
-
-
-def _load_plugin():
-    spec = importlib.util.spec_from_file_location(
-        "cquarry_plugin_find_duplicates_test", PLUGIN_DIR / "plugin.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-plugin = _load_plugin()
+plugin = load_plugin("find_duplicates")
 
 
 class TestMatcherLadder(unittest.TestCase):
@@ -128,8 +111,7 @@ class TestGrouping(unittest.TestCase):
 
 def _seed_library(db_path, books):
     """books: list of (title, authors list, isbn or None)."""
-    conn = sqlite3.connect(db_path)
-    try:
+    with db_connect(db_path) as conn:
         for title, authors, isbn in books:
             conn.execute(
                 "INSERT INTO books (title, sort, author_sort, timestamp, pubdate,"
@@ -165,54 +147,25 @@ def _seed_library(db_path, books):
                     "INSERT INTO identifiers (book, type, val) VALUES (?, 'isbn', ?)",
                     (book_id, isbn),
                 )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 @unittest.skipUnless(HOST_AVAILABLE, "the calibrequarry host is not installed")
-class TestVerbs(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="cq-fdup-"))
-        patcher = mock.patch.dict(
-            os.environ, {"CQUARRY_PLUGIN_HOME": str(self.tmp / "plugin-home")}
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.scratch = build_scratch(self.tmp / "lib")
-        self._clean_scratch()
+class TestVerbs(PluginTestCase):
+    PLUGIN_NAME = "find_duplicates"
+    CLEAR_SCRATCH = True
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _clean_scratch(self) -> None:
-        conn = sqlite3.connect(self.scratch)
-        for table in ("books_authors_link", "books", "authors", "identifiers", "data"):
-            conn.execute(f"DELETE FROM {table}")
-        conn.commit()
-        conn.close()
-
-    def _context(self) -> PluginContext:
-        ctx = PluginContext(
-            plugin_name="find_duplicates",
-            capabilities=("read",),
-            db_path=str(self.scratch),
-            dry_run=True,
-        )
-        self.addCleanup(ctx.close)
-        return ctx
+    def _context(self):
+        return self.make_context(capabilities=("read",), apply=False)
 
     def _manifest(self):
-        return _load_manifest(PLUGIN_DIR / "cquarry-plugin.toml")
+        return self.manifest()
 
     def _seed(self, books) -> None:
         _seed_library(self.scratch, books)
 
     def _search(self, argv) -> tuple[int, str]:
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            code = run_plugin_verb(self._manifest(), self._context(), argv)
-        return code, buffer.getvalue()
+        code, out, _err = self.run_verb(argv, capabilities=("read",), apply=False)
+        return code, out
 
     def test_title_author_variant_pair_groups(self) -> None:
         self._seed(
@@ -284,24 +237,23 @@ class TestVerbs(unittest.TestCase):
         )
         payload = b"a very particular ebook payload" * 100
         other = b"something else entirely" * 90
-        conn = sqlite3.connect(self.scratch)
-        ids = [
-            r[0] for r in conn.execute("SELECT id FROM books ORDER BY id").fetchall()
-        ]
-        targets = [(ids[0], payload), (ids[1], payload), (ids[2], other)]
-        for book_id, data in targets:
-            row = conn.execute(
-                "SELECT path FROM books WHERE id = ?", (book_id,)
-            ).fetchone()
-            conn.execute(
-                "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, 'EPUB', ?, 'E')",
-                (book_id, len(data)),
-            )
-            d = self.scratch.parent / row[0]
-            d.mkdir(parents=True, exist_ok=True)
-            (d / "E.epub").write_bytes(data)
-        conn.commit()
-        conn.close()
+        with db_connect(self.scratch) as conn:
+            ids = [
+                r[0]
+                for r in conn.execute("SELECT id FROM books ORDER BY id").fetchall()
+            ]
+            targets = [(ids[0], payload), (ids[1], payload), (ids[2], other)]
+            for book_id, data in targets:
+                row = conn.execute(
+                    "SELECT path FROM books WHERE id = ?", (book_id,)
+                ).fetchone()
+                conn.execute(
+                    "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, 'EPUB', ?, 'E')",
+                    (book_id, len(data)),
+                )
+                d = self.scratch.parent / row[0]
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "E.epub").write_bytes(data)
         code, out = self._search(["search", "--type", "binary"])
         self.assertEqual(code, 0)
         self.assertIn("group 1 (2 book(s))", out)
@@ -374,21 +326,22 @@ class TestVerbs(unittest.TestCase):
     ) -> None:
         self._seed([("Book One", ["Author A"], None), ("Book Two", ["Author B"], None)])
         payload = b"library-one-payload" * 50
-        conn = sqlite3.connect(self.scratch)
-        ids = [
-            r[0] for r in conn.execute("SELECT id FROM books ORDER BY id").fetchall()
-        ]
-        for bid in ids:
-            row = conn.execute("SELECT path FROM books WHERE id = ?", (bid,)).fetchone()
-            conn.execute(
-                "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, 'EPUB', ?, 'E')",
-                (bid, len(payload)),
-            )
-            d = self.scratch.parent / row[0]
-            d.mkdir(parents=True, exist_ok=True)
-            (d / "E.epub").write_bytes(payload)
-        conn.commit()
-        conn.close()
+        with db_connect(self.scratch) as conn:
+            ids = [
+                r[0]
+                for r in conn.execute("SELECT id FROM books ORDER BY id").fetchall()
+            ]
+            for bid in ids:
+                row = conn.execute(
+                    "SELECT path FROM books WHERE id = ?", (bid,)
+                ).fetchone()
+                conn.execute(
+                    "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, 'EPUB', ?, 'E')",
+                    (bid, len(payload)),
+                )
+                d = self.scratch.parent / row[0]
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "E.epub").write_bytes(payload)
         code, _out = self._search(["search", "--type", "binary"])
         self.assertEqual(code, 0)
         cfg = self._context().load_config()
@@ -427,11 +380,7 @@ class TestVerbs(unittest.TestCase):
             ]
         )
         other = build_scratch(self.tmp / "other2")
-        conn = sqlite3.connect(other)
-        for tbl in ("books_authors_link", "books", "authors", "identifiers", "data"):
-            conn.execute(f"DELETE FROM {tbl}")
-        conn.commit()
-        conn.close()
+        clear_scratch(other)
         _seed_library(
             other, [("Shared Title", ["Different Target Author"], "9780140445688")]
         )
@@ -482,11 +431,7 @@ class TestVerbs(unittest.TestCase):
     def test_cross_library_reports_matches(self) -> None:
         self._seed([("The Same Book", ["Same Author"], "9780140445688")])
         other = build_scratch(self.tmp / "other")
-        conn = sqlite3.connect(other)
-        conn.execute("DELETE FROM books")
-        conn.execute("DELETE FROM authors")
-        conn.commit()
-        conn.close()
+        clear_scratch(other)
         _seed_library(other, [("The Same Book", ["Same Author"], "9780140445688")])
         code, out = self._search(["search", "--against", str(other)])
         self.assertEqual(code, 0)
@@ -515,6 +460,47 @@ class TestVerbs(unittest.TestCase):
         self.assertTrue(
             any("probe 'exempt --list' exited 0" in line for line in report.lines)
         )
+
+    def test_strict_cli_rejects_unknown_flags_and_exempt_json(self) -> None:
+        code, _out, err = self.run_verb(
+            ["search", "--bogus-flag"], capabilities=("read",)
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments", err)
+        code_h, out_h, _err_h = self.run_verb(
+            ["search", "--help"], capabilities=("read",)
+        )
+        self.assertEqual(code_h, 0)
+        self.assertIn("--format", out_h)
+
+        code_add, out_add, _ = self.run_verb(
+            ["exempt", "--books", "1,2", "--format", "json"], capabilities=("read",)
+        )
+        self.assertEqual(code_add, 0)
+        self.assertEqual(json.loads(out_add)["action"], "add")
+        code_list, out_list, _ = self.run_verb(
+            ["exempt", "--list", "--format", "json"], capabilities=("read",)
+        )
+        self.assertEqual(code_list, 0)
+        self.assertEqual(json.loads(out_list)["bookExemptions"], [[1, 2]])
+
+    def test_search_prefetches_books_without_per_book_get_book(self) -> None:
+        self._seed(
+            [
+                ("Dune", ["Frank Herbert"], "9780441172719"),
+                ("Dune", ["Frank Herbert"], "9780441172719"),
+                ("Foundation", ["Isaac Asimov"], "9780553293357"),
+            ]
+        )
+        ctx = self._context()
+        with mock.patch.object(
+            ctx.db, "get_book", side_effect=AssertionError("N+1 get_book call")
+        ):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = run_plugin_verb(self._manifest(), ctx, ["search"])
+        self.assertEqual(code, 0)
+        self.assertIn("group 1 (2 book(s))", buf.getvalue())
 
 
 if __name__ == "__main__":

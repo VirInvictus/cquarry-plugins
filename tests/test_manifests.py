@@ -95,6 +95,16 @@ class TestManifestContract(unittest.TestCase):
                 self.assertIn(UPSTREAM_SOURCE, readme)
                 self.assertIn("GPL-3", readme)
 
+    def test_all_python_sources_free_of_syntax_warnings(self) -> None:
+        from tests._harness import find_syntax_warnings
+
+        self.assertEqual(find_syntax_warnings(REPO), [])
+
+    def test_patchnotes_has_single_top_heading(self) -> None:
+        lines = (REPO / "patchnotes.md").read_text(encoding="utf-8").splitlines()
+        h1_lines = [line for line in lines if line.strip() == "# Patchnotes"]
+        self.assertEqual(len(h1_lines), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

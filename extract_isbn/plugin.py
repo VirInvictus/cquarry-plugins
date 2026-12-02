@@ -3,10 +3,10 @@
 # strip passes, the -10/-13 prefix handling, the same-digit rejection, the
 # validation order, the EPUB_FILE_SCANS window table, and the front /
 # rear-reversed / middle walk order are upstream's, carried verbatim per
-# the parity crosswalk (docs/crosswalk.md). The checksum formulas are
-# ported from calibre's ebooks.metadata.check_isbn (GPL-3). Recorded
-# substitutions (crosswalk rows): calibre's EbookIterator becomes stdlib
-# zip + container.xml + OPF spine parsing; the HTMLPreProcessor pass is
+# the parity crosswalk (docs/crosswalk.md). ISBN-10 / ISBN-13 check-digit
+# validation delegates to cquarry.helpers.isbn_check_digit_is_valid
+# (cquarry >= 1.32.0). Recorded substitutions (crosswalk rows): calibre's
+# EbookIterator becomes stdlib zip + container.xml + OPF spine parsing; the HTMLPreProcessor pass is
 # not ported (it services calibre's converter; raw utf-8 replace decoding
 # suffices for scanning); pdftohtml becomes pdftotext with pdfinfo for
 # the page count. Provenance: this package's README.md and spec.md.
@@ -36,6 +36,9 @@ prompt; the report's changed-ids line is pipe-ready.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
+import json
 import posixpath
 import re
 import subprocess
@@ -104,38 +107,11 @@ RE_SAME_DIGIT = re.compile(r"(\d)\1{9,12}$")
 DEFAULT_ISBN13_PREFIXES = ("977", "978", "979")
 
 
-def _check_isbn10(text: str) -> bool:
-    if len(text) != 10 or not text[:9].isdigit():
-        return False
-    total = 0
-    for i in range(10):
-        char = text[i]
-        if i == 9 and char in "Xx":
-            value = 10
-        elif char.isdigit():
-            value = int(char)
-        else:
-            return False
-        total += (10 - i) * value
-    return total % 11 == 0
-
-
-def _check_isbn13(text: str) -> bool:
-    if len(text) != 13 or not text.isdigit():
-        return False
-    total = 0
-    for i in range(13):
-        total += (1 if i % 2 == 0 else 3) * int(text[i])
-    return total % 10 == 0
-
-
 def check_isbn(text: str) -> bool:
-    """Checksum validation for both notations (the calibre check_isbn port)."""
-    if len(text) == 10:
-        return _check_isbn10(text)
-    if len(text) == 13:
-        return _check_isbn13(text)
-    return False
+    """Checksum validation for ISBN-10 / ISBN-13 via cquarry.helpers."""
+    from cquarry.helpers import isbn_check_digit_is_valid
+
+    return isbn_check_digit_is_valid(text)
 
 
 class BookScanner:
@@ -434,6 +410,17 @@ def scan(context, argv: list[str]) -> int:
     )
     parser.add_argument("--ids", default=None, help="comma-separated book ids")
     parser.add_argument("--search", default=None, help="Calibre search expression")
+    parser.add_argument(
+        "--format",
+        default="text",
+        choices=("text", "json"),
+        help="output format (default: text)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report planned writes without applying them",
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -448,23 +435,37 @@ def scan(context, argv: list[str]) -> int:
             return 2
     search = args.search
     db = context.db
+    books_by_id = {b["id"]: b for b in db.get_all_books()}
     if search is not None:
         targets = set(db.search(search))
     elif ids is not None:
         targets = ids
     else:
-        targets = set(db.all_ids())
+        targets = set(books_by_id)
 
     counts = {"write": 0, "same": 0, "conflict": 0, "none": 0, "noformat": 0}
     write_rows: list[tuple[int, str]] = []
+    records: list[dict] = []
     lines: list[str] = [f"scan: {len(targets)} book(s) in scope"]
     for book_id in sorted(targets):
-        book = db.get_book(book_id, include_comments=False)
+        book = books_by_id.get(book_id)
+        if book is None:
+            book = db.get_book(book_id, include_comments=False)
         title = book["title"] if book else f"book {book_id}"
-        stored = db.get_identifiers(book_id).get("isbn")
+        stored = (book.get("identifiers") or {}).get("isbn") if book else None
         paths = context.format_paths(book_id)
         if not paths:
             counts["noformat"] += 1
+            records.append(
+                {
+                    "book_id": book_id,
+                    "title": title,
+                    "status": "noformat",
+                    "stored": stored,
+                    "found": None,
+                    "detail": "no formats on the book",
+                }
+            )
             lines.append(f"  #{book_id} {title}: no formats on the book")
             continue
         found: str | None = None
@@ -496,12 +497,42 @@ def scan(context, argv: list[str]) -> int:
         if found is None:
             detail = scanned_detail or fallback_detail or "no supported format"
             counts["none"] += 1
+            records.append(
+                {
+                    "book_id": book_id,
+                    "title": title,
+                    "status": "none",
+                    "stored": stored,
+                    "found": None,
+                    "detail": detail,
+                }
+            )
             lines.append(f"  #{book_id} {title}: no isbn found ({detail})")
         elif stored == found:
             counts["same"] += 1
+            records.append(
+                {
+                    "book_id": book_id,
+                    "title": title,
+                    "status": "same",
+                    "stored": stored,
+                    "found": found,
+                    "detail": detail,
+                }
+            )
             lines.append(f"  #{book_id} {title}: same isbn stored ({found}), skipped")
         elif stored is not None:
             counts["conflict"] += 1
+            records.append(
+                {
+                    "book_id": book_id,
+                    "title": title,
+                    "status": "conflict",
+                    "stored": stored,
+                    "found": found,
+                    "detail": detail,
+                }
+            )
             lines.append(
                 f"  #{book_id} {title}: CONFLICT, stored {stored} vs found {found} "
                 f"({detail}); review, never auto-overwritten"
@@ -509,7 +540,50 @@ def scan(context, argv: list[str]) -> int:
         else:
             counts["write"] += 1
             write_rows.append((book_id, found))
+            records.append(
+                {
+                    "book_id": book_id,
+                    "title": title,
+                    "status": "write",
+                    "stored": stored,
+                    "found": found,
+                    "detail": detail,
+                }
+            )
             lines.append(f"  #{book_id} {title}: found {found} ({detail})")
+
+    effective_write = context.can_write and not args.dry_run
+    if args.format == "json":
+        code = 0
+        applied = 0
+        if effective_write and write_rows:
+            actions = [
+                context.write.plan_identifier(bid, "isbn", isbn)
+                for bid, isbn in write_rows
+            ]
+            # Host PlanGate actions print per-action lines to stdout even when
+            # WriteGate.apply(..., quiet=True) is called; silence stdout in JSON mode.
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = context.write.apply(
+                    context.db_path,
+                    actions,
+                    backup_dir=context.backup_dir,
+                    quiet=True,
+                )
+            if code == 0:
+                applied = len(write_rows)
+        payload = {
+            "applied": applied,
+            "changed_ids": [bid for bid, _ in write_rows],
+            "counts": counts,
+            "dry_run": not effective_write,
+            "exit_code": code,
+            "results": records,
+            "scope": len(targets),
+        }
+        print(json.dumps(payload, indent=1, sort_keys=True))
+        return code
+
     summary = (
         f"summary: {counts['write']} write, {counts['same']} same, "
         f"{counts['conflict']} conflict, {counts['none']} none-found, "
@@ -520,9 +594,7 @@ def scan(context, argv: list[str]) -> int:
         lines.append("changed ids: " + ",".join(str(bid) for bid, _ in write_rows))
     for line in lines:
         print(line)
-    if not context.can_write:
-        return 0
-    if not write_rows:
+    if not effective_write or not write_rows:
         return 0
     actions = [
         context.write.plan_identifier(bid, "isbn", isbn) for bid, isbn in write_rows

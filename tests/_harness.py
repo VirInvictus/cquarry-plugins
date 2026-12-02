@@ -1,0 +1,175 @@
+"""Shared test harness for cquarry-plugins: CQUARRY_PLUGIN_HOME and backup_dir
+isolation, context-managed SQLite helpers, plugin package loading, and syntax
+warning verification."""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+import warnings
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[1]
+PLUGIN_DIRS = ("extract_isbn", "find_duplicates", "quality_check")
+
+try:
+    from cquarry_cli.plugins.gates import PluginContext
+    from cquarry_cli.plugins.harness import verify
+    from cquarry_cli.plugins.manifest import load_manifest
+    from cquarry_cli.plugins.scratch import build_scratch
+    from cquarry_cli.plugins.verbs import run_plugin_verb
+
+    HOST_AVAILABLE = True
+except ImportError:  # pragma: no cover - CI installs the host before the suite
+    PluginContext = None  # type: ignore[assignment]
+    verify = None  # type: ignore[assignment]
+    load_manifest = None  # type: ignore[assignment]
+    build_scratch = None  # type: ignore[assignment]
+    run_plugin_verb = None  # type: ignore[assignment]
+    HOST_AVAILABLE = False
+
+
+def load_plugin(plugin_name: str, alias: str | None = None):
+    """Load one plugin package by path, registering in sys.modules before exec
+    so multi-file relative imports resolve identically to the host loader."""
+    plugin_dir = REPO / plugin_name
+    mod_name = alias or f"cquarry_plugin_{plugin_name}_test"
+    spec = importlib.util.spec_from_file_location(
+        mod_name,
+        plugin_dir / "plugin.py",
+        submodule_search_locations=[str(plugin_dir)],
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@contextlib.contextmanager
+def db_connect(db_path: Path):
+    """Context-managed SQLite connection that commits on clean exit and always closes."""
+    conn = sqlite3.connect(db_path)
+    try:
+        yield conn
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def clear_scratch(db_path: Path) -> None:
+    """Empty the standard Calibre seed tables in a scratch metadata.db."""
+    with db_connect(db_path) as conn:
+        for table in (
+            "books_authors_link",
+            "books_tags_link",
+            "books_publishers_link",
+            "books_series_link",
+            "books_ratings_link",
+            "books_languages_link",
+            "comments",
+            "identifiers",
+            "data",
+            "books",
+            "authors",
+            "tags",
+            "publishers",
+            "series",
+        ):
+            with contextlib.suppress(sqlite3.OperationalError):
+                conn.execute(f"DELETE FROM {table}")
+
+
+def find_syntax_warnings(root: Path = REPO) -> list[tuple[Path, str]]:
+    """Compile every Python source under the plugin and test directories and
+    return any SyntaxWarning messages encountered."""
+    found: list[tuple[Path, str]] = []
+    for folder in (*PLUGIN_DIRS, "tests"):
+        base = root / folder
+        if not base.is_dir():
+            continue
+        for py_file in sorted(base.rglob("*.py")):
+            source = py_file.read_text(encoding="utf-8")
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", SyntaxWarning)
+                compile(source, str(py_file), "exec")
+            for item in caught:
+                found.append((py_file, str(item.message)))
+    return found
+
+
+class PluginTestCase(unittest.TestCase):
+    """Base test case providing an isolated CQUARRY_PLUGIN_HOME, out-of-tree
+    backup_dir, and scratch Calibre library."""
+
+    PLUGIN_NAME: str = ""
+    CLEAR_SCRATCH: bool = False
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix=f"cq-{self.PLUGIN_NAME or 'test'}-"))
+        self.backup_dir = self.tmp / "backups"
+        self.backup_dir.mkdir()
+        patcher = mock.patch.dict(
+            os.environ, {"CQUARRY_PLUGIN_HOME": str(self.tmp / "plugin-home")}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.scratch = build_scratch(self.tmp / "lib")
+        if self.CLEAR_SCRATCH:
+            clear_scratch(self.scratch)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def plugin_dir(self, plugin_name: str | None = None) -> Path:
+        return REPO / (plugin_name or self.PLUGIN_NAME)
+
+    def manifest(self, plugin_name: str | None = None):
+        return load_manifest(self.plugin_dir(plugin_name) / "cquarry-plugin.toml")
+
+    def make_context(
+        self,
+        *,
+        apply: bool = False,
+        capabilities: tuple[str, ...] = ("read", "write"),
+        plugin_name: str | None = None,
+    ):
+        ctx = PluginContext(
+            plugin_name=plugin_name or self.PLUGIN_NAME,
+            capabilities=capabilities,
+            db_path=str(self.scratch),
+            dry_run=not apply,
+            backup_dir=str(self.backup_dir) if apply else None,
+        )
+        self.addCleanup(ctx.close)
+        return ctx
+
+    def run_verb(
+        self,
+        argv: list[str],
+        *,
+        apply: bool = False,
+        capabilities: tuple[str, ...] = ("read", "write"),
+        plugin_name: str | None = None,
+    ) -> tuple[int, str, str]:
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+            code = run_plugin_verb(
+                self.manifest(plugin_name),
+                self.make_context(
+                    apply=apply, capabilities=capabilities, plugin_name=plugin_name
+                ),
+                argv,
+            )
+        return code, out_buf.getvalue(), err_buf.getvalue()

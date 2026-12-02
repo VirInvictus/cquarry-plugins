@@ -25,6 +25,32 @@ upstream's own warning (never run against the calibre library itself).
 
 ## Status
 
-Skeleton. The manifest (`cquarry-plugin.toml`) is the live contract; the
-Phase 3 port lands the implementation. The parity ledger row lives in
-`docs/crosswalk.md` at the repository root.
+Implemented (Phase 3 complete, updated in v0.6.0). Verbs:
+
+- `check [--family all|metadata|missing|covers|mobi|epub] [--ids ID,... | --search QUERY] [--max-tags N] [--initials-mode A.B.] [--cover-mode no-cover|size|dimensions|aspect] [--format text|json]`:
+  runs the full check battery (19 metadata checks including language-aware
+  `check_title_sort`, 11 missing-data saved searches, 4 cover modes, 4 MOBI/AZW
+  EXTH checks, and 41 ePub structure/jacket/cover/conversion/style checks).
+- `fix --key KEY [--ids ID,... | --search QUERY] [--initials-mode A.B.] [--dry-run] [--format text|json]`:
+  dry-run by default; `--apply` executes behind the host's WriteGate and
+  mandatory out-of-tree backup rail. Supported keys: `fix_swap_author_names`,
+  `fix_reformat_initials` (alias `fix_author_initials`), `fix_ascii_authors`
+  (alias `fix_author_ascii`), `fix_author_sort`, `fix_title_sort`,
+  `check_fix_book_size`, `fix_mobi_asin` (atomic stdlib EXTH 113/504/501
+  updater plus stored-size refresh), `fix_normalize_fields` (NFC normalization
+  across writable fields; `title` and custom text columns report as deferred
+  until host `PlanGate` exposes setters), and `check_fix_book_paths` (path
+  drift check; apply requires host `PlanGate.plan_update_path`).
+  `fix_normalize_notes` stays deferred awaiting a host notes writer;
+  `cleanup_opf_files` stays declined per upstream's warning.
+- `search-epub --pattern REGEX [--scope html,plaintext,css,opf,ncx,zip] [--ignore-case|--case-sensitive] [--all-matches] [--exclude-matches] [--ids ID,... | --search QUERY] [--format text|json]`:
+  saved-regex content and archive-entry search with 25-character context.
+- `exclude --list [--check KEY] | --check KEY --add ID | --check KEY --remove ID [--format text|json]`:
+  per-library check exclusions (missing-data checks are non-excludable).
+
+## Locking note (`cquarry >= 1.29.9`)
+
+When Calibre holds a write lock past `cquarry`'s `SNAPSHOT_LEASH` (10 seconds),
+opening the library raises `sqlite3.OperationalError` rather than falling back
+to an unsafe raw file copy. Close Calibre before running `quality_check`.
+The parity ledger rows live in `docs/crosswalk.md` at the repository root.

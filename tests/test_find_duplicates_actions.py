@@ -4,47 +4,31 @@ host's gates over scratch libraries with REAL format files (the file
 copies are the layer mocks cannot cover; the live-seam lesson)."""
 
 import contextlib
-import importlib.util
 import io
+import json
 import os
-import shutil
 import sqlite3
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[1]
+from tests._harness import (
+    HOST_AVAILABLE,
+    REPO,
+    PluginTestCase,
+    db_connect,
+    load_plugin,
+    run_plugin_verb,
+    verify,
+)
+
 PLUGIN_DIR = REPO / "find_duplicates"
-
-try:
-    from cquarry_cli.plugins.gates import PluginContext
-    from cquarry_cli.plugins.harness import verify
-    from cquarry_cli.plugins.manifest import load_manifest as _load_manifest
-    from cquarry_cli.plugins.scratch import build_scratch
-    from cquarry_cli.plugins.verbs import run_plugin_verb
-
-    HOST_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    HOST_AVAILABLE = False
-
-
-def _load_plugin():
-    spec = importlib.util.spec_from_file_location(
-        "cquarry_plugin_find_duplicates_actions", PLUGIN_DIR / "plugin.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-plugin = _load_plugin()
+plugin = load_plugin("find_duplicates", "cquarry_plugin_find_duplicates_actions")
 
 
 def _seed_library(db_path, books):
     """books: list of (title, authors list, publisher or None)."""
-    conn = sqlite3.connect(db_path)
-    try:
+    with db_connect(db_path) as conn:
         for title, authors, publisher in books:
             conn.execute(
                 "INSERT INTO books (title, sort, author_sort, timestamp, pubdate,"
@@ -92,20 +76,15 @@ def _seed_library(db_path, books):
                     "INSERT INTO books_publishers_link (book, publisher) VALUES (?, ?)",
                     (book_id, pid),
                 )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def _install_format(db_path, book_id, fmt, payload: bytes, stem="Ebook") -> Path:
-    conn = sqlite3.connect(db_path)
-    row = conn.execute("SELECT path FROM books WHERE id = ?", (book_id,)).fetchone()
-    conn.execute(
-        "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, ?, ?, ?)",
-        (book_id, fmt, len(payload), stem),
-    )
-    conn.commit()
-    conn.close()
+    with db_connect(db_path) as conn:
+        row = conn.execute("SELECT path FROM books WHERE id = ?", (book_id,)).fetchone()
+        conn.execute(
+            "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, ?, ?, ?)",
+            (book_id, fmt, len(payload), stem),
+        )
     d = db_path.parent / row[0]
     d.mkdir(parents=True, exist_ok=True)
     f = d / f"{stem}.{fmt.lower()}"
@@ -114,45 +93,19 @@ def _install_format(db_path, book_id, fmt, payload: bytes, stem="Ebook") -> Path
 
 
 @unittest.skipUnless(HOST_AVAILABLE, "the calibrequarry host is not installed")
-class TestActions(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="cq-fdup-actions-"))
-        self.backup_dir = self.tmp / "backups"
-        self.backup_dir.mkdir()
-        patcher = mock.patch.dict(
-            os.environ, {"CQUARRY_PLUGIN_HOME": str(self.tmp / "plugin-home")}
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.scratch = build_scratch(self.tmp / "lib")
-        conn = sqlite3.connect(self.scratch)
-        for table in ("books_authors_link", "books", "authors", "identifiers", "data"):
-            conn.execute(f"DELETE FROM {table}")
-        conn.commit()
-        conn.close()
+class TestActions(PluginTestCase):
+    PLUGIN_NAME = "find_duplicates"
+    CLEAR_SCRATCH = True
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _context(self, apply: bool) -> PluginContext:
-        ctx = PluginContext(
-            plugin_name="find_duplicates",
-            capabilities=("read", "write"),
-            db_path=str(self.scratch),
-            dry_run=not apply,
-            backup_dir=str(self.backup_dir) if apply else None,
-        )
-        self.addCleanup(ctx.close)
-        return ctx
+    def _context(self, apply: bool):
+        return self.make_context(apply=apply)
 
     def _manifest(self):
-        return _load_manifest(PLUGIN_DIR / "cquarry-plugin.toml")
+        return self.manifest()
 
     def _run(self, argv, apply=False) -> tuple[int, str]:
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            code = run_plugin_verb(self._manifest(), self._context(apply), argv)
-        return code, buffer.getvalue()
+        code, out, _err = self.run_verb(argv, apply=apply)
+        return code, out
 
     def _db(self):
         return sqlite3.connect(self.scratch)
@@ -409,7 +362,7 @@ class TestActions(unittest.TestCase):
     def test_host_verify_still_passes(self) -> None:
         report, manifest, _digest = verify(PLUGIN_DIR)
         self.assertTrue(report.ok, report.lines)
-        self.assertEqual(manifest.version, "0.4.2")
+        self.assertEqual(manifest.version, "0.5.0")
 
     def test_merge_rating_converts_internal_scale(self) -> None:
         _seed_library(
@@ -542,11 +495,9 @@ class TestActions(unittest.TestCase):
 
     def test_merge_missing_keeper_returns_error(self) -> None:
         _seed_library(self.scratch, [("Only Book", ["Author"], None)])
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            code, _out = self._run(["merge", "--keeper", "9999", "--ids", "1"])
+        code, _out, err = self.run_verb(["merge", "--keeper", "9999", "--ids", "1"])
         self.assertNotEqual(code, 0)
-        self.assertIn("9999", err.getvalue())
+        self.assertIn("9999", err)
 
     def test_merge_rolls_back_copied_files_on_apply_failure(self) -> None:
         _seed_library(
@@ -585,6 +536,155 @@ class TestActions(unittest.TestCase):
     def test_variation_hash_author_soundex_uses_author_length(self) -> None:
         h = plugin._variation_hash("Sanderson", "authors", "soundex")
         self.assertEqual(len(h), plugin.DEFAULT_AUTHOR_SOUNDEX)
+
+    def test_variations_reads_entities_without_get_book(self) -> None:
+        _seed_library(
+            self.scratch,
+            [
+                ("Book One", ["Kevin Anderson"], None),
+                ("Book Two", ["Anderson, Kevin"], None),
+            ],
+        )
+        ctx = self._context(False)
+        with mock.patch.object(
+            ctx.db, "get_book", side_effect=AssertionError("N+1 get_book call")
+        ):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = run_plugin_verb(
+                    self._manifest(),
+                    ctx,
+                    [
+                        "variations",
+                        "--item",
+                        "authors",
+                        "--match",
+                        "fuzzy",
+                        "--format",
+                        "json",
+                    ],
+                )
+        self.assertEqual(code, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(len(payload["clusters"]), 1)
+
+    def test_action_verbs_json_output_dry_run_override_and_strict_flags(self) -> None:
+        _seed_library(
+            self.scratch,
+            [
+                ("Keeper", ["Author One"], None),
+                ("Source", ["Author Two"], None),
+            ],
+        )
+        with db_connect(self.scratch) as conn:
+            ids = {
+                t: bid
+                for bid, t in conn.execute("SELECT id, title FROM books").fetchall()
+            }
+        # Unknown flag exits 2 on every action verb
+        for argv in (
+            ["merge", "--keeper", "1", "--ids", "2", "--nope"],
+            ["delete", "--ids", "1", "--nope"],
+            ["remove-duplicate-formats", "--ids", "1", "--nope"],
+            ["rename", "--from", "A", "--to", "B", "--nope"],
+        ):
+            code, _out, err = self.run_verb(argv)
+            self.assertEqual(code, 2, argv)
+            self.assertIn("unrecognized arguments", err)
+
+        # --dry-run overrides --apply and --format json emits clean JSON
+        code, out, _ = self.run_verb(
+            [
+                "delete",
+                "--ids",
+                str(ids["Source"]),
+                "--dry-run",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code, 0)
+        del_payload = json.loads(out)
+        self.assertTrue(del_payload["dry_run"])
+        self.assertFalse(del_payload["applied"])
+        with db_connect(self.scratch) as conn:
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM books").fetchone()[0], 2
+            )
+
+        # merge --format json --apply emits pure JSON (no interleaved batch text)
+        code, out, _ = self.run_verb(
+            [
+                "merge",
+                "--keeper",
+                str(ids["Keeper"]),
+                "--ids",
+                str(ids["Source"]),
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code, 0)
+        merge_payload = json.loads(out)
+        self.assertTrue(merge_payload["applied"])
+        self.assertEqual(merge_payload["keeper"], ids["Keeper"])
+
+        # rename --format json --apply emits pure JSON
+        code, out, _ = self.run_verb(
+            [
+                "rename",
+                "--kind",
+                "authors",
+                "--from",
+                "Author One",
+                "--to",
+                "Author Prime",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code, 0)
+        ren_payload = json.loads(out)
+        self.assertTrue(ren_payload["applied"])
+        self.assertEqual(ren_payload["to"], "Author Prime")
+
+    def test_remove_duplicate_formats_output_json_and_format_filter(self) -> None:
+        _seed_library(
+            self.scratch,
+            [
+                ("Book A", ["Author"], None),
+                ("Book B", ["Author"], None),
+            ],
+        )
+        with db_connect(self.scratch) as conn:
+            bids = [
+                r[0]
+                for r in conn.execute("SELECT id FROM books ORDER BY id").fetchall()
+            ]
+        payload = b"identical bytes" * 40
+        f1 = _install_format(self.scratch, bids[0], "EPUB", payload, stem="A")
+        _install_format(self.scratch, bids[1], "EPUB", payload, stem="B")
+        os.utime(f1, (1000000, 1000000))
+        code, out, _ = self.run_verb(
+            [
+                "remove-duplicate-formats",
+                "--ids",
+                f"{bids[0]},{bids[1]}",
+                "--format",
+                "EPUB",
+                "--output-format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code, 0)
+        res = json.loads(out)
+        self.assertTrue(res["applied"])
+        self.assertEqual(len(res["removals"]), 1)
+        self.assertEqual(res["removals"][0]["book_id"], bids[1])
 
 
 if __name__ == "__main__":

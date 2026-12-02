@@ -15,17 +15,28 @@
 # recorded deliberate correction. Provenance: README.md and spec.md.
 
 """The find_duplicates plugin: duplicate books across the matcher ladder,
-byte-identical formats, and identifiers.
+byte-identical formats, and identifiers, plus gated merge, deletion,
+binary-format deduplication, variations, and bulk entity rename verbs.
 
-Verbs (dry-run safe; the actions land in the Phase 2 actions release):
+Verbs (dry-run by default; mutating verbs require --apply):
 
-  search  --type titleauthor|binary|identifier  [--title-match M]
+  search  --type titleauthor|binary|identifier|isbn  [--title-match M]
           [--author-match M]  [--identifier-type isbn]
           [--soundex-title N] [--soundex-author N]  [--include-languages]
           [--ids ID,...]  [--search QUERY]  [--sort title|count]
-          [--format json]  [--against PATH]
-  exempt  --books ID,ID... | --authors A[,A...] | --list | --remove INDEX
-          | --clear
+          [--format text|json]  [--against PATH]
+  exempt  --books ID,ID... | --authors A[,A...] | --list
+          | --remove INDEX [--kind book|author] | --clear
+          [--format text|json]
+  merge   --keeper ID --ids ID,... [--fields F,...] [--dry-run]
+          [--format text|json]
+  remove-duplicate-formats (--ids ID,... | --search QUERY) [--format FMT]
+          [--dry-run] [--output-format text|json]
+  delete  (--ids ID,... | --search QUERY) [--dry-run] [--format text|json]
+  variations [--item authors|series|publishers|tags]
+          [--match similar|soundex|fuzzy] [--format text|json]
+  rename  --kind authors|series|publishers|tags --from OLD --to NEW
+          [--dry-run] [--format text|json]
 
 Group reports replace upstream's marked-book highlighting; exemptions
 persist in this plugin's config keyed per library, where upstream uses
@@ -35,7 +46,9 @@ the library database's namespaced preferences.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import re
 import shutil
@@ -309,19 +322,62 @@ def _shrink(candidates_map):
 # ---------------------------------------------------------------- reading
 
 
-def _book_authors(db, book_id) -> list[str]:
-    book = db.get_book(book_id, include_comments=False)
+def _parse_args(parser: argparse.ArgumentParser, argv: list[str]):
+    """Strict argparse wrapper: exits 2 on bad flags/typos, 0 on --help."""
+    try:
+        return parser.parse_args(argv), None
+    except SystemExit as exc:
+        code = int(exc.code) if isinstance(exc.code, int) else 2
+        return None, code
+
+
+def _apply_actions(context, actions, *, json_mode: bool) -> int:
+    """Execute actions via WriteGate, keeping stdout clean in JSON mode."""
+    if json_mode:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return context.write.apply(
+                context.db_path,
+                actions,
+                backup_dir=context.backup_dir,
+                quiet=True,
+            )
+    return context.write.apply(
+        context.db_path,
+        actions,
+        backup_dir=context.backup_dir,
+    )
+
+
+def _books_by_id(db) -> dict[int, dict]:
+    return {b["id"]: b for b in db.get_all_books()}
+
+
+def _book_entry(db, book_id, books_by_id=None):
+    if books_by_id is not None:
+        return books_by_id.get(book_id)
+    return db.get_book(book_id, include_comments=False)
+
+
+def _book_authors(db, book_id, books_by_id=None) -> list[str]:
+    book = _book_entry(db, book_id, books_by_id)
     return list(book.get("authors") or []) if book else []
 
 
-def _book_title(db, book_id) -> str:
-    book = db.get_book(book_id, include_comments=False)
+def _book_title(db, book_id, books_by_id=None) -> str:
+    book = _book_entry(db, book_id, books_by_id)
     return book.get("title", "") if book else ""
 
 
-def _book_languages(db, book_id) -> str:
-    book = db.get_book(book_id, include_comments=False)
+def _book_languages(db, book_id, books_by_id=None) -> str:
+    book = _book_entry(db, book_id, books_by_id)
     return "".join(sorted(book.get("languages") or [])) if book else ""
+
+
+def _book_identifiers(db, book_id, books_by_id=None) -> dict[str, str]:
+    if books_by_id is not None:
+        book = books_by_id.get(book_id)
+        return dict(book.get("identifiers") or {}) if book else {}
+    return db.get_identifiers(book_id)
 
 
 def _formats_of(context, book_id) -> dict:
@@ -352,16 +408,32 @@ class _Base:
         )
         return ExemptionMap(source)
 
-    def run(self, context, book_ids, include_languages=False, sort_by_title=True):
+    def run(
+        self,
+        context,
+        book_ids,
+        include_languages=False,
+        sort_by_title=True,
+        *,
+        books_by_id=None,
+    ):
+        if books_by_id is None:
+            books_by_id = _books_by_id(context.db)
         candidates = defaultdict(set)
-        extra = {}
+        extra = {"books_by_id": books_by_id}
         for book_id in book_ids:
             self.find_candidate(context, book_id, candidates, include_languages, extra)
         _shrink(candidates)
-        return self.run_from_candidates(context, candidates, sort_by_title)
+        return self.run_from_candidates(
+            context, candidates, sort_by_title, books_by_id=books_by_id
+        )
 
-    def run_from_candidates(self, context, candidates, sort_by_title=True):
-        candidates = self.sort_candidates(candidates, context, sort_by_title)
+    def run_from_candidates(
+        self, context, candidates, sort_by_title=True, *, books_by_id=None
+    ):
+        candidates = self.sort_candidates(
+            candidates, context, sort_by_title, books_by_id=books_by_id
+        )
         candidates_list = _clean_dup_groups(candidates)
         emap = self.exemption_map()
         books_for_group: dict[int, list] = {}
@@ -382,7 +454,9 @@ class _Base:
                         groups_for_book[book_id].add(group_id)
         return books_for_group, groups_for_book
 
-    def sort_candidates(self, candidates, context, sort_by_title=True):
+    def sort_candidates(
+        self, candidates, context, sort_by_title=True, *, books_by_id=None
+    ):
         """By the fuzzy key itself, or by group size then key descending."""
         if sort_by_title:
             keys = sorted(candidates.keys())
@@ -403,10 +477,11 @@ class TitleAuthorAlgorithm(_Base):
 
     def find_candidate(self, context, book_id, candidates, include_languages, extra):
         db = context.db
-        lang = _book_languages(db, book_id) if include_languages else None
-        title_hash = self.title_eval(_book_title(db, book_id), lang)
+        books_by_id = extra.get("books_by_id") if isinstance(extra, dict) else None
+        lang = _book_languages(db, book_id, books_by_id) if include_languages else None
+        title_hash = self.title_eval(_book_title(db, book_id, books_by_id), lang)
         if self.author_eval:
-            for author in _book_authors(db, book_id):
+            for author in _book_authors(db, book_id, books_by_id):
                 author_hash, rev_hash = self.author_eval(author)
                 candidates[title_hash + author_hash].add(book_id)
                 if rev_hash and rev_hash != author_hash:
@@ -428,7 +503,8 @@ class AuthorOnlyAlgorithm(_Base):
         self.author_bookids: dict = defaultdict(set)
 
     def find_candidate(self, context, book_id, candidates, include_languages, extra):
-        authors = _book_authors(context.db, book_id)
+        books_by_id = extra.get("books_by_id") if isinstance(extra, dict) else None
+        authors = _book_authors(context.db, book_id, books_by_id)
         if not authors:
             return
         for author in authors:
@@ -444,7 +520,9 @@ class AuthorOnlyAlgorithm(_Base):
             ids |= self.author_bookids.get(author, set())
         return ids
 
-    def sort_candidates(self, candidates, context, sort_by_title=True):
+    def sort_candidates(
+        self, candidates, context, sort_by_title=True, *, books_by_id=None
+    ):
         if sort_by_title:
             keys = sorted(candidates.keys())
         else:
@@ -462,14 +540,19 @@ class IdentifierAlgorithm(_Base):
         self.identifier_type = identifier_type
 
     def find_candidate(self, context, book_id, candidates, include_languages, extra):
-        value = context.db.get_identifiers(book_id).get(self.identifier_type, "")
+        books_by_id = extra.get("books_by_id") if isinstance(extra, dict) else None
+        value = _book_identifiers(context.db, book_id, books_by_id).get(
+            self.identifier_type, ""
+        )
         if value:
             candidates[value].add(book_id)
 
-    def sort_candidates(self, candidates, context, sort_by_title=True):
+    def sort_candidates(
+        self, candidates, context, sort_by_title=True, *, books_by_id=None
+    ):
         def title_key(k):
             first = min(candidates[k])
-            return _fuzzy_it(_book_title(context.db, first))
+            return _fuzzy_it(_book_title(context.db, first, books_by_id))
 
         if sort_by_title:
             keys = sorted(candidates.keys(), key=title_key)
@@ -515,7 +598,17 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
     with a per-library mtime-keyed sha cache stored beside config.json
     (never mutating config.json during read-only searches)."""
 
-    def run(self, context, book_ids, include_languages=False, sort_by_title=True):
+    def run(
+        self,
+        context,
+        book_ids,
+        include_languages=False,
+        sort_by_title=True,
+        *,
+        books_by_id=None,
+    ):
+        if books_by_id is None:
+            books_by_id = _books_by_id(context.db)
         cache_path = _sha_cache_path(context)
         all_caches = _load_sha_cache(cache_path)
         library_key = str(Path(context.db_path).resolve())
@@ -558,7 +651,9 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
         if dirty:
             all_caches[library_key] = cache
             _save_sha_cache(cache_path, all_caches)
-        return self.run_from_candidates(context, candidates, sort_by_title)
+        return self.run_from_candidates(
+            context, candidates, sort_by_title, books_by_id=books_by_id
+        )
 
 
 def _make_algorithm(args, context, config):
@@ -627,12 +722,15 @@ def _parse_ids(raw: str) -> list[int]:
     return [int(p.strip()) for p in raw.split(",") if p.strip()]
 
 
-def _describe_book(context, book_id) -> str:
+def _describe_book(context, book_id, books_by_id=None) -> str:
     db = context.db
-    book = db.get_book(book_id, include_comments=False)
+    book = _book_entry(db, book_id, books_by_id)
     title = book.get("title", "") if book else f"book {book_id}"
     authors = ", ".join(book.get("authors") or []) if book else ""
-    fmts = "/".join(sorted(_formats_of(context, book_id)))
+    if book and "formats" in book:
+        fmts = "/".join(sorted(book.get("formats") or ()))
+    else:
+        fmts = "/".join(sorted(_formats_of(context, book_id)))
     bits = [f"#{book_id} {title}"]
     if authors:
         bits.append(authors)
@@ -644,29 +742,42 @@ def _describe_book(context, book_id) -> str:
 def search(context, argv: list[str]) -> int:
     """The duplicate search: groups rendered as the report (the recorded
     CLI twin of upstream's marked-book highlighting)."""
-    args = _parse_search_args(argv)
+    args, parse_code = _parse_search_args(argv)
+    if parse_code is not None:
+        return parse_code
     db = context.db
     config = context.load_config()
     algorithm, error = _make_algorithm(args, context, config)
     if error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
+    try:
+        targets = _targets(context, args, db)
+    except ValueError as exc:
+        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+        return 2
     if args.against:
-        return _cross_library(context, args, db)
-    targets = _targets(context, args, db)
+        return _cross_library(context, args, db, targets=targets)
+    books_by_id = _books_by_id(db)
     if args.type == "identifier":
         targets = {
             b
             for b in targets
-            if context.db.get_identifiers(b).get(args.identifier_type)
+            if _book_identifiers(db, b, books_by_id).get(args.identifier_type)
         }
     elif args.type == "binary":
-        targets = {b for b in targets if _formats_of(context, b)}
+        targets = {
+            b
+            for b in targets
+            if (books_by_id.get(b) or {}).get("formats")
+            or (b not in books_by_id and _formats_of(context, b))
+        }
     books_for_group, groups_for_book = algorithm.run(
         context,
         sorted(targets),
         include_languages=args.include_languages,
         sort_by_title=args.sort != "count",
+        books_by_id=books_by_id,
     )
 
     if args.format == "json":
@@ -697,7 +808,7 @@ def search(context, argv: list[str]) -> int:
     for gid, ids in books_for_group.items():
         lines.append(f"group {gid} ({len(ids)} book(s)):")
         for book_id in ids:
-            lines.append(f"  {_describe_book(context, book_id)}")
+            lines.append(f"  {_describe_book(context, book_id, books_by_id)}")
     entangled = sorted(b for b, g in groups_for_book.items() if len(g) > 1)
     if entangled:
         lines.append(
@@ -713,12 +824,12 @@ def search(context, argv: list[str]) -> int:
     return 0
 
 
-def _cross_library(context, args, db):
+def _cross_library(context, args, db, *, targets=None):
     """The recorded report-only comparison: the second library opens
     read-only, exemptions do not apply (upstream's own rule)."""
     from cquarry.db import CalibreDB
 
-    local_targets = _targets(context, args, db)
+    local_targets = targets if targets is not None else _targets(context, args, db)
     matches: list[dict] = []
     lines: list[str] = [f"cross-library: local vs {args.against}"]
     against = CalibreDB(args.against)
@@ -907,12 +1018,14 @@ def _parse_search_args(argv):
     parser.add_argument("--ids", default=None)
     parser.add_argument("--search", default=None)
     parser.add_argument("--sort", default="title", choices=("title", "count"))
-    parser.add_argument("--format", default=None)
+    parser.add_argument("--format", default="text", choices=("text", "json"))
     parser.add_argument("--against", default=None)
-    args, _unknown = parser.parse_known_args(argv)
+    args, code = _parse_args(parser, argv)
+    if code is not None:
+        return None, code
     if args.type == "isbn":
         args.type = "identifier"
-    return args
+    return args, None
 
 
 def match_choices():
@@ -949,7 +1062,10 @@ def exempt(context, argv: list[str]) -> int:
         help="exemption bucket for --remove (book or author)",
     )
     parser.add_argument("--clear", action="store_true")
-    args, _unknown = parser.parse_known_args(argv)
+    parser.add_argument("--format", default="text", choices=("text", "json"))
+    args, parse_code = _parse_args(parser, argv)
+    if parse_code is not None:
+        return parse_code
     config, lib = _library_config(context)
     if args.list or (
         args.books is None
@@ -957,6 +1073,19 @@ def exempt(context, argv: list[str]) -> int:
         and args.remove is None
         and not args.clear
     ):
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action": "list",
+                        "bookExemptions": lib["bookExemptions"],
+                        "authorExemptions": lib["authorExemptions"],
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+            return 0
         print("book exempt set(s):")
         for i, entry in enumerate(lib["bookExemptions"]):
             print(f"  [{i}] {', '.join('#' + str(b) for b in entry)}")
@@ -968,7 +1097,10 @@ def exempt(context, argv: list[str]) -> int:
         lib["bookExemptions"] = []
         lib["authorExemptions"] = []
         context.save_config(config)
-        print("exemptions cleared for this library")
+        if args.format == "json":
+            print(json.dumps({"action": "clear", "cleared": True}, indent=1))
+        else:
+            print("exemptions cleared for this library")
         return 0
     if args.remove is not None:
         if args.kind == "book":
@@ -978,24 +1110,45 @@ def exempt(context, argv: list[str]) -> int:
         else:
             keys = ("bookExemptions", "authorExemptions")
         removed = False
+        removed_from = None
         for key in keys:
             if 0 <= args.remove < len(lib[key]):
                 del lib[key][args.remove]
                 removed = True
+                removed_from = key
                 break
         context.save_config(config)
-        print(
-            f"exempt set [{args.remove}] removed"
-            if removed
-            else f"no exempt set [{args.remove}]"
-        )
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action": "remove",
+                        "bucket": removed_from,
+                        "index": args.remove,
+                        "removed": removed,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        else:
+            print(
+                f"exempt set [{args.remove}] removed"
+                if removed
+                else f"no exempt set [{args.remove}]"
+            )
         return 0 if removed else 1
     if args.books:
-        entry = _parse_ids(args.books)
+        try:
+            entry = _parse_ids(args.books)
+        except ValueError as exc:
+            print(f"ERROR: invalid --books: {exc}", file=sys.stderr)
+            return 2
         if len(entry) < 2:
             print("ERROR: an exempt set needs at least two book ids", file=sys.stderr)
             return 2
         lib["bookExemptions"].append(entry)
+        bucket = "bookExemptions"
     elif args.authors:
         entry = [a.strip() for a in args.authors.split(",") if a.strip()]
         if len(entry) < 2:
@@ -1005,8 +1158,20 @@ def exempt(context, argv: list[str]) -> int:
             )
             return 2
         lib["authorExemptions"].append(entry)
+        bucket = "authorExemptions"
+    else:
+        return 0
     context.save_config(config)
-    print(f"exempt set recorded ({len(entry)} member(s))")
+    if args.format == "json":
+        print(
+            json.dumps(
+                {"action": "add", "bucket": bucket, "entry": entry},
+                indent=1,
+                sort_keys=True,
+            )
+        )
+    else:
+        print(f"exempt set recorded ({len(entry)} member(s))")
     return 0
 
 
@@ -1156,8 +1321,6 @@ def _plan_merge(context, keeper, sources, fields):
 
 def _field_action(context, book_id, field, value):
     """The writeops action for one mergeable field (the fill/union shape)."""
-    import sys as _sys
-
     w = context.plan
     if field == "authors":
         return w.plan_set_authors(book_id, value)
@@ -1173,23 +1336,36 @@ def _field_action(context, book_id, field, value):
         return w.plan_set_publisher(book_id, value)
     if field == "comments":
         return w.plan_set_comments(book_id, value)
-    print(f"ERROR: field {field!r} is not mergeable", file=_sys.stderr)
-    raise SystemExit(2)
+    raise ValueError(f"field {field!r} is not mergeable")
 
 
 def merge(context, argv: list[str]) -> int:
     """Calibre's merge behind the gates: formats move (files copied),
     chosen fields fill/union into the keeper, absorbed rows are removed.
     One transaction for the row mutations; the dry run is the prompt."""
-    import argparse
-
     parser = argparse.ArgumentParser(prog="find_duplicates merge")
     parser.add_argument("--keeper", type=int, required=True)
     parser.add_argument("--ids", required=True, help="the absorbed book id(s)")
     parser.add_argument("--fields", default=",".join(MERGEABLE_FIELDS))
-    args, _unknown = parser.parse_known_args(argv)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--format", default="text", choices=("text", "json"))
+    args, parse_code = _parse_args(parser, argv)
+    if parse_code is not None:
+        return parse_code
     fields = [f.strip() for f in args.fields.split(",") if f.strip()]
-    sources = list(dict.fromkeys(s for s in _parse_ids(args.ids) if s != args.keeper))
+    unknown_fields = [f for f in fields if f not in MERGEABLE_FIELDS]
+    if unknown_fields:
+        print(
+            f"ERROR: field(s) not mergeable: {', '.join(unknown_fields)}",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        parsed_ids = _parse_ids(args.ids)
+    except ValueError as exc:
+        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+        return 2
+    sources = list(dict.fromkeys(s for s in parsed_ids if s != args.keeper))
     if not sources:
         print(
             "ERROR: merge needs at least one source id (different from --keeper)",
@@ -1200,16 +1376,37 @@ def merge(context, argv: list[str]) -> int:
     if actions is None:
         print(f"ERROR: keeper book #{args.keeper} not found", file=sys.stderr)
         return 1
-    lines.insert(
-        0,
-        "DRY RUN: merge plan (--apply executes)"
-        if not context.can_write
-        else "merge plan:",
-    )
-    for line in lines:
-        print(line)
-    if not context.can_write:
-        print(f"plan: {len(actions)} action(s) in one transaction")
+    effective_write = context.can_write and not args.dry_run
+    if args.format == "text":
+        lines.insert(
+            0,
+            "DRY RUN: merge plan (--apply executes)"
+            if not effective_write
+            else "merge plan:",
+        )
+        for line in lines:
+            print(line)
+    if not effective_write:
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action_count": len(actions),
+                        "actions": [label for label, _act in actions],
+                        "applied": False,
+                        "dry_run": True,
+                        "exit_code": 0,
+                        "file_copies": len(copies),
+                        "keeper": args.keeper,
+                        "plan_lines": lines,
+                        "sources": sources,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        else:
+            print(f"plan: {len(actions)} action(s) in one transaction")
         return 0
     copied: list[Path] = []
     try:
@@ -1217,9 +1414,7 @@ def merge(context, argv: list[str]) -> int:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(src, dest)
             copied.append(dest)
-        code = context.write.apply(
-            context.db_path, actions, backup_dir=context.backup_dir
-        )
+        code = _apply_actions(context, actions, json_mode=(args.format == "json"))
     except Exception:
         for dest in copied:
             dest.unlink(missing_ok=True)
@@ -1227,28 +1422,65 @@ def merge(context, argv: list[str]) -> int:
     if code != 0:
         for dest in copied:
             dest.unlink(missing_ok=True)
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "action_count": len(actions),
+                    "actions": [label for label, _act in actions],
+                    "applied": code == 0,
+                    "dry_run": False,
+                    "exit_code": code,
+                    "file_copies": len(copies) if code == 0 else 0,
+                    "keeper": args.keeper,
+                    "plan_lines": lines,
+                    "sources": sources,
+                },
+                indent=1,
+                sort_keys=True,
+            )
+        )
         return code
-    print(
-        f"merged {len(sources)} source book(s) into #{args.keeper}: "
-        f"{len(actions)} action(s), {len(copies)} file copy(ies)"
-    )
+    if code == 0:
+        print(
+            f"merged {len(sources)} source book(s) into #{args.keeper}: "
+            f"{len(actions)} action(s), {len(copies)} file copy(ies)"
+        )
     return code
 
 
 def remove_duplicate_formats(context, argv: list[str]) -> int:
     """Upstream's binary auto-removal: within the id set, keep the
     earliest-mtime copy of each byte-identical format, remove the rest."""
-    import argparse
-
     parser = argparse.ArgumentParser(prog="find_duplicates remove-duplicate-formats")
-    parser.add_argument("--ids", required=True)
-    parser.add_argument("--format", default=None, help="restrict to one format")
-    args, _unknown = parser.parse_known_args(argv)
-    ids = _parse_ids(args.ids)
+    parser.add_argument("--ids", default=None)
+    parser.add_argument("--search", default=None)
+    parser.add_argument(
+        "--format", default=None, help="restrict to one ebook format (e.g. EPUB)"
+    )
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--output-format", default="text", choices=("text", "json"))
+    args, parse_code = _parse_args(parser, argv)
+    if parse_code is not None:
+        return parse_code
+    if not args.ids and not args.search:
+        print(
+            "ERROR: remove-duplicate-formats needs --ids or --search", file=sys.stderr
+        )
+        return 2
+    try:
+        ids = (
+            _parse_ids(args.ids)
+            if args.ids
+            else sorted(set(context.db.search(args.search)))
+        )
+    except ValueError as exc:
+        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+        return 2
     entries: list[tuple[int, str, Path, float]] = []
     for book_id in ids:
         for fmt, path in _formats_of(context, book_id).items():
-            if args.format and fmt != args.format:
+            if args.format and fmt.upper() != args.format.upper():
                 continue
             try:
                 entries.append((book_id, fmt, path, path.stat().st_mtime))
@@ -1259,59 +1491,151 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
         by_sha[_sha_of(path)].append((mtime, book_id, fmt, path))
     actions: list = []
     lines: list[str] = []
+    removals: list[dict] = []
     for sha, group in by_sha.items():
         if len(group) < 2:
             continue
         group.sort()
-        keep_mtime, keep_book, keep_fmt, _keep_path = group[0]
+        _keep_mtime, keep_book, _keep_fmt, _keep_path = group[0]
         for mtime, book_id, fmt, path in group[1:]:
             actions.append(context.plan.plan_remove_format(book_id, fmt))
+            removals.append(
+                {
+                    "book_id": book_id,
+                    "format": fmt,
+                    "kept_book_id": keep_book,
+                    "sha256": sha,
+                }
+            )
             lines.append(
                 f"  {fmt} of #{book_id} ({path.name}, {datetime.fromtimestamp(mtime).date()})"
                 f" duplicates #{keep_book}'s ({sha[:12]}); remove"
             )
-    if not lines:
-        print("no byte-identical format duplicates in the id set")
+    effective_write = context.can_write and not args.dry_run
+    if not actions:
+        if args.output_format == "json":
+            print(
+                json.dumps(
+                    {
+                        "applied": False,
+                        "dry_run": not effective_write,
+                        "exit_code": 0,
+                        "removals": [],
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        else:
+            print("no byte-identical format duplicates in the id set")
         return 0
-    if not context.can_write:
-        print("DRY RUN: duplicate-format removal plan (--apply executes)")
-        for line in lines:
-            print(line)
-        print(f"plan: {len(actions)} format removal(s)")
+    if not effective_write:
+        if args.output_format == "json":
+            print(
+                json.dumps(
+                    {
+                        "applied": False,
+                        "dry_run": True,
+                        "exit_code": 0,
+                        "removals": removals,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        else:
+            print("DRY RUN: duplicate-format removal plan (--apply executes)")
+            for line in lines:
+                print(line)
+            print(f"plan: {len(actions)} format removal(s)")
         return 0
-    code = context.write.apply(context.db_path, actions, backup_dir=context.backup_dir)
-    if code == 0:
+    code = _apply_actions(context, actions, json_mode=(args.output_format == "json"))
+    if args.output_format == "json":
+        print(
+            json.dumps(
+                {
+                    "applied": code == 0,
+                    "dry_run": False,
+                    "exit_code": code,
+                    "removals": removals,
+                },
+                indent=1,
+                sort_keys=True,
+            )
+        )
+    elif code == 0:
         print(f"removed {len(actions)} duplicate format(s)")
     return code
 
 
 def delete_books(context, argv: list[str]) -> int:
     """Upstream's Delete key behind the gates: remove the named rows."""
-    import argparse
-
     parser = argparse.ArgumentParser(prog="find_duplicates delete")
-    parser.add_argument("--ids", required=True)
-    args, _unknown = parser.parse_known_args(argv)
-    ids = _parse_ids(args.ids)
-    if not ids:
-        print("ERROR: delete needs --ids", file=sys.stderr)
+    parser.add_argument("--ids", default=None)
+    parser.add_argument("--search", default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--format", default="text", choices=("text", "json"))
+    args, parse_code = _parse_args(parser, argv)
+    if parse_code is not None:
+        return parse_code
+    if not args.ids and not args.search:
+        print("ERROR: delete needs --ids or --search", file=sys.stderr)
         return 2
     db = context.db
+    try:
+        ids = _parse_ids(args.ids) if args.ids else sorted(set(db.search(args.search)))
+    except ValueError as exc:
+        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+        return 2
+    if not ids:
+        print("ERROR: delete needs at least one target book id", file=sys.stderr)
+        return 2
+    books_by_id = _books_by_id(db)
     actions = []
     lines = []
+    targets_payload = []
     for book_id in ids:
-        book = _book_row(db, book_id)
+        book = _book_entry(db, book_id, books_by_id)
         title = book["title"] if book else "<unknown>"
         actions.append(context.plan.plan_remove_book(book_id))
+        targets_payload.append({"book_id": book_id, "title": title})
         lines.append(f"  #{book_id} {title!r}: remove")
-    if not context.can_write:
-        print("DRY RUN: deletion plan (--apply executes)")
-        for line in lines:
-            print(line)
-        print(f"plan: {len(actions)} book removal(s)")
+    effective_write = context.can_write and not args.dry_run
+    if not effective_write:
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "applied": False,
+                        "dry_run": True,
+                        "exit_code": 0,
+                        "targets": targets_payload,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        else:
+            print("DRY RUN: deletion plan (--apply executes)")
+            for line in lines:
+                print(line)
+            print(f"plan: {len(actions)} book removal(s)")
         return 0
-    code = context.write.apply(context.db_path, actions, backup_dir=context.backup_dir)
-    if code == 0:
+    code = _apply_actions(context, actions, json_mode=(args.format == "json"))
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "applied": code == 0,
+                    "dry_run": False,
+                    "exit_code": code,
+                    "targets": targets_payload,
+                },
+                indent=1,
+                sort_keys=True,
+            )
+        )
+    elif code == 0:
         print(f"removed {len(ids)} book(s)")
     return code
 
@@ -1322,22 +1646,12 @@ VARIATION_ITEMS = ("authors", "series", "publishers", "tags")
 
 
 def _unique_names(db, item):
-    """Upstream's variation source: the unique names of one field."""
-    column = {
-        "authors": "authors",
-        "series": "series",
-        "publishers": "publisher",
-        "tags": "tags",
-    }[item]
-    names: set = set()
-    for book_id in db.all_ids():
-        book = db.get_book(book_id, include_comments=False)
-        value = book.get(column)
-        if isinstance(value, list):
-            names.update(value)
-        elif value:
-            names.add(value)
-    return sorted(names)
+    """Upstream's variation source: unique entity names in one table read."""
+    return sorted(
+        e["name"]
+        for e in db.get_entities(item)
+        if e.get("name") and e.get("count", 0) > 0
+    )
 
 
 def _variation_hash(name, item, match):
@@ -1373,26 +1687,25 @@ def _variation_hash(name, item, match):
 def variations(context, argv: list[str]) -> int:
     """Upstream's variation report: clusters of one field's names that the
     chosen matcher considers the same (the rename verb's supply)."""
-    import argparse
-
     parser = argparse.ArgumentParser(prog="find_duplicates variations")
     parser.add_argument("--item", default="authors", choices=VARIATION_ITEMS)
     parser.add_argument(
         "--match", default="similar", choices=("similar", "soundex", "fuzzy")
     )
-    parser.add_argument("--format", default=None)
-    args, _unknown = parser.parse_known_args(argv)
+    parser.add_argument("--format", default="text", choices=("text", "json"))
+    args, parse_code = _parse_args(parser, argv)
+    if parse_code is not None:
+        return parse_code
     db = context.db
     names = _unique_names(db, args.item)
     clusters: dict = defaultdict(set)
     for name in names:
         clusters[_variation_hash(name, args.item, args.match)].add(name)
     _shrink(clusters)
-    import json as _json
 
     if args.format == "json":
         print(
-            _json.dumps(
+            json.dumps(
                 {
                     "item": args.item,
                     "match": args.match,
@@ -1407,7 +1720,7 @@ def variations(context, argv: list[str]) -> int:
         print(f"no {args.item} variations under {args.match}")
         return 0
     print(f"variations: {args.item} under {args.match}")
-    for i, (key, cluster) in enumerate(sorted(clusters.items()), 1):
+    for i, (_key, cluster) in enumerate(sorted(clusters.items()), 1):
         print(f"  cluster {i}: {' | '.join(sorted(cluster))}")
     print(f"summary: {len(clusters)} cluster(s) over {len(names)} name(s)")
     return 0
@@ -1415,21 +1728,57 @@ def variations(context, argv: list[str]) -> int:
 
 def rename(context, argv: list[str]) -> int:
     """The entity rename behind the gate (the variations report's action)."""
-    import argparse
-
     parser = argparse.ArgumentParser(prog="find_duplicates rename")
     parser.add_argument(
         "--kind", default="authors", choices=("authors", "series", "publishers", "tags")
     )
     parser.add_argument("--from", dest="from_name", required=True)
     parser.add_argument("--to", dest="to_name", required=True)
-    args, _unknown = parser.parse_known_args(argv)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--format", default="text", choices=("text", "json"))
+    args, parse_code = _parse_args(parser, argv)
+    if parse_code is not None:
+        return parse_code
     action = context.plan.plan_rename_entity(args.kind, args.from_name, args.to_name)
-    if not context.can_write:
-        print("DRY RUN:", action[0])
+    effective_write = context.can_write and not args.dry_run
+    if not effective_write:
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {
+                        "action": action[0],
+                        "applied": False,
+                        "dry_run": True,
+                        "exit_code": 0,
+                        "from": args.from_name,
+                        "kind": args.kind,
+                        "to": args.to_name,
+                    },
+                    indent=1,
+                    sort_keys=True,
+                )
+            )
+        else:
+            print("DRY RUN:", action[0])
         return 0
-    code = context.write.apply(context.db_path, [action], backup_dir=context.backup_dir)
-    if code == 0:
+    code = _apply_actions(context, [action], json_mode=(args.format == "json"))
+    if args.format == "json":
+        print(
+            json.dumps(
+                {
+                    "action": action[0],
+                    "applied": code == 0,
+                    "dry_run": False,
+                    "exit_code": code,
+                    "from": args.from_name,
+                    "kind": args.kind,
+                    "to": args.to_name,
+                },
+                indent=1,
+                sort_keys=True,
+            )
+        )
+    elif code == 0:
         print(f"renamed {args.kind} {args.from_name!r} -> {args.to_name!r}")
     return code
 

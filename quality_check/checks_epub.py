@@ -56,13 +56,15 @@ def _is_drm_encrypted(archive) -> bool | None:
 
 
 class EpubBook:
-    """One parsed ePub: names, OPF data, html/css contents."""
+    """One parsed ePub: names, OPF data, and cached member bytes/text."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self.archive = zipfile.ZipFile(path)
         self.names = set(self.archive.namelist())
         self.norm_names = {posixpath.normpath(n) for n in self.names}
+        self._bytes_cache: dict[str, bytes] = {}
+        self._text_cache: dict[str, str] = {}
         self.manifest_hrefs: dict[str, str] = {}
         self.manifest_items: dict[str, dict[str, str]] = {}
         self.cover_meta_content: str | None = None
@@ -71,16 +73,32 @@ class EpubBook:
         self.guide: list[tuple[str, str]] = []
         self.opf_name = self._opf_name()
         self.opf_text = (
-            self.archive.read(self.opf_name).decode("utf-8", "replace")
+            self.read_text(self.opf_name)
             if self.opf_name and self.opf_name in self.names
             else ""
         )
         self._parse_opf()
         self.drm = _is_drm_encrypted(self.archive)
 
+    def read_bytes(self, name: str) -> bytes:
+        cached = self._bytes_cache.get(name)
+        if cached is not None:
+            return cached
+        data = self.archive.read(name)
+        self._bytes_cache[name] = data
+        return data
+
+    def read_text(self, name: str) -> str:
+        cached = self._text_cache.get(name)
+        if cached is not None:
+            return cached
+        text = self.read_bytes(name).decode("utf-8", "replace")
+        self._text_cache[name] = text
+        return text
+
     def _opf_name(self) -> str | None:
         try:
-            container = ET.fromstring(self.archive.read("META-INF/container.xml"))
+            container = ET.fromstring(self.read_bytes("META-INF/container.xml"))
         except KeyError, ET.ParseError:
             return None
         for el in container.iter():
@@ -92,7 +110,7 @@ class EpubBook:
         if not self.opf_name or self.opf_name not in self.names:
             return
         try:
-            opf = ET.fromstring(self.archive.read(self.opf_name))
+            opf = ET.fromstring(self.read_bytes(self.opf_name))
         except ET.ParseError:
             return
         self.opf_root = opf
@@ -163,7 +181,7 @@ def check_no_container(book: EpubBook) -> bool:
 def check_namespaces(book: EpubBook) -> bool:
     if "META-INF/container.xml" not in book.names:
         return True
-    container = book.archive.read("META-INF/container.xml").decode("utf-8", "replace")
+    container = book.read_text("META-INF/container.xml")
     if "urn:oasis:names:tc:opendocument:xmlns:container" not in container:
         return True
     return "http://www.idpf.org/2007/opf" not in book.opf_text
@@ -215,13 +233,74 @@ def _all_css(book: EpubBook) -> list[str]:
     return [n for n in book.names if n.lower().endswith((".css", ".xpgt"))]
 
 
-def check_unused_css(book: EpubBook) -> bool:
+def _is_current_jacket(html: str) -> bool:
+    return (
+        '<meta content="jacket" name="calibre-content"' in html
+        or '<meta name="calibre-content" content="jacket"' in html
+    )
+
+
+def _is_legacy_jacket(html: str) -> bool:
+    return '<h1 class="calibrerescale' in html or '<h2 class="calibrerescale' in html
+
+
+def _jacket_stats(book: EpubBook) -> tuple[int, int]:
+    """Return ``(total_jacket_files, legacy_jacket_files)``."""
+    total = 0
+    legacy = 0
+    for name in book.names:
+        if not _manifest_worthy(name):
+            continue
+        if "jacket" not in name or not name.endswith(".xhtml"):
+            continue
+        try:
+            html = book.read_text(name)
+        except KeyError:
+            continue
+        is_legacy = _is_legacy_jacket(html)
+        is_current = _is_current_jacket(html)
+        if is_current or is_legacy:
+            total += 1
+        if is_legacy:
+            legacy += 1
+    return total, legacy
+
+
+def check_epub_jacket(book: EpubBook) -> bool | None:
+    if book.drm:
+        return None
+    total, _legacy = _jacket_stats(book)
+    return total > 0
+
+
+def check_epub_no_jacket(book: EpubBook) -> bool | None:
+    if book.drm:
+        return None
+    total, _legacy = _jacket_stats(book)
+    return total == 0
+
+
+def check_epub_legacy_jacket(book: EpubBook) -> bool | None:
+    if book.drm:
+        return None
+    _total, legacy = _jacket_stats(book)
+    return legacy > 0
+
+
+def check_epub_multiple_jackets(book: EpubBook) -> bool | None:
+    if book.drm:
+        return None
+    total, _legacy = _jacket_stats(book)
+    return total > 1
+
+
+def check_unused_css(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     html_text = ""
     for name in _all_html(book):
         try:
-            html_text += book.archive.read(name).decode("utf-8", "replace")
+            html_text += book.read_text(name)
         except KeyError:
             continue
     for name in book.names:
@@ -237,13 +316,13 @@ def _re_quote(base: str) -> str:
     return quote(base)
 
 
-def check_unused_images(book: EpubBook) -> bool:
+def check_unused_images(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     html_text = ""
     for name in _all_html(book) + _all_css(book):
         try:
-            html_text += book.archive.read(name).decode("utf-8", "replace")
+            html_text += book.read_text(name)
         except KeyError:
             continue
     cover_id = book.cover_meta_content
@@ -271,7 +350,7 @@ def check_unused_images(book: EpubBook) -> bool:
     return False
 
 
-def check_broken_image_links(book: EpubBook) -> bool:
+def check_broken_image_links(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     archive_images_lower = {
@@ -281,7 +360,7 @@ def check_broken_image_links(book: EpubBook) -> bool:
     }
     for name in _all_html(book):
         try:
-            text = book.archive.read(name).decode("utf-8", "replace")
+            text = book.read_text(name)
         except KeyError:
             continue
         for match in re.finditer(
@@ -335,20 +414,20 @@ def check_corrupt_zip_entry(book: EpubBook) -> bool:
         if not _manifest_worthy(name):
             continue
         try:
-            book.archive.read(name)
+            book.read_bytes(name)
         except zipfile.BadZipFile, RuntimeError, OSError:
             return True
     return False
 
 
-def check_toc_hierarchical(book: EpubBook) -> bool:
+def check_toc_hierarchical(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     ncx = _ncx_name(book)
     if not ncx:
         return None
     try:
-        ncx_root = ET.fromstring(book.archive.read(ncx))
+        ncx_root = ET.fromstring(book.read_bytes(ncx))
     except KeyError, ET.ParseError:
         return None
     for el in ncx_root.iter():
@@ -366,20 +445,20 @@ def check_toc_size(book: EpubBook) -> bool | None:
     if not ncx:
         return True
     try:
-        text = book.archive.read(ncx).decode("utf-8", "replace")
+        text = book.read_text(ncx)
     except KeyError, UnicodeDecodeError:
         return True
     return text.count("<navLabel>") < 3
 
 
-def check_toc_broken_links(book: EpubBook) -> bool:
+def check_toc_broken_links(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     ncx = _ncx_name(book)
     if not ncx:
         return None
     try:
-        ncx_root = ET.fromstring(book.archive.read(ncx))
+        ncx_root = ET.fromstring(book.read_bytes(ncx))
     except KeyError, ET.ParseError:
         return None
     for el in ncx_root.iter():
@@ -394,7 +473,7 @@ def check_toc_broken_links(book: EpubBook) -> bool:
     return False
 
 
-def check_guide_broken_links(book: EpubBook) -> bool:
+def check_guide_broken_links(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     if not book.opf_name:
@@ -428,7 +507,11 @@ def check_replaceable_cover(book: EpubBook) -> bool | None:
     return Path(href).suffix.lower() in (".png", ".jpg", ".jpeg")
 
 
-def check_calibre_svg_cover(book: EpubBook) -> bool:
+def check_no_replaceable_cover(book: EpubBook) -> bool:
+    return not bool(check_replaceable_cover(book))
+
+
+def check_calibre_svg_cover(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     for gtype, href in book.guide:
@@ -438,15 +521,25 @@ def check_calibre_svg_cover(book: EpubBook) -> bool:
         full = _resolve(book.opf_name, base)
         if full not in book.names:
             continue
-        text = book.archive.read(full).decode("utf-8", "replace")
+        text = book.read_text(full)
         return 'name="calibre:cover"' in text and "<svg" in text.lower()
     return False
+
+
+def check_no_calibre_svg_cover(book: EpubBook) -> bool | None:
+    if book.drm:
+        return None
+    return not bool(check_calibre_svg_cover(book))
 
 
 def check_conversion(book: EpubBook) -> bool:
     return 'name="calibre:timestamp"' in book.opf_text or (
         'opf:role="bkp"' in book.opf_text and ">calibre " in book.opf_text
     )
+
+
+def check_not_converted(book: EpubBook) -> bool:
+    return not check_conversion(book)
 
 
 def check_html_size(book: EpubBook) -> bool:
@@ -465,7 +558,7 @@ def check_drm(book: EpubBook) -> bool:
 def check_drm_meta(book: EpubBook) -> bool:
     for name in _all_html(book):
         try:
-            text = book.archive.read(name).decode("utf-8", "replace")
+            text = book.read_text(name)
         except KeyError:
             continue
         if re.search(
@@ -478,7 +571,7 @@ def check_drm_meta(book: EpubBook) -> bool:
 def check_address_tags(book: EpubBook) -> bool:
     for name in _all_html(book):
         try:
-            if b"</address>" in book.archive.read(name):
+            if b"</address>" in book.read_bytes(name):
                 return True
         except KeyError:
             continue
@@ -492,7 +585,7 @@ def check_embedded_fonts(book: EpubBook) -> bool:
 def check_font_faces(book: EpubBook) -> bool:
     for name in _all_html(book) + _all_css(book):
         try:
-            if "@font-face" in book.archive.read(name).decode("utf-8", "replace"):
+            if "@font-face" in book.read_text(name):
                 return True
         except KeyError:
             continue
@@ -503,10 +596,7 @@ def check_xpgt_margins(book: EpubBook) -> bool:
     for name in book.names:
         if name.lower().endswith(".xpgt"):
             try:
-                if (
-                    "margin"
-                    in book.archive.read(name).decode("utf-8", "replace").lower()
-                ):
+                if "margin" in book.read_text(name).lower():
                     return True
             except KeyError:
                 continue
@@ -516,7 +606,7 @@ def check_xpgt_margins(book: EpubBook) -> bool:
 def check_inline_xpgt_links(book: EpubBook) -> bool:
     for name in _all_html(book) + _all_css(book):
         try:
-            text = book.archive.read(name).decode("utf-8", "replace")
+            text = book.read_text(name)
         except KeyError:
             continue
         if (
@@ -528,31 +618,28 @@ def check_inline_xpgt_links(book: EpubBook) -> bool:
     return False
 
 
-def check_css_justify(book: EpubBook) -> bool:
+def check_css_justify(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     for name in _all_css(book):
         if not name.lower().endswith(".css"):
             continue
         try:
-            if re.search(
-                r"text-align\s*:\s*justify",
-                book.archive.read(name).decode("utf-8", "replace"),
-            ):
+            if re.search(r"text-align\s*:\s*justify", book.read_text(name)):
                 return False
         except KeyError:
             continue
     return True
 
 
-def check_css_margins(book: EpubBook) -> bool:
+def check_css_margins(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     for name in _all_css(book):
         if not name.lower().endswith(".css"):
             continue
         try:
-            text = book.archive.read(name).decode("utf-8", "replace")
+            text = book.read_text(name)
         except KeyError:
             continue
         if re.search(r"(body|@page)\s*\{[^}]*margin", text):
@@ -560,7 +647,7 @@ def check_css_margins(book: EpubBook) -> bool:
     return False
 
 
-def check_css_no_margins(book: EpubBook) -> bool:
+def check_css_no_margins(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     has_margins = False
@@ -568,7 +655,7 @@ def check_css_no_margins(book: EpubBook) -> bool:
         if not name.lower().endswith(".css"):
             continue
         try:
-            text = book.archive.read(name).decode("utf-8", "replace")
+            text = book.read_text(name)
         except KeyError:
             continue
         if re.search(r"(body|@page)\s*\{[^}]*margin", text):
@@ -577,7 +664,7 @@ def check_css_no_margins(book: EpubBook) -> bool:
         return False
     for name in _all_html(book):
         try:
-            head = book.archive.read(name).decode("utf-8", "replace")[:1000]
+            head = book.read_text(name)[:1000]
         except KeyError:
             continue
         if re.search(r"(body|@page)\s*\{[^}]*margin", head):
@@ -585,14 +672,14 @@ def check_css_no_margins(book: EpubBook) -> bool:
     return True
 
 
-def check_inline_margins(book: EpubBook) -> bool:
+def check_inline_margins(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     for name in _all_html(book):
         if "title" in name.lower() or "cover" in name.lower():
             continue
         try:
-            head = book.archive.read(name).decode("utf-8", "replace")[:1000]
+            head = book.read_text(name)[:1000]
         except KeyError:
             continue
         if re.search(r"(body|@page)\s*\{[^}]*margin", head):
@@ -600,7 +687,7 @@ def check_inline_margins(book: EpubBook) -> bool:
     return False
 
 
-def check_javascript(book: EpubBook) -> bool:
+def check_javascript(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     if any(n.lower().endswith(".js") for n in book.names):
@@ -609,7 +696,7 @@ def check_javascript(book: EpubBook) -> bool:
         try:
             if re.search(
                 r"<script[^>]*text/javascript",
-                book.archive.read(name).decode("utf-8", "replace"),
+                book.read_text(name),
                 re.IGNORECASE,
             ):
                 return True
@@ -618,12 +705,12 @@ def check_javascript(book: EpubBook) -> bool:
     return False
 
 
-def check_smarten_punctuation(book: EpubBook) -> bool:
+def check_smarten_punctuation(book: EpubBook) -> bool | None:
     if book.drm:
         return None
     for name in book.spine_names():
         try:
-            text = book.archive.read(name).decode("utf-8", "replace")
+            text = book.read_text(name)
         except KeyError:
             continue
         body_match = RE_HTML_BODY.search(text)
