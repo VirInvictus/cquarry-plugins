@@ -1,5 +1,53 @@
 # Patchnotes
 
+## v0.5.4
+
+Released 2026-12-02. Fixes issues #2 and #3 in `quality_check` (manifest
+0.5.2).
+
+- `quality_check` DB and fix defects (#2):
+  - `_initials_format` now mirrors upstream `helpers.get_formatted_author_initials`,
+    reformatting only actual initial tokens across all four modes (`A.B.`,
+    `A. B.`, `A B`, `AB`) and preserving full given names and surnames intact;
+    `fix_reformat_initials` skips unchanged books cleanly.
+  - `fix_author_sort` and `fix_title_sort` now compute real sort values via
+    `cquarry.helpers.author_to_author_sort` and `cquarry.helpers.title_sort`
+    and plan them through CalibreQuarry 3.98.1's `PlanGate` sort setters.
+  - `check_mobi_missing_ebok` drops its always-true `or True` and inverted
+    default; `mobi_exth.py` streams only the PalmDB header and record 0 with
+    strict bounds validation and offset-0 Topaz (`b"TPZ"`) rejection raising
+    `NotMobiError` (never `struct.error`); the three remaining MOBI checks
+    (`check_mobi_missing_asin`, `check_mobi_share_disabled`,
+    `check_mobi_clipping_limit`) are wired into `MOBI_CHECKS`.
+  - `check_series_gaps` aligns its series-index map contract (eliminating the
+    `TypeError` on every book in a series); `check_series_pubdate` is wired
+    into `METADATA_CHECKS`; `check_author_sort` preserves Calibre link order
+    (`author_sorts` / `ORDER BY bl.id`); `--family covers` is wired with size,
+    dimensions, aspect, and no-cover modes; `image_dimensions` delegates to
+    `cquarry.helpers.get_image_size` (handling `0xFF` fill bytes and >64 KB
+    EXIF blocks).
+- `quality_check` ePub, `search-epub`, and `titlecase` defects (#3):
+  - `check_non_dc_metadata` inspects ElementTree Clark-notation
+    `{http://purl.org/dc/...}` tags and flags non-DC `<meta>` elements while
+    exempting `property="dcterms:modified"`.
+  - `DRM_ALGORITHM_OK` fixes the Adobe font-obfuscation URI to
+    `http://ns.adobe.com/pdf/enc#RC`.
+  - `_ncx_name`, `check_replaceable_cover`, and `check_unused_images` read OPF
+    metadata and manifest items from parsed `ElementTree` attributes instead of
+    attribute-order-sensitive regexes.
+  - `check_toc_hierarchical` checks case-sensitive `navPoint` elements.
+  - `EpubBook._parse_opf`, `_resolve`, `check_guide_broken_links`, and
+    `check_toc_broken_links` resolve relative `OEBPS/` paths with
+    `posixpath.normpath` and compare full normalized archive paths.
+  - `check_broken_image_links` handles single/double quotes, `unquote`,
+    relative resolution, and skips `data:`/`http(s):` URIs;
+    `check_smarten_punctuation` inspects only `<body>...</body>`; `search-epub`
+    runs `zip` scope independently across all entry names, emits all matches
+    with 25-char context under `--all-matches`, and returns exit 2 on invalid
+    regexes; `titlecase.py` adopts calibre's algorithm (escaping `v.`/`vs.`,
+    fixing ALL-CAPS and `"Mix"`).
+- Tests: 12 new regression tests covering issues #2 and #3 (105 tests OK).
+
 ## v0.5.3
 
 Released 2026-12-02. Fixes issue #4 and adopts CalibreQuarry 3.98.1's mandatory

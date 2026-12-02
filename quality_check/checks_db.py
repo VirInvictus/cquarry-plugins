@@ -17,10 +17,10 @@ FLAGGED (offending); None means "not applicable/skipped"."""
 from __future__ import annotations
 
 import re
-import struct
+from collections import defaultdict
 from pathlib import Path
 
-from .mobi_exth import NotMobiError, get_exth_field
+from .mobi_exth import NotMobiError, read_exth
 from .titlecase import titlecase as _titlecase
 
 DEFAULT_MAX_TAGS = 5
@@ -62,36 +62,51 @@ def _decode_ascii(text: str) -> str:
 
 
 def _initials_format(author: str, mode: str = "A.B.") -> str:
-    """Upstream helpers.get_formatted_author_initials: the four target
-    modes over the ignore-token rules (von/van/jr/... skipped unless
-    ALL-CAPS; ii/iii always; numeric tokens skipped)."""
-    tokens = re.split(r"\s+", author.strip())
-    kept: list[str] = []
-    for tok in tokens:
+    """Upstream helpers.get_formatted_author_initials: reformat only actual
+    initial tokens (dotted tokens or 1-2 char uppercase tokens) into the
+    target mode while preserving full given names and surnames intact."""
+    parts = author.split()
+    new_parts: list[str] = []
+    append_to_previous = False
+    for tok in parts:
         if not tok:
             continue
-        if tok.isdigit():
-            continue
-        low = tok.lower().rstrip(".")
-        if low in ("ii", "iii"):
-            continue
-        if low in IGNORE_INITIAL_TOKENS and not tok.isupper():
-            continue
-        kept.append(tok)
-    initials: list[str] = []
-    for tok in kept:
-        if "." in tok or (tok.isupper() and len(tok) <= 2):
-            initials.append(tok.rstrip(".")[0].upper())
-        elif len(tok) > 1:
-            initials.append(tok[0].upper())
-    joined = "".join(initials)
-    if mode == "A.B.":
-        return ".".join(joined) + "."
-    if mode == "A. B.":
-        return " ".join(c + "." for c in joined)
-    if mode == "A B":
-        return " ".join(joined)
-    return joined
+        handled = False
+        # Ignore honorifics/suffixes unless ALL-CAPS (e.g. JR is initials, Jr is not).
+        if tok.lower() in IGNORE_INITIAL_TOKENS and tok.upper() != tok:
+            pass
+        elif tok.lower() in ("ii", "iii"):
+            pass
+        elif tok.isnumeric():
+            pass
+        elif "." in tok or (tok.upper() == tok and len(tok) <= 2):
+            letters = tok.replace(".", "")
+            if letters:
+                if mode == "A.B.":
+                    new_tok = "".join(c + "." for c in letters)
+                    if append_to_previous:
+                        new_parts[-1] = new_parts[-1] + new_tok
+                    else:
+                        new_parts.append(new_tok)
+                        append_to_previous = True
+                elif mode == "A. B.":
+                    new_tok = " ".join(c + "." for c in letters)
+                    new_parts.append(new_tok)
+                elif mode == "A B":
+                    new_tok = " ".join(letters)
+                    new_parts.append(new_tok)
+                elif mode == "AB":
+                    new_tok = letters
+                    if append_to_previous:
+                        new_parts[-1] = new_parts[-1] + new_tok
+                    else:
+                        new_parts.append(new_tok)
+                        append_to_previous = True
+                handled = True
+        if not handled:
+            new_parts.append(tok)
+            append_to_previous = False
+    return " ".join(new_parts)
 
 
 def formatted_author_initials(author: str, mode: str = "A.B.") -> str:
@@ -102,41 +117,11 @@ def formatted_author_initials(author: str, mode: str = "A.B.") -> str:
 
 
 def image_dimensions(path: Path) -> tuple[int, int] | None:
-    """PNG IHDR / JPEG SOF dimensions in stdlib (the recorded PIL
-    substitution)."""
-    data = path.read_bytes()[: 64 * 1024]
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        if data[12:16] == b"IHDR":
-            w, h = struct.unpack(">II", data[16:24])
-            return w, h
-        return None
-    if data[:2] == b"\xff\xd8":
-        pos = 2
-        while pos < len(data) - 9:
-            if data[pos] != 0xFF:
-                pos += 1
-                continue
-            marker = data[pos + 1]
-            if marker in (
-                0xC0,
-                0xC1,
-                0xC2,
-                0xC3,
-                0xC5,
-                0xC6,
-                0xC7,
-                0xC9,
-                0xCA,
-                0xCB,
-                0xCD,
-                0xCE,
-                0xCF,
-            ):
-                h, w = struct.unpack(">HH", data[pos + 5 : pos + 9])
-                return w, h
-            seg_len = struct.unpack(">H", data[pos + 2 : pos + 4])[0]
-            pos += 2 + seg_len
-    return None
+    """PNG IHDR / JPEG SOF dimensions via cquarry.helpers.get_image_size
+    (streams segment headers, handles 0xFF fill bytes and >64 KB EXIF blocks)."""
+    from cquarry.helpers import get_image_size
+
+    return get_image_size(str(path))
 
 
 # --------------------------------------------------------- metadata checks
@@ -189,25 +174,19 @@ def check_author_sort(db, book_id) -> bool:
     book = db.get_book(book_id, include_comments=False)
     if not book:
         return False
-    computed = (
-        " & ".join(
-            (a.get("sort") or a.get("name", ""))
-            for a in (book.get("author_sort_map") or [])
-        )
-        if isinstance(book.get("author_sort_map"), list)
-        else None
-    )
-    # the engine's stored author_sort vs the authors' sort fields
     stored = book.get("author_sort") or ""
-    sort_fields = [
-        r[0]
-        for r in db.conn.execute(
-            "SELECT a.sort FROM books_authors_link bl JOIN authors a"
-            " ON a.id = bl.author WHERE bl.book = ? ORDER BY a.sort",
-            (book_id,),
-        ).fetchall()
-    ]
-    computed = " & ".join(s for s in sort_fields if s)
+    sort_fields = [s for s in (book.get("author_sorts") or []) if s]
+    if not sort_fields:
+        sort_fields = [
+            r[0]
+            for r in db.conn.execute(
+                "SELECT a.sort FROM books_authors_link bl JOIN authors a"
+                " ON a.id = bl.author WHERE bl.book = ? ORDER BY bl.id",
+                (book_id,),
+            ).fetchall()
+            if r[0]
+        ]
+    computed = " & ".join(sort_fields)
     return (stored != computed) if computed else False
 
 
@@ -237,18 +216,44 @@ def check_series_gaps(db, book_id, indexes_by_series) -> bool:
     series = book.get("series") if book else None
     if not series:
         return False
-    idx = book.get("series_index")
-    if idx is None or idx < 1 or idx != int(idx):
+    all_ints = indexes_by_series.get(series)
+    if not all_ints:
         return False
-    max_index = indexes_by_series.get(series, 0)
+    max_index = max(all_ints)
     if max_index >= 1000:
         return False
-    all_ints = indexes_by_series.get(f"{series}:ints", set())
-    return any(m not in all_ints for m in range(1, int(idx)))
+    return any(m not in all_ints for m in range(1, max_index))
 
 
-def check_series_pubdate_order(db, book_id, ordered) -> bool:
-    return (book_id, False) in ordered
+def find_disordered_series_books(db, book_ids) -> set[int]:
+    """Return book ids belonging to any series whose pubdate decreases as
+    series_index rises (index < 1 anthologies ignored, matching upstream)."""
+    series_books: dict[str, list[int]] = defaultdict(list)
+    series_entries: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    for book_id in sorted(book_ids):
+        book = db.get_book(book_id, include_comments=False)
+        series = book.get("series") if book else None
+        if not series:
+            continue
+        series_books[series].append(book_id)
+        idx = float(book.get("series_index") or 0)
+        if idx >= 1:
+            pubdate = str(book.get("pubdate") or "0101-01-01")[:19]
+            series_entries[series].append((idx, pubdate))
+    disordered: set[int] = set()
+    for series, entries in series_entries.items():
+        entries.sort(key=lambda item: item[0])
+        last_pubdate = "0101-01-01"
+        for _idx, pubdate in entries:
+            if pubdate < last_pubdate:
+                disordered.update(series_books[series])
+                break
+            last_pubdate = pubdate
+    return disordered
+
+
+def check_series_pubdate_order(db, book_id, disordered) -> bool:
+    return book_id in disordered
 
 
 def check_excess_tags(db, book_id, max_tags, exclusions=()) -> bool:
@@ -360,13 +365,13 @@ def check_cover_dimensions(db, book_id, op, w, h) -> bool:
         return False
     cw, ch = dims
     if op == "lt":
-        return (w and cw < w) or (h and ch < h)
+        return bool((w and cw < w) or (h and ch < h))
     if op == "gt":
-        return (w and cw > w) or (h and ch > h)
+        return bool((w and cw > w) or (h and ch > h))
     if op == "eq":
-        return (cw == w if w else True) and (ch == h if h else True)
+        return bool((cw == w if w else True) and (ch == h if h else True))
     if op == "neq":
-        return (cw != w if w else False) or (ch != h if h else False)
+        return bool((cw != w if w else False) or (ch != h if h else False))
     return False
 
 
@@ -405,17 +410,40 @@ MOBI_FORMATS = ("MOBI", "AZW", "AZW3")
 
 
 def check_mobi_missing_ebok(db, book_id) -> bool:
+    return _mobi_check(db, book_id, lambda exth: exth.get(501) != b"EBOK")
+
+
+def check_mobi_missing_asin(db, book_id) -> bool:
+    return _mobi_check(db, book_id, lambda exth: not exth.get(113))
+
+
+def check_mobi_share_disabled(db, book_id) -> bool:
+    """MOBI only (upstream check_mobi.py:131): EXTH 113 present and == EXTH 504."""
     return _mobi_check(
-        db, book_id, lambda exth: exth.get(501, b"EBOK") != b"EBOK" or True
+        db,
+        book_id,
+        lambda exth: not (exth.get(113) and exth.get(504) == exth.get(113)),
+        formats=("MOBI",),
     )
 
 
-def _mobi_check(db, book_id, predicate) -> bool:
-    """True when ANY MOBI-family format of the book trips the predicate.
-    No EXTH at all flags missing_ebok/asin like upstream."""
-    for fmt, path in _mobi_paths(db, book_id):
+def check_mobi_clipping_limit(db, book_id) -> bool:
+    def _has_limit(exth: dict[int, bytes]) -> bool:
+        val = exth.get(401)
+        if not val:
+            return False
+        limit = int.from_bytes(val, "big")
+        return 0 < limit < 100
+
+    return _mobi_check(db, book_id, _has_limit)
+
+
+def _mobi_check(db, book_id, predicate, formats=MOBI_FORMATS) -> bool:
+    """True when ANY matching MOBI-family format of the book trips predicate.
+    No EXTH at all yields {} so missing_ebok/asin/share flag like upstream."""
+    for _fmt, path in _mobi_paths(db, book_id, formats=formats):
         try:
-            exth = get_exth_field and _read_exth_map(path)
+            exth = read_exth(path)
         except NotMobiError, ValueError, OSError:
             continue
         if predicate(exth):
@@ -423,22 +451,15 @@ def _mobi_check(db, book_id, predicate) -> bool:
     return False
 
 
-def _read_exth_map(path):
-    from .mobi_exth import read_exth
-
-    return read_exth(path)
-
-
-def _mobi_paths(db, book_id):
-    from pathlib import Path as _P
-
-    root = _P(db.db_path).parent
+def _mobi_paths(db, book_id, formats=MOBI_FORMATS):
+    root = Path(db.db_path).parent
     book = db.get_book(book_id, include_comments=False)
     if not book:
         return []
+    allowed = {f.upper() for f in formats}
     out = []
     for fmt, detail in db.get_formats(book_id).items():
-        if fmt.upper() not in MOBI_FORMATS:
+        if fmt.upper() not in allowed:
             continue
         p = root / book["path"] / f"{detail['name']}.{fmt.lower()}"
         if p.exists():

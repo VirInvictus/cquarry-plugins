@@ -12,10 +12,12 @@ evaluate(epub_path) -> bool | None per check (None = skipped, e.g. DRM)."""
 
 from __future__ import annotations
 
+import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 HTML_OVER_BYTES = 260 * 1024
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".bmp"}
@@ -28,7 +30,8 @@ TOLERATED_ARTIFACTS = (
     ".ds_store",
     "thumbs.db",
 )
-DRM_ALGORITHM_OK = "http://www.adobe.com/2006/pdf/enc#RC"
+DRM_ALGORITHM_OK = "http://ns.adobe.com/pdf/enc#RC"
+RE_HTML_BODY = re.compile(r"<body[^>]*>(.*)</body>", re.IGNORECASE | re.DOTALL)
 
 
 def _local(tag: str) -> str:
@@ -59,13 +62,17 @@ class EpubBook:
         self.path = path
         self.archive = zipfile.ZipFile(path)
         self.names = set(self.archive.namelist())
+        self.norm_names = {posixpath.normpath(n) for n in self.names}
         self.manifest_hrefs: dict[str, str] = {}
+        self.manifest_items: dict[str, dict[str, str]] = {}
+        self.cover_meta_content: str | None = None
+        self.opf_root: ET.Element | None = None
         self.spine: list[str] = []
         self.guide: list[tuple[str, str]] = []
         self.opf_name = self._opf_name()
         self.opf_text = (
             self.archive.read(self.opf_name).decode("utf-8", "replace")
-            if self.opf_name
+            if self.opf_name and self.opf_name in self.names
             else ""
         )
         self._parse_opf()
@@ -78,28 +85,41 @@ class EpubBook:
             return None
         for el in container.iter():
             if _local(el.tag) == "rootfile" and el.get("full-path"):
-                return el.get("full-path")
+                return posixpath.normpath(el.get("full-path"))
         return None
 
     def _parse_opf(self) -> None:
-        if not self.opf_name:
+        if not self.opf_name or self.opf_name not in self.names:
             return
         try:
             opf = ET.fromstring(self.archive.read(self.opf_name))
         except ET.ParseError:
             return
-        opf_dir = self.opf_name.rsplit("/", 1)[0] if "/" in self.opf_name else ""
-        from urllib.parse import unquote
-
+        self.opf_root = opf
         for el in opf.iter():
-            if _local(el.tag) == "item" and el.get("id") and el.get("href"):
-                href = unquote(el.get("href").split("#", 1)[0])
-                self.manifest_hrefs[el.get("id")] = (
-                    f"{opf_dir}/{href}" if opf_dir else href
-                )
-            elif _local(el.tag) == "itemref" and el.get("idref"):
-                self.spine.append(el.get("idref"))
-            elif _local(el.tag) == "reference":
+            local = _local(el.tag)
+            if local == "meta":
+                if (
+                    self.cover_meta_content is None
+                    and el.get("name") == "cover"
+                    and el.get("content")
+                ):
+                    self.cover_meta_content = el.get("content")
+            elif local == "item" and el.get("id") and el.get("href"):
+                raw_href = el.get("href", "")
+                resolved = _resolve(self.opf_name, raw_href)
+                item_id = el.get("id", "")
+                self.manifest_hrefs[item_id] = resolved
+                self.manifest_items[item_id] = {
+                    "id": item_id,
+                    "href": resolved,
+                    "raw_href": raw_href,
+                    "media_type": el.get("media-type", ""),
+                    "properties": el.get("properties", ""),
+                }
+            elif local == "itemref" and el.get("idref"):
+                self.spine.append(el.get("idref", ""))
+            elif local == "reference":
                 self.guide.append((el.get("type", ""), el.get("href", "")))
 
     def close(self) -> None:
@@ -150,28 +170,23 @@ def check_namespaces(book: EpubBook) -> bool:
 
 
 def check_non_dc_metadata(book: EpubBook) -> bool:
-    try:
-        opf = ET.fromstring(book.archive.read(book.opf_name))
-    except KeyError, ET.ParseError:
+    if book.opf_root is None:
         return False
-    for el in opf.iter():
+    for el in book.opf_root.iter():
         if _local(el.tag) == "metadata":
             for child in el:
-                tag = _local(child.tag)
-                if tag.startswith("dc:") or tag == "meta":
-                    if tag == "meta" and child.get("property") == "dcterms:modified":
-                        continue
-                    if tag == "meta":
-                        continue
-                elif tag.startswith("dc:"):
+                if not isinstance(child.tag, str):
                     continue
-                else:
-                    return True
+                if child.tag.startswith("{http://purl.org/dc/"):
+                    continue
+                if child.get("property") == "dcterms:modified":
+                    continue
+                return True
     return False
 
 
 def check_opf_files_missing(book: EpubBook) -> bool:
-    return any(h not in book.names for h in book.manifest_hrefs.values())
+    return any(h not in book.norm_names for h in book.manifest_hrefs.values())
 
 
 def check_unmanifested_files(book: EpubBook) -> bool:
@@ -219,8 +234,6 @@ def check_unused_css(book: EpubBook) -> bool:
 
 
 def _re_quote(base: str) -> str:
-    from urllib.parse import quote
-
     return quote(base)
 
 
@@ -233,12 +246,16 @@ def check_unused_images(book: EpubBook) -> bool:
             html_text += book.archive.read(name).decode("utf-8", "replace")
         except KeyError:
             continue
-    cover_id = None
-    cover_match = re.search(
-        r'<meta[^>]*name=["\']cover["\'][^>]*content=["\']([^"\']+)', book.opf_text
-    )
-    if cover_match:
-        cover_id = cover_match.group(1)
+    cover_id = book.cover_meta_content
+    cover_href = None
+    if cover_id:
+        if cover_id in book.manifest_hrefs:
+            cover_href = book.manifest_hrefs[cover_id]
+        else:
+            for item in book.manifest_items.values():
+                if item["raw_href"] == cover_id or item["href"] == cover_id:
+                    cover_href = item["href"]
+                    break
     images = [
         h for h in book.manifest_hrefs.values() if Path(h).suffix.lower() in IMAGE_EXTS
     ]
@@ -246,7 +263,7 @@ def check_unused_images(book: EpubBook) -> bool:
         base = img.rsplit("/", 1)[-1]
         if base in html_text or _re_quote(base) in html_text:
             continue
-        if cover_id and book.manifest_hrefs.get(cover_id) == img:
+        if cover_href and cover_href == img:
             continue
         if f"url({base})" in html_text or f"url('{base}')" in html_text:
             continue
@@ -257,8 +274,8 @@ def check_unused_images(book: EpubBook) -> bool:
 def check_broken_image_links(book: EpubBook) -> bool:
     if book.drm:
         return None
-    image_names = {
-        n.rsplit("/", 1)[-1]: n
+    archive_images_lower = {
+        posixpath.normpath(n).lower()
         for n in book.names
         if Path(n).suffix.lower() in IMAGE_EXTS
     }
@@ -267,13 +284,30 @@ def check_broken_image_links(book: EpubBook) -> bool:
             text = book.archive.read(name).decode("utf-8", "replace")
         except KeyError:
             continue
-        for match in re.finditer(r"<(?:img|image)[^>]*>", text, re.IGNORECASE):
-            src = re.search(r'(?:src|href)="([^"]+)"', match.group(0))
+        for match in re.finditer(
+            r"<(?:[a-zA-Z0-9_]+:)?(?:img|image)\b[^>]*>", text, re.IGNORECASE
+        ):
+            src = re.search(
+                r"""(?:src|href)\s*=\s*(["'])([^"']+)\1""",
+                match.group(0),
+                re.IGNORECASE,
+            )
             if not src:
                 continue
-            target = src.group(1).split("#", 1)[0]
-            base = target.rsplit("/", 1)[-1]
-            if base and base not in image_names:
+            raw_target = src.group(2).strip()
+            low_target = raw_target.lower()
+            if (
+                not raw_target
+                or low_target.startswith("data:")
+                or low_target.startswith("http://")
+                or low_target.startswith("https://")
+            ):
+                continue
+            target = raw_target.split("#", 1)[0].split("?", 1)[0]
+            if not target:
+                continue
+            resolved = _resolve(name, target)
+            if resolved.lower() not in archive_images_lower:
                 return True
     return False
 
@@ -315,12 +349,12 @@ def check_toc_hierarchical(book: EpubBook) -> bool:
         return None
     try:
         ncx_root = ET.fromstring(book.archive.read(ncx))
-    except ET.ParseError:
+    except KeyError, ET.ParseError:
         return None
     for el in ncx_root.iter():
-        if _local(el.tag) == "navpoint":
+        if _local(el.tag) == "navPoint":
             for child in el:
-                if _local(child.tag) == "navpoint":
+                if _local(child.tag) == "navPoint":
                     return True
     return False
 
@@ -346,19 +380,16 @@ def check_toc_broken_links(book: EpubBook) -> bool:
         return None
     try:
         ncx_root = ET.fromstring(book.archive.read(ncx))
-    except ET.ParseError:
+    except KeyError, ET.ParseError:
         return None
-    html_names = {_local_name(n) for n in book.names}
-    from urllib.parse import unquote
-
-    ncx_dir = ncx.rsplit("/", 1)[0] if "/" in ncx else ""
     for el in ncx_root.iter():
         if _local(el.tag) != "content":
             continue
         src = el.get("src", "")
-        target = unquote(src.split("#", 1)[0])
-        full = f"{ncx_dir}/{target}" if ncx_dir else target
-        if full not in html_names and target not in html_names:
+        if not src:
+            continue
+        full = _resolve(ncx, src)
+        if full not in book.norm_names:
             return True
     return False
 
@@ -366,24 +397,35 @@ def check_toc_broken_links(book: EpubBook) -> bool:
 def check_guide_broken_links(book: EpubBook) -> bool:
     if book.drm:
         return None
+    if not book.opf_name:
+        return False
+    manifest_set = set(book.manifest_hrefs.values())
     for _type, href in book.guide:
-        target = href.split("#", 1)[0]
-        if target and target not in book.manifest_hrefs.values():
+        raw = href.split("#", 1)[0]
+        if not raw:
+            continue
+        target = _resolve(book.opf_name, raw)
+        if target not in manifest_set:
             return True
     return False
 
 
-def check_replaceable_cover(book: EpubBook) -> bool:
-    cover_match = re.search(
-        r'<meta[^>]*name=["\']cover["\'][^>]*content=["\']([^"\']+)',
-        book.opf_text,
-    )
-    if not cover_match:
+def check_replaceable_cover(book: EpubBook) -> bool | None:
+    cover_id = book.cover_meta_content
+    if not cover_id:
         return None
-    item = book.manifest_hrefs.get(cover_match.group(1))
-    if not item:
+    item = book.manifest_items.get(cover_id)
+    href: str | None = None
+    if item and "xml" not in item["media_type"]:
+        href = item["href"]
+    else:
+        for cand in book.manifest_items.values():
+            if cand["raw_href"] == cover_id and cand["media_type"].startswith("image/"):
+                href = cand["href"]
+                break
+    if not href:
         return False
-    return Path(item).suffix.lower() in (".png", ".jpg", ".jpeg")
+    return Path(href).suffix.lower() in (".png", ".jpg", ".jpeg")
 
 
 def check_calibre_svg_cover(book: EpubBook) -> bool:
@@ -584,7 +626,10 @@ def check_smarten_punctuation(book: EpubBook) -> bool:
             text = book.archive.read(name).decode("utf-8", "replace")
         except KeyError:
             continue
-        body = re.sub(r"<[^>]+>", "", text)
+        body_match = RE_HTML_BODY.search(text)
+        if not body_match:
+            continue
+        body = re.sub(r"<[^>]+>", "", body_match.group(1))
         if "'" in body or '"' in body:
             return True
     return False
@@ -594,21 +639,20 @@ def check_smarten_punctuation(book: EpubBook) -> bool:
 
 
 def _ncx_name(book: EpubBook) -> str | None:
-    toc_match = re.search(
-        r'<item[^>]*media-type=["\']application/x-dtbncx\+xml["\'][^>]*id=["\']([^"\']+)',
-        book.opf_text,
-    )
-    if toc_match:
-        return book.manifest_hrefs.get(toc_match.group(1))
+    for item in book.manifest_items.values():
+        if item["media_type"] == "application/x-dtbncx+xml":
+            return item["href"]
+    for name in sorted(book.names):
+        if name.lower().endswith(".ncx") and _manifest_worthy(name):
+            return name
     return None
 
 
-def _resolve(opf_name: str, href: str) -> str:
-    from urllib.parse import unquote
-
+def _resolve(base_file: str, href: str) -> str:
     target = unquote(href.split("#", 1)[0])
-    opf_dir = opf_name.rsplit("/", 1)[0] if "/" in opf_name else ""
-    return f"{opf_dir}/{target}" if opf_dir else target
+    base_dir = base_file.rsplit("/", 1)[0] if "/" in base_file else ""
+    joined = f"{base_dir}/{target}" if base_dir else target
+    return posixpath.normpath(joined)
 
 
 def _local_name(path: str) -> str:

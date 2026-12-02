@@ -111,11 +111,21 @@ METADATA_CHECKS = {
     "check_dup_isbn": lambda db, bid, **kw: False,
     "check_duplicate_series": lambda db, bid, **kw: False,
     "check_series_gaps": lambda db, bid, **kw: False,
+    "check_series_pubdate": lambda db, bid, **kw: False,
 }
 
 MOBI_CHECKS = {
     "check_mobi_missing_ebok": lambda db, bid, **kw: checks_db.check_mobi_missing_ebok(
         db, bid
+    ),
+    "check_mobi_missing_asin": lambda db, bid, **kw: checks_db.check_mobi_missing_asin(
+        db, bid
+    ),
+    "check_mobi_share_disabled": lambda db, bid, **kw: (
+        checks_db.check_mobi_share_disabled(db, bid)
+    ),
+    "check_mobi_clipping_limit": lambda db, bid, **kw: (
+        checks_db.check_mobi_clipping_limit(db, bid)
     ),
 }
 
@@ -163,6 +173,17 @@ def check(context, argv: list[str]) -> int:
     parser.add_argument(
         "--initials-mode", default="A.B.", choices=("A.B.", "A. B.", "A B", "AB")
     )
+    parser.add_argument(
+        "--cover-mode",
+        default=None,
+        choices=("no-cover", "size", "dimensions", "aspect"),
+    )
+    parser.add_argument("--cover-op", default="lt", choices=("lt", "gt", "eq", "neq"))
+    parser.add_argument("--cover-size", type=float, default=None)
+    parser.add_argument("--cover-width", type=int, default=0)
+    parser.add_argument("--cover-height", type=int, default=0)
+    parser.add_argument("--cover-aspect", type=float, default=None)
+    parser.add_argument("--cover-tolerance", type=float, default=10.0)
     parser.add_argument("--format", default=None)
     args, _unknown = parser.parse_known_args(argv)
     db = context.db
@@ -197,7 +218,9 @@ def check(context, argv: list[str]) -> int:
             if series:
                 idx = float(book.get("series_index") or 0)
                 series_groups[(series, round(idx, 4))].add(book_id)
-                series_ints[series].add(int(idx))
+                if idx > 0 and idx == int(idx):
+                    series_ints[series].add(int(idx))
+        series_disordered = checks_db.find_disordered_series_books(db, targets)
         kw = {"max_tags": args.max_tags, "initials_mode": args.initials_mode}
         for key, fn in METADATA_CHECKS.items():
             excluded = _exclusions_for(context, key)
@@ -212,6 +235,10 @@ def check(context, argv: list[str]) -> int:
                         )
                     elif key == "check_series_gaps":
                         hit = checks_db.check_series_gaps(db, book_id, series_ints)
+                    elif key == "check_series_pubdate":
+                        hit = checks_db.check_series_pubdate_order(
+                            db, book_id, series_disordered
+                        )
                     else:
                         hit = fn(db, book_id, **kw)
                 except Exception as exc:
@@ -221,6 +248,49 @@ def check(context, argv: list[str]) -> int:
                     flagged.append(book_id)
             if flagged:
                 results[key] = flagged
+
+    # -- covers family --
+    cover_mode = args.cover_mode
+    if cover_mode is None:
+        if args.cover_size is not None:
+            cover_mode = "size"
+        elif args.cover_width or args.cover_height:
+            cover_mode = "dimensions"
+        elif args.cover_aspect is not None:
+            cover_mode = "aspect"
+        elif args.family == "covers":
+            cover_mode = "no-cover"
+    if args.family in ("all", "covers") and cover_mode is not None:
+        cover_key = f"check_cover_{cover_mode.replace('-', '_')}"
+        excluded = _exclusions_for(context, cover_key)
+        flagged = []
+        for book_id in sorted(targets):
+            try:
+                if cover_mode == "no-cover":
+                    hit = checks_db.check_cover_size(db, book_id, None, 0)
+                elif cover_mode == "size":
+                    kb = args.cover_size if args.cover_size is not None else 0.0
+                    hit = checks_db.check_cover_size(
+                        db, book_id, args.cover_op == "lt", kb
+                    )
+                elif cover_mode == "dimensions":
+                    hit = checks_db.check_cover_dimensions(
+                        db, book_id, args.cover_op, args.cover_width, args.cover_height
+                    )
+                elif cover_mode == "aspect":
+                    ratio = args.cover_aspect if args.cover_aspect is not None else 0.66
+                    hit = checks_db.check_cover_aspect(
+                        db, book_id, args.cover_op, ratio, args.cover_tolerance
+                    )
+                else:
+                    hit = False
+            except Exception as exc:
+                errors.append(f"{cover_key} #{book_id}: {exc!r}")
+                continue
+            if hit and book_id not in excluded:
+                flagged.append(book_id)
+        if flagged:
+            results[cover_key] = flagged
 
     # -- mobi family --
     if args.family in ("all", "mobi"):
@@ -315,6 +385,9 @@ def fix(context, argv: list[str]) -> int:
     actions, lines = _plan_fix(context, args, ids, db)
     for line in lines:
         print(line)
+    if not actions:
+        print("nothing to apply")
+        return 0
     code = context.write.apply(context.db_path, actions, backup_dir=context.backup_dir)
     if code == 0:
         print(f"applied {len(actions)} fix action(s)")
@@ -322,11 +395,16 @@ def fix(context, argv: list[str]) -> int:
 
 
 def _plan_fix(context, args, ids, db):
+    from cquarry.helpers import author_to_author_sort, title_sort
+
     actions = []
     lines = []
     for book_id in ids:
         book = db.get_book(book_id, include_comments=False)
-        authors = list(book.get("authors") or []) if book else []
+        if not book:
+            lines.append(f"  #{book_id}: MISSING BOOK, skipped")
+            continue
+        authors = list(book.get("authors") or [])
         if args.key == "fix_swap_author_names":
             swapped = []
             for a in authors:
@@ -343,29 +421,40 @@ def _plan_fix(context, args, ids, db):
                 checks_db.formatted_author_initials(a, args.initials_mode)
                 for a in authors
             ]
-            actions.append(context.plan.plan_set_authors(book_id, new_authors))
-            lines.append(f"  #{book_id}: initials -> {new_authors}")
+            if new_authors != authors:
+                actions.append(context.plan.plan_set_authors(book_id, new_authors))
+                lines.append(f"  #{book_id}: initials -> {new_authors}")
+            else:
+                lines.append(
+                    f"  #{book_id}: initials already match {args.initials_mode}"
+                )
         elif args.key == "fix_ascii_authors":
             new_authors = [checks_db._decode_ascii(a) for a in authors]
             actions.append(context.plan.plan_set_authors(book_id, new_authors))
             lines.append(f"  #{book_id}: ascii -> {new_authors}")
         elif args.key == "fix_author_sort":
-            actions.append(
-                context.plan.plan_set_author_sort(book_id, ", ".join(authors))
-            )
-            lines.append(f"  #{book_id}: author sort recomputed")
+            computed = " & ".join(author_to_author_sort(a) for a in authors)
+            actions.append(context.plan.plan_set_author_sort(book_id, computed))
+            lines.append(f"  #{book_id}: author sort -> {computed!r}")
         elif args.key == "fix_title_sort":
-            actions.append(
-                context.plan.plan_set_title_sort(book_id, book.get("title", ""))
-            )
-            lines.append(f"  #{book_id}: title sort recomputed")
+            computed = title_sort(book.get("title", ""))
+            actions.append(context.plan.plan_set_title_sort(book_id, computed))
+            lines.append(f"  #{book_id}: title sort -> {computed!r}")
     return actions, lines
+
+
+def _match_context(text: str, match: re.Match[str], chars: int = 25) -> str:
+    start = match.start()
+    end = match.end()
+    prefix = re.sub(r"\s+", " ", text[max(0, start - chars) : start])
+    suffix = re.sub(r"\s+", " ", text[end : min(len(text), end + chars)])
+    return f"...{prefix}[{match.group(0)}]{suffix}..."
 
 
 def search_epub(context, argv: list[str]) -> int:
     """Upstream's saved-regex content search: scopes, ignore-case,
-    all-matches, and the does-not-contain flag (a book flags when the
-    expression matched NOTHING)."""
+    all-matches with 25-char context, and the does-not-contain flag (a book
+    flags when the expression matched NOTHING)."""
     parser = argparse.ArgumentParser(prog="quality_check search-epub")
     parser.add_argument("--pattern", required=True)
     parser.add_argument(
@@ -384,8 +473,13 @@ def search_epub(context, argv: list[str]) -> int:
     db = context.db
     targets = set(_parse_ids(args.ids)) if args.ids else set(db.all_ids())
     flags = 0 if args.case_sensitive else re.IGNORECASE
-    pattern = re.compile(args.pattern, flags)
-    scopes = {s.strip().lower() for s in args.scope.split(",")}
+    try:
+        pattern = re.compile(args.pattern, flags)
+    except re.error as exc:
+        print(f"ERROR: invalid regex pattern {args.pattern!r}: {exc}", file=sys.stderr)
+        return 2
+    scopes = {s.strip().lower() for s in args.scope.split(",") if s.strip()}
+    show_all = args.all_matches and not args.exclude_matches
     flagged: list[int] = []
     lines: list[str] = []
     for book_id in sorted(targets):
@@ -399,35 +493,45 @@ def search_epub(context, argv: list[str]) -> int:
             continue
         with archive:
             matched = False
+            stop_book = False
             for name in archive.namelist():
+                if stop_book:
+                    break
                 lower = name.lower()
+                text: str | None = None
                 if lower.endswith((".htm", ".html", ".xhtml")):
-                    if not (scopes & {"html", "plaintext"}):
-                        continue
-                    text = archive.read(name).decode("utf-8", "replace")
-                    if "plaintext" in scopes:
-                        text = re.sub(r"<[^>]+>", "", text)
+                    if scopes & {"html", "plaintext"}:
+                        text = archive.read(name).decode("utf-8", "replace")
+                        if "plaintext" in scopes:
+                            text = re.sub(r"<[^>]+>", "", text)
                 elif lower.endswith((".css", ".xpgt")):
-                    if "css" not in scopes:
-                        continue
-                    text = archive.read(name).decode("utf-8", "replace")
+                    if "css" in scopes:
+                        text = archive.read(name).decode("utf-8", "replace")
                 elif lower.endswith(".opf"):
-                    if "opf" not in scopes:
-                        continue
-                    text = archive.read(name).decode("utf-8", "replace")
+                    if "opf" in scopes:
+                        text = archive.read(name).decode("utf-8", "replace")
                 elif lower.endswith(".ncx"):
-                    if "ncx" not in scopes:
-                        continue
-                    text = archive.read(name).decode("utf-8", "replace")
-                else:
-                    if "zip" not in scopes:
-                        continue
-                    text = name  # scope_zip searches entry NAMES
-                if pattern.search(text):
-                    matched = True
-                    if not args.exclude_matches:
-                        lines.append(f"  #{book_id} {name}: matched")
-                        if not args.all_matches:
+                    if "ncx" in scopes:
+                        text = archive.read(name).decode("utf-8", "replace")
+                if text is not None:
+                    for m in pattern.finditer(text):
+                        matched = True
+                        if not args.exclude_matches:
+                            lines.append(
+                                f"  #{book_id} {name}: {_match_context(text, m)}"
+                            )
+                        if not show_all:
+                            stop_book = True
+                            break
+                if not stop_book and "zip" in scopes:
+                    for m in pattern.finditer(name):
+                        matched = True
+                        if not args.exclude_matches:
+                            lines.append(
+                                f"  #{book_id} [zip] {name}: {_match_context(name, m)}"
+                            )
+                        if not show_all:
+                            stop_book = True
                             break
             hit = matched if not args.exclude_matches else not matched
             if hit:

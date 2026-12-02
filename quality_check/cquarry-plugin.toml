@@ -5,7 +5,7 @@
 
 schema = 1
 name = "quality_check"
-version = "0.5.1"
+version = "0.5.2"
 api_version = 3
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]

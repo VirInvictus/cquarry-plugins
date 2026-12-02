@@ -1,6 +1,6 @@
-# Ported from calibre's utils/titlecase.py (GPL, Stuart Colband's
-# smart_titlecase lineage; small-rules constants from the XML:UI spec),
-# for the CalibreQuarry plugin host per the parity crosswalk.
+# Ported from calibre's utils/titlecase.py (original Perl by John Gruber,
+# Python by Stuart Colville, non-ASCII updates by Kovid Goyal; MIT/GPL-3),
+# for the CalibreQuarry plugin host per docs/crosswalk.md.
 
 """calibre's titlecase: the title-case algorithm upstream's
 check_title_case and the quality_check plugin compare against."""
@@ -9,69 +9,71 @@ from __future__ import annotations
 
 import re
 
-_SMALL = """a an and as at but by en for if in of on or the to v v. via vs vs."""
-_SMALL_SET = {w for w in _SMALL.split() if w}
-_IRISH = re.compile(r"([A-Z][A-Za-z0-9'`-]+)")
-_NOSCAPE = re.compile(r"[\]\[({})]")
+_SMALL = r"a|an|and|as|at|but|by|en|for|if|in|of|on|or|the|to|v\.?|via|vs\.?"
+_PUNCT = r"""!"#$%&'‘’()*+,\-‒–—―./:;?@[\\\]_`{|}~"""
 
-_SMALL_RE = re.compile(r"^(%s)$" % "|".join(_SMALL_SET), re.IGNORECASE)
-_PUNCT_RE = re.compile(r"[,:;!\?\.\[\]]")
-_DIGIT_RE = re.compile(r"[0-9]")
-_ROMAN_RE = re.compile(
-    r"^(?=[MDCLXVI])M*(C[MD]|D?C{0,3})(X[CL]|L?X{0,3})"
-    "(I[VX]|V?I{0,3})$",
-    re.IGNORECASE,
-)
-
-
-def _is_irish(name: str) -> bool:
-    name = name.replace("'", "")
-    return name in ("Mac", "Mc") or _IRISH.match(name)
+_SMALL_WORDS = re.compile(rf"^({_SMALL})$", re.IGNORECASE)
+_INLINE_PERIOD = re.compile(r"[a-z]\.[a-z]", re.IGNORECASE)
+_UC_ELSEWHERE = re.compile(rf"[{_PUNCT}]*?[a-zA-Z]+[A-Z]+?")
+_CAPFIRST = re.compile(rf"^[{_PUNCT}]*?(\w)", re.UNICODE)
+_SMALL_FIRST = re.compile(rf"^([{_PUNCT}]*)({_SMALL})\b", re.IGNORECASE | re.UNICODE)
+_SMALL_LAST = re.compile(rf"\b({_SMALL})[{_PUNCT}]?$", re.IGNORECASE | re.UNICODE)
+_SMALL_AFTER_NUM = re.compile(r"(\d+\s+)(a|an|the)\b", re.IGNORECASE | re.UNICODE)
+_SUBPHRASE = re.compile(rf"([:.;?!][ ])({_SMALL})\b", re.IGNORECASE)
+_APOS_SECOND = re.compile(r"^[dol]['‘][a-z]+$", re.IGNORECASE)
+_UC_INITIALS = re.compile(r"^(?:[A-Z]\.|[A-Z]\.[A-Z])+$")
+_SPLIT_WS = re.compile(r"(\s+)")
 
 
-def _capitalize_first(word: str) -> str:
+def _capitalize(word: str) -> str:
     if not word:
         return word
-    return word[0].upper() + word[1:]
+    return word[0].upper() + word[1:].lower()
 
 
 def titlecase(text: str) -> str:
-    """Ported verbatim in behavior: small words lower (unless first/last),
-    roman numerals upper, Irish names preserved, first/last always capped."""
+    """Title-case text matching calibre's utils/titlecase.py semantics."""
     if not text:
         return text
-    result = []
-    words = re.split(r"\s+", text.strip())
-    for i, word in enumerate(words):
+
+    all_caps = text.upper() == text
+    line: list[str] = []
+    for word in _SPLIT_WS.split(text):
         if not word:
             continue
-        if _DIGIT_RE.search(word):
-            result.append(word)
+        if _SPLIT_WS.match(word) is not None:
+            line.append(word)
             continue
-        if _ROMAN_RE.match(word) and len(word) > 1:
-            result.append(word.upper())
+        if all_caps:
+            if _UC_INITIALS.match(word):
+                line.append(word)
+                continue
+            word = word.lower()
+
+        if _APOS_SECOND.match(word):
+            word = word[0].upper() + word[1] + word[2].upper() + word[3:]
+            line.append(word)
             continue
-        core = word
-        leading = ""
-        while core and _NOSCAPE.match(core[0]):
-            leading += core[0]
-            core = core[1:]
-        trailing = ""
-        while core and _NOSCAPE.match(core[-1]):
-            trailing = core[-1] + trailing
-            core = core[:-1]
-        if not core:
-            result.append(word)
+        if _INLINE_PERIOD.search(word) or _UC_ELSEWHERE.match(word):
+            line.append(word)
             continue
-        if i != 0 and i != len(words) - 1 and _SMALL_RE.match(core):
-            result.append(leading + core.lower() + trailing)
+        if _SMALL_WORDS.match(word):
+            line.append(word.lower())
             continue
-        if "-" in core:
-            pieces = core.split("-")
-            cased = "-".join(
-                p if _SMALL_RE.match(p) else _capitalize_first(p) for p in pieces
-            )
-        else:
-            cased = _capitalize_first(core)
-        result.append(leading + cased + trailing)
-    return " ".join(result)
+
+        hyphenated = [
+            _CAPFIRST.sub(lambda m: m.group(0).upper(), item)
+            for item in word.split("-")
+        ]
+        line.append("-".join(hyphenated))
+
+    result = "".join(line)
+    result = _SMALL_FIRST.sub(
+        lambda m: f"{m.group(1)}{_capitalize(m.group(2))}", result
+    )
+    result = _SMALL_AFTER_NUM.sub(
+        lambda m: f"{m.group(1)}{_capitalize(m.group(2))}", result
+    )
+    result = _SMALL_LAST.sub(lambda m: _capitalize(m.group(0)), result)
+    result = _SUBPHRASE.sub(lambda m: f"{m.group(1)}{_capitalize(m.group(2))}", result)
+    return result
