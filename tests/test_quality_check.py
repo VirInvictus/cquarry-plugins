@@ -5,6 +5,7 @@ and the gated fixes."""
 import contextlib
 import importlib.util
 import io
+import os
 import shutil
 import sqlite3
 import sys
@@ -12,6 +13,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGIN_DIR = REPO / "quality_check"
@@ -85,6 +87,13 @@ def _make_epub(
 class TestCheckVerb(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="cq-qc-"))
+        self.backup_dir = self.tmp / "backups"
+        self.backup_dir.mkdir()
+        patcher = mock.patch.dict(
+            os.environ, {"CQUARRY_PLUGIN_HOME": str(self.tmp / "plugin-home")}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.scratch = build_scratch(self.tmp / "lib")
         conn = sqlite3.connect(self.scratch)
         for table in ("books_authors_link", "books", "authors", "identifiers", "data"):
@@ -96,12 +105,15 @@ class TestCheckVerb(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _context(self, apply: bool = False) -> PluginContext:
-        return PluginContext(
+        ctx = PluginContext(
             plugin_name="quality_check",
             capabilities=("read", "write"),
             db_path=str(self.scratch),
             dry_run=not apply,
+            backup_dir=str(self.backup_dir) if apply else None,
         )
+        self.addCleanup(ctx.close)
+        return ctx
 
     def _manifest(self):
         return _load_manifest(PLUGIN_DIR / "cquarry-plugin.toml")
@@ -229,18 +241,28 @@ class TestCheckVerb(unittest.TestCase):
 class TestFixAndSearch(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="cq-qc-fix-"))
+        self.backup_dir = self.tmp / "backups"
+        self.backup_dir.mkdir()
+        patcher = mock.patch.dict(
+            os.environ, {"CQUARRY_PLUGIN_HOME": str(self.tmp / "plugin-home")}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.scratch = build_scratch(self.tmp / "lib")
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _context(self, apply: bool) -> PluginContext:
-        return PluginContext(
+        ctx = PluginContext(
             plugin_name="quality_check",
             capabilities=("read", "write"),
             db_path=str(self.scratch),
             dry_run=not apply,
+            backup_dir=str(self.backup_dir) if apply else None,
         )
+        self.addCleanup(ctx.close)
+        return ctx
 
     def _manifest(self):
         return _load_manifest(PLUGIN_DIR / "cquarry-plugin.toml")

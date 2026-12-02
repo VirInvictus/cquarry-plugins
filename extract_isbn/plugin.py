@@ -35,8 +35,11 @@ prompt; the report's changed-ids line is pipe-ready.
 
 from __future__ import annotations
 
+import argparse
+import posixpath
 import re
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -92,7 +95,7 @@ def _spawn(cmd: list[str], timeout: int = 300) -> tuple[int, str, str]:
 # ---------------------------------------------------------------- scanner
 
 RE_ISBN = re.compile(
-    "\\s*([0-9\\-\.\u2013\u00ad\u2015\u2014\\^ ]{9,22}[0-9xX])", re.UNICODE
+    r"\s*([0-9\-\." + "\u2013\u00ad\u2015\u2014" + r"\^ ]{9,22}[0-9xX])", re.UNICODE
 )
 RE_STRIP_STYLE = re.compile("<style[^<]+</style>", re.MULTILINE | re.UNICODE)
 RE_STRIP_MARKUP = re.compile("<[^>]+>", re.UNICODE)
@@ -184,7 +187,7 @@ class BookScanner:
         # "-10 1-4020-4136-5", so strip the 4-char prefix (upstream's rule).
         if original_text.startswith("-10 ") or original_text.startswith("-13 "):
             original_text = original_text[4:]
-        txt = re.sub("[^0-9X]", "", original_text)
+        txt = re.sub("[^0-9X]", "", original_text.upper())
         txt_len = len(txt)
         # Repeating digits like 1111111111 are never ISBNs (upstream kept
         # this even after calibre grew its own check).
@@ -245,7 +248,8 @@ def _spine_paths(epub_path: Path) -> list[str]:
             if href is None:
                 continue
             href = unquote(href.split("#", 1)[0])
-            names.append(f"{opf_dir}/{href}" if opf_dir else href)
+            joined = f"{opf_dir}/{href}" if opf_dir else href
+            names.append(posixpath.normpath(joined))
         return names
 
 
@@ -333,13 +337,21 @@ def _pdf_page_count(path: Path) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _pdftotext(path: Path, first: int | None, last: int | None) -> str:
+def _pdftotext(
+    path: Path, first: int | None, last: int | None
+) -> tuple[str | None, str | None]:
     cmd = ["pdftotext", "-enc", "UTF-8"]
     if first is not None:
         cmd += ["-f", str(first), "-l", str(last)]
     cmd += [str(path), "-"]
-    _rc, out, _err = _spawn(cmd)
-    return out
+    try:
+        rc, out, err = _spawn(cmd)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"pdftotext failed: {exc}"
+    if rc != 0:
+        msg = err.strip() or f"exit {rc}"
+        return None, f"pdftotext failed ({msg})"
+    return out, None
 
 
 def scan_pdf(path: Path, prefixes: tuple[str, ...]) -> tuple[str | None, str]:
@@ -353,18 +365,30 @@ def scan_pdf(path: Path, prefixes: tuple[str, ...]) -> tuple[str | None, str]:
     else:
         windows.append((1, PDF_FRONT_PAGES))
         windows.append((pages - PDF_BACK_PAGES + 1, pages))
+    empty_spans: list[str] = []
+    errors: list[str] = []
+    had_text = False
     for first, last in windows:
         span = f"pages {first}-{last}" if first is not None else f"all {pages} pages"
-        text = _pdftotext(path, first, last)
-        if len(text.encode("utf-8", "replace")) < MIN_TEXT_BYTES:
-            return (
-                None,
-                f"{span}: empty or near-empty extraction (the encrypted or "
-                "image-only class)",
-            )
-        isbn = scan_texts([text], forward=True, prefixes=prefixes)
+        text, err = _pdftotext(path, first, last)
+        if err is not None:
+            errors.append(f"{span}: {err}")
+            continue
+        if len((text or "").encode("utf-8", "replace")) < MIN_TEXT_BYTES:
+            empty_spans.append(span)
+            continue
+        had_text = True
+        isbn = scan_texts([text or ""], forward=True, prefixes=prefixes)
         if isbn:
             return isbn, span
+    if not had_text and errors:
+        return None, "; ".join(errors)
+    if not had_text and empty_spans:
+        return (
+            None,
+            f"{', '.join(empty_spans)}: empty or near-empty extraction "
+            "(the encrypted or image-only class)",
+        )
     spans = (
         "all pages"
         if windows[0] == (None, None)
@@ -402,19 +426,27 @@ def _ordered_formats(paths: dict) -> list[tuple[str, Path]]:
 
 def scan(context, argv: list[str]) -> int:
     """The scan verb: report found ISBNs; --apply (host flag) writes them."""
-    prefixes = tuple(DEFAULT_ISBN13_PREFIXES)
+    parser = argparse.ArgumentParser(prog="extract_isbn scan")
+    parser.add_argument(
+        "--prefixes",
+        default=",".join(DEFAULT_ISBN13_PREFIXES),
+        help="comma-separated valid ISBN-13 prefixes (default: 977,978,979)",
+    )
+    parser.add_argument("--ids", default=None, help="comma-separated book ids")
+    parser.add_argument("--search", default=None, help="Calibre search expression")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 2
+    prefixes = tuple(p.strip() for p in args.prefixes.split(",") if p.strip())
     ids: set[int] | None = None
-    search: str | None = None
-    it = iter(argv)
-    for arg in it:
-        if arg == "--prefixes":
-            prefixes = tuple(p.strip() for p in next(it).split(",") if p.strip())
-        elif arg == "--ids":
-            ids = set(_parse_ids(next(it)))
-        elif arg == "--search":
-            search = next(it)
-        else:
-            context.log(f"scan: unknown argument {arg!r} ignored")
+    if args.ids is not None:
+        try:
+            ids = set(_parse_ids(args.ids))
+        except ValueError as exc:
+            print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+            return 2
+    search = args.search
     db = context.db
     if search is not None:
         targets = set(db.search(search))
@@ -437,19 +469,32 @@ def scan(context, argv: list[str]) -> int:
             continue
         found: str | None = None
         detail = ""
+        scanned_detail: str | None = None
+        fallback_detail: str | None = None
         for fmt, path in _ordered_formats(paths):
-            if fmt == "EPUB":
-                found, detail = scan_epub(path, prefixes)
-            elif fmt == "PDF":
-                found, detail = scan_pdf(path, prefixes)
-            elif fmt == "TXT":
-                found, detail = scan_text_file(path, prefixes)
+            if fmt in ("EPUB", "PDF", "TXT"):
+                if not path.exists():
+                    if scanned_detail is None:
+                        scanned_detail = f"{fmt}: file missing on disk ({path.name})"
+                    continue
+                if fmt == "EPUB":
+                    found, fmt_detail = scan_epub(path, prefixes)
+                elif fmt == "PDF":
+                    found, fmt_detail = scan_pdf(path, prefixes)
+                else:
+                    found, fmt_detail = scan_text_file(path, prefixes)
+                if found:
+                    detail = fmt_detail
+                    break
+                if scanned_detail is None:
+                    scanned_detail = fmt_detail
             else:
-                detail = f"{fmt}: not supported by the stdlib scanner (deferred)"
-                continue
-            if found:
-                break
+                if fallback_detail is None:
+                    fallback_detail = (
+                        f"{fmt}: not supported by the stdlib scanner (deferred)"
+                    )
         if found is None:
+            detail = scanned_detail or fallback_detail or "no supported format"
             counts["none"] += 1
             lines.append(f"  #{book_id} {title}: no isbn found ({detail})")
         elif stored == found:
@@ -482,8 +527,9 @@ def scan(context, argv: list[str]) -> int:
     actions = [
         context.write.plan_identifier(bid, "isbn", isbn) for bid, isbn in write_rows
     ]
-    code = context.write.apply(context.db_path, actions)
-    print(f"applied {len(write_rows)} identifier write(s)")
+    code = context.write.apply(context.db_path, actions, backup_dir=context.backup_dir)
+    if code == 0:
+        print(f"applied {len(write_rows)} identifier write(s)")
     return code
 
 

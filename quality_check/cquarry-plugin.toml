@@ -5,7 +5,7 @@
 
 schema = 1
 name = "quality_check"
-version = "0.5.0"
+version = "0.5.1"
 api_version = 3
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -14,7 +14,7 @@ description = "A battery of cover, ePub-structure, ePub-style, MOBI/AZW, and met
 
 [requires]
 cquarry = ">=1.29.2"       # verified against the current engine release
-calibrequarry = ">=3.96.1" # the package loader (multi-file plugins)
+calibrequarry = ">=3.98.1" # WriteGate.apply mandatory backup_dir rail
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"

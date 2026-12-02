@@ -203,7 +203,7 @@ def similar_authors_match(author):
 def soundex_authors_match(author, length=DEFAULT_AUTHOR_SOUNDEX):
     tokens = list(_get_author_tokens(author))
     if len(tokens) <= 1:
-        return _soundex("".join(tokens)), None
+        return _soundex("".join(tokens), length), None
     # Surname fronted so the soundex focuses on it (upstream's rule).
     new_tokens = [tokens[-1]]
     new_tokens.extend(tokens[:-1])
@@ -482,13 +482,45 @@ class IdentifierAlgorithm(_Base):
         return {k: candidates[k] for k in keys}
 
 
+def _sha_cache_path(context) -> Path | None:
+    try:
+        return context.config_path().parent / "sha_cache.json"
+    except OSError:
+        return None
+
+
+def _load_sha_cache(path: Path | None) -> dict:
+    if path is None or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except OSError, json.JSONDecodeError:
+        return {}
+
+
+def _save_sha_cache(path: Path | None, data: dict) -> None:
+    if path is None:
+        return
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
 class BinaryCompareAlgorithm(IdentifierAlgorithm):
     """Two passes: exact size collisions, then SHA over the survivors,
-    with an mtime-keyed sha cache (upstream's two-pass shape; the cache
-    lives in the plugin's config dir, not the library database)."""
+    with a per-library mtime-keyed sha cache stored beside config.json
+    (never mutating config.json during read-only searches)."""
 
     def run(self, context, book_ids, include_languages=False, sort_by_title=True):
-        cache = context.load_config().get("shaCache", {})
+        cache_path = _sha_cache_path(context)
+        all_caches = _load_sha_cache(cache_path)
+        library_key = str(Path(context.db_path).resolve())
+        cache = dict(all_caches.get(library_key, {}))
+        dirty = False
         sizes: dict = defaultdict(set)
         for book_id in book_ids:
             for fmt, path in _formats_of(context, book_id).items():
@@ -521,11 +553,11 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
                         "size": size,
                         "sha": sha,
                     }
+                    dirty = True
                 candidates[(sha, size)].add(book_id)
-        config = context.load_config()
-        if config.get("shaCache") != cache:
-            config["shaCache"] = cache
-            context.save_config(config)
+        if dirty:
+            all_caches[library_key] = cache
+            _save_sha_cache(cache_path, all_caches)
         return self.run_from_candidates(context, candidates, sort_by_title)
 
 
@@ -619,6 +651,8 @@ def search(context, argv: list[str]) -> int:
     if error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
+    if args.against:
+        return _cross_library(context, args, db)
     targets = _targets(context, args, db)
     if args.type == "identifier":
         targets = {
@@ -635,16 +669,14 @@ def search(context, argv: list[str]) -> int:
         sort_by_title=args.sort != "count",
     )
 
-    if args.against:
-        return _cross_library(context, args, db)
-
     if args.format == "json":
+        get_uuid = getattr(db, "get_library_uuid", None)
         payload = {
             "books_for_group": {str(g): ids for g, ids in books_for_group.items()},
             "entangled_groups_for_book": {
                 str(b): sorted(g) for b, g in groups_for_book.items() if len(g) > 1
             },
-            "library_uuid": None,
+            "library_uuid": get_uuid() if callable(get_uuid) else None,
             "library_path": str(Path(context.db_path).resolve()),
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
@@ -686,97 +718,185 @@ def _cross_library(context, args, db):
     read-only, exemptions do not apply (upstream's own rule)."""
     from cquarry.db import CalibreDB
 
+    local_targets = _targets(context, args, db)
+    matches: list[dict] = []
+    lines: list[str] = [f"cross-library: local vs {args.against}"]
     against = CalibreDB(args.against)
-    matched = 0
-    print(f"cross-library: local vs {args.against}")
-    if args.type == "identifier":
-        for book_id in sorted(db.all_ids()):
-            value = db.get_identifiers(book_id).get(args.identifier_type)
-            if not value:
-                continue
-            for target_id in sorted(against.all_ids()):
-                if (
-                    against.get_identifiers(target_id).get(args.identifier_type)
-                    == value
-                ):
-                    matched += 1
-                    print(
-                        f"  #{book_id} {_book_title(db, book_id)} == target #{target_id} {_book_title(against, target_id)} ({args.identifier_type} {value})"
-                    )
-    elif args.type == "binary":
-        local_sizes: dict = defaultdict(set)
-        target_sizes: dict = defaultdict(set)
-        for book_id in db.all_ids():
-            for fmt, path in _formats_of(context, book_id).items():
-                try:
-                    local_sizes[path.stat().st_size].add((book_id, fmt, path))
-                except OSError:
-                    pass
-        for book_id in against.all_ids():
-            for fmt, detail in against.get_formats(book_id).items():
-                p = Path(detail["path"])
-                try:
-                    target_sizes[p.stat().st_size].add((book_id, fmt, p))
-                except OSError:
-                    pass
-        shared = set(local_sizes) & set(target_sizes)
-        local_hash: dict = {}
-        target_hash: dict = {}
-        for size in shared:
-            for book_id, fmt, path in local_sizes[size]:
-                local_hash[(book_id, fmt, _sha_of(path))] = size
-            for target_id, fmt, path in target_sizes[size]:
-                target_hash[(target_id, fmt, _sha_of(path))] = size
-        for (book_id, fmt, sha), size in local_hash.items():
-            for (target_id, tfmt, tsha), tsize in target_hash.items():
-                if sha == tsha:
-                    matched += 1
-                    print(
-                        f"  #{book_id} {_book_title(db, book_id)} [{fmt}] == target #{target_id} {_book_title(against, target_id)} [{tfmt}] (byte-identical, {size} bytes)"
-                    )
-    else:
-
-        def _hash_map(a_db):
-            title_fn = (
-                (lambda title, lang=None: "")
-                if args.title_match == "ignore"
-                else TITLE_FNS.get(args.title_match, similar_title_match)
-            )
-            author_fn = AUTHOR_FNS.get(args.author_match, similar_authors_match)
-            hashes: dict = defaultdict(set)
-            for book_id in a_db.all_ids():
-                lang = (
-                    _book_languages(a_db, book_id) if args.include_languages else None
+    try:
+        local_books = {
+            b["id"]: b for b in db.get_all_books() if b["id"] in local_targets
+        }
+        target_books = {b["id"]: b for b in against.get_all_books()}
+        if args.type == "identifier":
+            target_by_val: dict[str, list[int]] = defaultdict(list)
+            for target_id in sorted(target_books):
+                tval = (target_books[target_id].get("identifiers") or {}).get(
+                    args.identifier_type
                 )
-                title_hash = title_fn(_book_title(a_db, book_id), lang)
-                authors = _book_authors(a_db, book_id)
-                if not authors and args.title_match != "ignore":
-                    hashes[title_hash].add(book_id)
-                for author in authors:
-                    ahash, rev = author_fn(author)
-                    hashes[title_hash + ahash].add(book_id)
-                    if rev:
-                        hashes[title_hash + rev].add(book_id)
-            return hashes
-
-        local_hashes = _hash_map(db)
-        target_hashes = _hash_map(against)
-        for key in sorted(set(local_hashes) & set(target_hashes)):
-            for book_id in sorted(local_hashes[key]):
-                for target_id in sorted(target_hashes[key]):
-                    matched += 1
-                    print(
-                        f"  #{book_id} {_book_title(db, book_id)} == "
-                        f"target #{target_id} {_book_title(against, target_id)}"
+                if tval:
+                    target_by_val[tval].append(target_id)
+            for book_id in sorted(local_books):
+                value = (local_books[book_id].get("identifiers") or {}).get(
+                    args.identifier_type
+                )
+                if not value:
+                    continue
+                for target_id in target_by_val.get(value, ()):
+                    ltitle = local_books[book_id].get("title", "")
+                    ttitle = target_books[target_id].get("title", "")
+                    matches.append(
+                        {
+                            "local_id": book_id,
+                            "local_title": ltitle,
+                            "target_id": target_id,
+                            "target_title": ttitle,
+                            "identifier_type": args.identifier_type,
+                            "identifier": value,
+                        }
                     )
-    print(f"summary: {matched} cross-library match(es)")
+                    lines.append(
+                        f"  #{book_id} {ltitle} == target #{target_id} {ttitle} "
+                        f"({args.identifier_type} {value})"
+                    )
+        elif args.type == "binary":
+            local_sizes: dict[int, list[tuple[int, str, Path]]] = defaultdict(list)
+            target_sizes: dict[int, list[tuple[int, str, Path]]] = defaultdict(list)
+            for book_id in sorted(local_books):
+                for fmt, path in _formats_of(context, book_id).items():
+                    try:
+                        local_sizes[path.stat().st_size].append((book_id, fmt, path))
+                    except OSError:
+                        pass
+            for target_id in sorted(target_books):
+                for fmt, detail in against.get_formats(target_id).items():
+                    p = Path(detail["path"])
+                    try:
+                        target_sizes[p.stat().st_size].append((target_id, fmt, p))
+                    except OSError:
+                        pass
+            shared = set(local_sizes) & set(target_sizes)
+            for size in sorted(shared):
+                target_by_sha: dict[str, list[tuple[int, str]]] = defaultdict(list)
+                for target_id, tfmt, tpath in target_sizes[size]:
+                    try:
+                        tsha = _sha_of(tpath)
+                    except OSError:
+                        continue
+                    target_by_sha[tsha].append((target_id, tfmt))
+                for book_id, fmt, lpath in local_sizes[size]:
+                    try:
+                        lsha = _sha_of(lpath)
+                    except OSError:
+                        continue
+                    for target_id, tfmt in target_by_sha.get(lsha, ()):
+                        ltitle = local_books[book_id].get("title", "")
+                        ttitle = target_books[target_id].get("title", "")
+                        matches.append(
+                            {
+                                "local_id": book_id,
+                                "local_title": ltitle,
+                                "local_format": fmt,
+                                "target_id": target_id,
+                                "target_title": ttitle,
+                                "target_format": tfmt,
+                                "size": size,
+                                "sha256": lsha,
+                            }
+                        )
+                        lines.append(
+                            f"  #{book_id} {ltitle} [{fmt}] == target #{target_id} "
+                            f"{ttitle} [{tfmt}] (byte-identical, {size} bytes)"
+                        )
+        else:
+
+            def _title_eval(title, lang=None):
+                if args.title_match == "ignore":
+                    return ""
+                if args.title_match == "soundex":
+                    return soundex_title_match(title, lang, args.soundex_title)
+                return TITLE_FNS[args.title_match](title, lang)
+
+            if args.author_match == "ignore":
+                author_eval = None
+            elif args.author_match == "soundex":
+
+                def author_eval(author):
+                    return soundex_authors_match(author, args.soundex_author)
+            else:
+                author_eval = AUTHOR_FNS[args.author_match]
+
+            def _hash_map(books_by_id):
+                hashes: dict[str, set[int]] = defaultdict(set)
+                for bid, book in books_by_id.items():
+                    lang = (
+                        "".join(sorted(book.get("languages") or []))
+                        if args.include_languages
+                        else None
+                    )
+                    title_hash = _title_eval(book.get("title", ""), lang)
+                    if author_eval is None:
+                        hashes[title_hash].add(bid)
+                        continue
+                    authors = list(book.get("authors") or [])
+                    if not authors:
+                        if args.title_match != "ignore":
+                            hashes[title_hash].add(bid)
+                        continue
+                    for author in authors:
+                        ahash, rev = author_eval(author)
+                        hashes[title_hash + ahash].add(bid)
+                        if rev and rev != ahash:
+                            hashes[title_hash + rev].add(bid)
+                return hashes
+
+            local_hashes = _hash_map(local_books)
+            target_hashes = _hash_map(target_books)
+            seen_pairs: set[tuple[int, int]] = set()
+            for key in sorted(set(local_hashes) & set(target_hashes)):
+                for book_id in sorted(local_hashes[key]):
+                    for target_id in sorted(target_hashes[key]):
+                        if (book_id, target_id) in seen_pairs:
+                            continue
+                        seen_pairs.add((book_id, target_id))
+                        ltitle = local_books[book_id].get("title", "")
+                        ttitle = target_books[target_id].get("title", "")
+                        matches.append(
+                            {
+                                "local_id": book_id,
+                                "local_title": ltitle,
+                                "target_id": target_id,
+                                "target_title": ttitle,
+                            }
+                        )
+                        lines.append(
+                            f"  #{book_id} {ltitle} == target #{target_id} {ttitle}"
+                        )
+    finally:
+        against.close()
+
+    if args.format == "json":
+        payload = {
+            "type": args.type,
+            "local_library_path": str(Path(context.db_path).resolve()),
+            "target_library_path": str(Path(args.against).resolve()),
+            "count": len(matches),
+            "matches": matches,
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        print(json.dumps(payload, indent=1, sort_keys=True))
+        return 0
+    for line in lines:
+        print(line)
+    print(f"summary: {len(matches)} cross-library match(es)")
     return 0
 
 
 def _parse_search_args(argv):
     parser = argparse.ArgumentParser(prog="find_duplicates search")
     parser.add_argument(
-        "--type", default="titleauthor", choices=("titleauthor", "binary", "identifier")
+        "--type",
+        default="titleauthor",
+        choices=("titleauthor", "binary", "identifier", "isbn"),
     )
     parser.add_argument("--title-match", default="identical", choices=match_choices())
     parser.add_argument("--author-match", default="identical", choices=match_choices())
@@ -790,6 +910,8 @@ def _parse_search_args(argv):
     parser.add_argument("--format", default=None)
     parser.add_argument("--against", default=None)
     args, _unknown = parser.parse_known_args(argv)
+    if args.type == "isbn":
+        args.type = "identifier"
     return args
 
 
@@ -820,6 +942,12 @@ def exempt(context, argv: list[str]) -> int:
     )
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--remove", type=int, default=None, metavar="INDEX")
+    parser.add_argument(
+        "--kind",
+        choices=("book", "author"),
+        default=None,
+        help="exemption bucket for --remove (book or author)",
+    )
     parser.add_argument("--clear", action="store_true")
     args, _unknown = parser.parse_known_args(argv)
     config, lib = _library_config(context)
@@ -843,8 +971,14 @@ def exempt(context, argv: list[str]) -> int:
         print("exemptions cleared for this library")
         return 0
     if args.remove is not None:
+        if args.kind == "book":
+            keys = ("bookExemptions",)
+        elif args.kind == "author":
+            keys = ("authorExemptions",)
+        else:
+            keys = ("bookExemptions", "authorExemptions")
         removed = False
-        for key in ("bookExemptions", "authorExemptions"):
+        for key in keys:
             if 0 <= args.remove < len(lib[key]):
                 del lib[key][args.remove]
                 removed = True
@@ -900,18 +1034,35 @@ def _plan_merge(context, keeper, sources, fields):
     """The merge plan: (actions, plan_lines, file_copies).
 
     File copies happen outside the batch (files are not transactional);
-    the actions cover the row-level mutations in one transaction."""
+    the actions cover the row-level mutations in one transaction.
+    Returns (None, [], []) when the keeper book does not exist."""
+    from cquarry.helpers import calibre_rating_to_stars
+
     db = context.db
     keeper_row = _book_row(db, keeper)
+    if keeper_row is None:
+        return None, [], []
     keeper_formats = set(db.get_formats(keeper).keys())
     root = Path(context.db_path).parent
     keeper_dir = root / keeper_row["path"]
-    actions: list = []
+    format_actions: list = []
+    scalar_actions: list = []
+    remove_actions: list = []
     lines: list[str] = [
         f"merge: keeper #{keeper} {keeper_row['title']!r}; "
         f"sources: {', '.join('#' + str(s) for s in sources)}"
     ]
     copies: list[tuple[Path, Path]] = []
+    planned_dests: set[Path] = set()
+    orig_lists = {
+        f: list(keeper_row.get(f) or []) for f in ("authors", "tags", "languages")
+    }
+    cur_lists = {f: list(vals) for f, vals in orig_lists.items()}
+    keep_ids = dict(db.get_identifiers(keeper))
+    cur_scalars = {
+        f: keeper_row.get(f) for f in ("rating", "pubdate", "publisher", "comments")
+    }
+
     for source in sources:
         source_row = _book_row(db, source)
         if source_row is None:
@@ -931,45 +1082,75 @@ def _plan_merge(context, keeper, sources, fields):
             size = src_path.stat().st_size
             dest = keeper_dir / f"{stem}.{fmt.lower()}"
             counter = 2
-            while dest.exists():
+            while dest.exists() or dest in planned_dests:
                 dest = keeper_dir / f"{stem}-{counter}.{fmt.lower()}"
                 counter += 1
+            planned_dests.add(dest)
             copies.append((src_path, dest))
-            actions.append(context.plan.plan_add_format(keeper, fmt, dest.stem, size))
+            format_actions.append(
+                context.plan.plan_add_format(keeper, fmt, dest.stem, size)
+            )
             lines.append(
                 f"    {fmt}: copy {src_path.name} -> {dest.name} "
                 f"({size} bytes), register on keeper"
             )
             keeper_formats.add(fmt)
         for field in fields:
-            keeper_value = keeper_row.get(field)
             source_value = source_row.get(field)
             if field in ("authors", "tags", "languages"):
-                merged = list(
-                    dict.fromkeys((keeper_value or []) + (source_value or []))
-                )
-                if merged != (keeper_value or []):
-                    actions.append(_field_action(context, keeper, field, merged))
+                merged = list(dict.fromkeys(cur_lists[field] + (source_value or [])))
+                if merged != cur_lists[field]:
+                    cur_lists[field] = merged
                     lines.append(f"    {field}: union -> {merged}")
             elif field == "identifiers":
-                keep_ids = db.get_identifiers(keeper)
                 src_ids = db.get_identifiers(source)
                 for id_type, value in src_ids.items():
                     if id_type not in keep_ids:
-                        actions.append(
+                        scalar_actions.append(
                             context.plan.plan_identifier(keeper, id_type, value)
                         )
+                        keep_ids[id_type] = value
                         lines.append(f"    identifier {id_type}: adopt {value}")
                     elif keep_ids[id_type] != value:
                         lines.append(
                             f"    identifier {id_type}: CONFLICT "
                             f"({keep_ids[id_type]} vs {value}), keeper wins"
                         )
-            elif not keeper_value and source_value:
-                actions.append(_field_action(context, keeper, field, source_value))
-                lines.append(f"    {field}: fill from source -> {source_value!r}")
-        actions.append(context.plan.plan_remove_book(source))
+            elif field == "rating":
+                if not cur_scalars["rating"] and source_value:
+                    stars = calibre_rating_to_stars(source_value)
+                    if stars is not None:
+                        scalar_actions.append(
+                            _field_action(context, keeper, "rating", stars)
+                        )
+                        cur_scalars["rating"] = source_value
+                        lines.append(f"    rating: fill from source -> {stars:g} stars")
+            elif field in cur_scalars:
+                if not cur_scalars[field] and source_value:
+                    scalar_actions.append(
+                        _field_action(context, keeper, field, source_value)
+                    )
+                    cur_scalars[field] = source_value
+                    lines.append(f"    {field}: fill from source -> {source_value!r}")
+            else:
+                _field_action(context, keeper, field, source_value)
+        remove_actions.append(context.plan.plan_remove_book(source))
         lines.append(f"    row: remove #{source} (the merge absorbs it)")
+
+    list_actions: list = []
+    if cur_lists["authors"] != orig_lists["authors"]:
+        list_actions.append(
+            _field_action(context, keeper, "authors", cur_lists["authors"])
+        )
+    if cur_lists["tags"] != orig_lists["tags"]:
+        added_tags = [t for t in cur_lists["tags"] if t not in orig_lists["tags"]]
+        list_actions.append(_field_action(context, keeper, "tags", added_tags))
+    if cur_lists["languages"] != orig_lists["languages"]:
+        list_actions.append(
+            _field_action(context, keeper, "languages", cur_lists["languages"])
+        )
+    # Register copied formats before set_authors (which may re-lay the book dir).
+    actions = format_actions + scalar_actions + list_actions + remove_actions
     return actions, lines, copies
 
 
@@ -1008,7 +1189,7 @@ def merge(context, argv: list[str]) -> int:
     parser.add_argument("--fields", default=",".join(MERGEABLE_FIELDS))
     args, _unknown = parser.parse_known_args(argv)
     fields = [f.strip() for f in args.fields.split(",") if f.strip()]
-    sources = [s for s in _parse_ids(args.ids) if s != args.keeper]
+    sources = list(dict.fromkeys(s for s in _parse_ids(args.ids) if s != args.keeper))
     if not sources:
         print(
             "ERROR: merge needs at least one source id (different from --keeper)",
@@ -1016,6 +1197,9 @@ def merge(context, argv: list[str]) -> int:
         )
         return 2
     actions, lines, copies = _plan_merge(context, args.keeper, sources, fields)
+    if actions is None:
+        print(f"ERROR: keeper book #{args.keeper} not found", file=sys.stderr)
+        return 1
     lines.insert(
         0,
         "DRY RUN: merge plan (--apply executes)"
@@ -1027,10 +1211,23 @@ def merge(context, argv: list[str]) -> int:
     if not context.can_write:
         print(f"plan: {len(actions)} action(s) in one transaction")
         return 0
-    for src, dest in copies:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(src, dest)
-    code = context.write.apply(context.db_path, actions)
+    copied: list[Path] = []
+    try:
+        for src, dest in copies:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(src, dest)
+            copied.append(dest)
+        code = context.write.apply(
+            context.db_path, actions, backup_dir=context.backup_dir
+        )
+    except Exception:
+        for dest in copied:
+            dest.unlink(missing_ok=True)
+        raise
+    if code != 0:
+        for dest in copied:
+            dest.unlink(missing_ok=True)
+        return code
     print(
         f"merged {len(sources)} source book(s) into #{args.keeper}: "
         f"{len(actions)} action(s), {len(copies)} file copy(ies)"
@@ -1082,8 +1279,9 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
             print(line)
         print(f"plan: {len(actions)} format removal(s)")
         return 0
-    code = context.write.apply(context.db_path, actions)
-    print(f"removed {len(actions)} duplicate format(s)")
+    code = context.write.apply(context.db_path, actions, backup_dir=context.backup_dir)
+    if code == 0:
+        print(f"removed {len(actions)} duplicate format(s)")
     return code
 
 
@@ -1112,8 +1310,9 @@ def delete_books(context, argv: list[str]) -> int:
             print(line)
         print(f"plan: {len(actions)} book removal(s)")
         return 0
-    code = context.write.apply(context.db_path, actions)
-    print(f"removed {len(ids)} book(s)")
+    code = context.write.apply(context.db_path, actions, backup_dir=context.backup_dir)
+    if code == 0:
+        print(f"removed {len(ids)} book(s)")
     return code
 
 
@@ -1153,7 +1352,12 @@ def _variation_hash(name, item, match):
             return similar_authors_match(name)[0]
         return fns[item](name)[0]
     if match == "soundex":
-        length = DEFAULT_TAGS_SOUNDEX if item == "tags" else DEFAULT_TITLE_SOUNDEX
+        if item == "authors":
+            length = DEFAULT_AUTHOR_SOUNDEX
+        elif item == "tags":
+            length = DEFAULT_TAGS_SOUNDEX
+        else:
+            length = DEFAULT_TITLE_SOUNDEX
         source = name
         if item == "authors":
             tokens = list(_get_author_tokens(name))
@@ -1224,8 +1428,9 @@ def rename(context, argv: list[str]) -> int:
     if not context.can_write:
         print("DRY RUN:", action[0])
         return 0
-    code = context.write.apply(context.db_path, [action])
-    print(f"renamed {args.kind} {args.from_name!r} -> {args.to_name!r}")
+    code = context.write.apply(context.db_path, [action], backup_dir=context.backup_dir)
+    if code == 0:
+        print(f"renamed {args.kind} {args.from_name!r} -> {args.to_name!r}")
     return code
 
 

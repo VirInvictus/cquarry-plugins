@@ -1,5 +1,41 @@
 # Patchnotes
 
+## v0.5.3
+
+Released 2026-12-02. Fixes issue #4 and adopts CalibreQuarry 3.98.1's mandatory
+`WriteGate.apply(..., backup_dir=...)` rail across all three plugins.
+
+- Host 3.98.1 write rails: `extract_isbn` (0.2.1), `find_duplicates` (0.4.2),
+  and `quality_check` (0.5.1) now pass `backup_dir=context.backup_dir` to
+  `context.write.apply(...)`, pin `requires.calibrequarry = ">=3.98.1"`, and
+  suppress success messages when `apply()` returns a non-zero exit code.
+- `find_duplicates`: `merge` converts Calibre's internal 0-10 rating scale to
+  0-5 stars via `calibre_rating_to_stars` (preventing crashes and doubled
+  ratings), accumulates list/identifier/scalar fields across multi-source
+  merges without clobbering earlier sources, handles missing `--keeper` cleanly,
+  and removes copied format files if `apply()` fails or raises.
+- `find_duplicates`: `search --against` now skips the discarded local scan,
+  closes the secondary `CalibreDB` handle in a `finally`, indexes identifiers
+  and binary hashes in O(N + M), honors `--author-match ignore`, `--soundex-*`,
+  `--ids`, `--search`, and `--format json`.
+- `find_duplicates`: `exempt --remove` gains `--kind {book,author}` so author
+  exemptions remain reachable when book exemptions exist; binary SHA caching
+  moves per-library into `sha_cache.json` beside `config.json` (never rewriting
+  `config.json` on read-only searches); `--type isbn` is accepted as an alias
+  for `identifier`; JSON output populates `library_uuid` via
+  `db.get_library_uuid()`; single-token author soundex and author variations
+  honor `DEFAULT_AUTHOR_SOUNDEX` (8).
+- `extract_isbn`: lower-case `x` check digits on ISBN-10s are now uppercased
+  before stripping instead of dropped; `RE_ISBN` drops its invalid escape
+  (`SyntaxWarning` clean while preserving Unicode dash separators); EPUB spine
+  paths normalize with `posixpath.normpath`; `scan_pdf` checks the rear window
+  even when the front window is near-empty and catches `pdftotext` errors and
+  timeouts; `scan` switches to `argparse` (clean `--help` and exit 2 on
+  trailing flags), skips missing format files without crashing, and preserves
+  the earlier scanned format's failure detail over later deferred formats.
+- Tests: isolated `CQUARRY_PLUGIN_HOME` and out-of-tree `backup_dir` across the
+  suite, plus 19 regression tests covering every fix (93 tests OK).
+
 # Patchnotes
 
 ## v0.5.2

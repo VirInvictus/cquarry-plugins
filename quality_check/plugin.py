@@ -315,8 +315,9 @@ def fix(context, argv: list[str]) -> int:
     actions, lines = _plan_fix(context, args, ids, db)
     for line in lines:
         print(line)
-    code = context.write.apply(context.db_path, actions)
-    print(f"applied {len(actions)} fix action(s)")
+    code = context.write.apply(context.db_path, actions, backup_dir=context.backup_dir)
+    if code == 0:
+        print(f"applied {len(actions)} fix action(s)")
     return code
 
 

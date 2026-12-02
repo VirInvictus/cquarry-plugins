@@ -11,10 +11,13 @@ host is a declared test dependency; ci.yml installs it).
 import contextlib
 import importlib.util
 import io
+import os
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
+import warnings
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -135,6 +138,21 @@ class TestScanner(unittest.TestCase):
         isbn = plugin.scan_texts(["ISBN 0-8044-2957-X"])
         self.assertEqual(isbn, "080442957X")
 
+    def test_valid_10_with_lowercase_x_check_found(self) -> None:
+        isbn = plugin.scan_texts(["ISBN 0-8044-2957-x"])
+        self.assertEqual(isbn, "080442957X")
+
+    def test_unicode_dash_separators_matched(self) -> None:
+        isbn = plugin.scan_texts(["ISBN 978\u20130\u201314\u2013044568\u20138"])
+        self.assertEqual(isbn, GOOD_13)
+
+    def test_plugin_source_emits_no_syntax_warning(self) -> None:
+        source = (PLUGIN_DIR / "plugin.py").read_text(encoding="utf-8")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", SyntaxWarning)
+            compile(source, str(PLUGIN_DIR / "plugin.py"), "exec")
+        self.assertEqual(caught, [])
+
     def test_10_form_of_the_13_found(self) -> None:
         isbn = plugin.scan_texts(["ISBN 0-14-044568-4"])
         self.assertEqual(isbn, "0140445684")
@@ -228,6 +246,39 @@ class TestEpubSpine(unittest.TestCase):
             self.assertIsNone(isbn)
             self.assertIn("unreadable EPUB", detail)
 
+    def test_spine_normalizes_relative_dot_and_dotdot_hrefs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nested.epub"
+            container = (
+                '<?xml version="1.0"?>'
+                '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/Sub/content.opf"'
+                ' media-type="application/oebps-package+xml"/></rootfiles></container>'
+            )
+            opf = (
+                '<?xml version="1.0"?>'
+                '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">'
+                "<metadata/>"
+                "<manifest>"
+                '<item id="d1" href="./doc1.xhtml" media-type="application/xhtml+xml"/>'
+                '<item id="d2" href="../Text/doc2.xhtml" media-type="application/xhtml+xml"/>'
+                "</manifest>"
+                '<spine><itemref idref="d1"/><itemref idref="d2"/></spine>'
+                "</package>"
+            )
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("mimetype", "application/epub+zip")
+                z.writestr("META-INF/container.xml", container)
+                z.writestr("OEBPS/Sub/content.opf", opf)
+                z.writestr("OEBPS/Sub/doc1.xhtml", "<html><p>cover</p></html>")
+                z.writestr(
+                    "OEBPS/Text/doc2.xhtml",
+                    f"<html><p>ISBN {GOOD_13}</p></html>",
+                )
+            isbn, detail = plugin.scan_epub(path, plugin.DEFAULT_ISBN13_PREFIXES)
+            self.assertEqual(isbn, GOOD_13)
+            self.assertIn("OEBPS/Text/doc2.xhtml", detail)
+
 
 class TestPdfWindows(unittest.TestCase):
     def test_whole_pass_at_15_pages(self) -> None:
@@ -290,6 +341,47 @@ class TestPdfWindows(unittest.TestCase):
         self.assertIsNone(isbn)
         self.assertIn("page count unavailable", detail)
 
+    def test_front_window_near_empty_still_checks_back_window(self) -> None:
+        def fake_spawn(cmd, timeout=300):
+            if cmd[0] == "pdfinfo":
+                return 0, "Pages:          20\n", ""
+            first = int(cmd[cmd.index("-f") + 1])
+            if first == 1:
+                return 0, "tiny", ""
+            return 0, "y" * 200 + f" {GOOD_13}", ""
+
+        with mock.patch.object(plugin, "_spawn", side_effect=fake_spawn):
+            isbn, detail = plugin.scan_pdf(
+                Path("book.pdf"), plugin.DEFAULT_ISBN13_PREFIXES
+            )
+        self.assertEqual(isbn, GOOD_13)
+        self.assertIn("pages 16-20", detail)
+
+    def test_pdftotext_timeout_and_error_decline_cleanly(self) -> None:
+        def fake_timeout(cmd, timeout=300):
+            if cmd[0] == "pdfinfo":
+                return 0, "Pages:          4\n", ""
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        with mock.patch.object(plugin, "_spawn", side_effect=fake_timeout):
+            isbn, detail = plugin.scan_pdf(
+                Path("book.pdf"), plugin.DEFAULT_ISBN13_PREFIXES
+            )
+        self.assertIsNone(isbn)
+        self.assertIn("pdftotext", detail)
+
+        def fake_nonzero(cmd, timeout=300):
+            if cmd[0] == "pdfinfo":
+                return 0, "Pages:          4\n", ""
+            return 1, "", "corrupt stream"
+
+        with mock.patch.object(plugin, "_spawn", side_effect=fake_nonzero):
+            isbn, detail = plugin.scan_pdf(
+                Path("book.pdf"), plugin.DEFAULT_ISBN13_PREFIXES
+            )
+        self.assertIsNone(isbn)
+        self.assertIn("pdftotext", detail)
+
 
 @unittest.skipUnless(PDF_TOOLS, "poppler not installed")
 class TestPdfLive(unittest.TestCase):
@@ -326,6 +418,13 @@ class TestPdfLive(unittest.TestCase):
 class TestVerbEndToEnd(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="cq-eisbn-"))
+        self.backup_dir = self.tmp / "backups"
+        self.backup_dir.mkdir()
+        patcher = mock.patch.dict(
+            os.environ, {"CQUARRY_PLUGIN_HOME": str(self.tmp / "plugin-home")}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.scratch = build_scratch(self.tmp / "scratch")
 
     def tearDown(self) -> None:
@@ -345,12 +444,15 @@ class TestVerbEndToEnd(unittest.TestCase):
         shutil.copy(source, target / f"Ebook.{fmt.lower()}")
 
     def _context(self, dry_run: bool) -> PluginContext:
-        return PluginContext(
+        ctx = PluginContext(
             plugin_name="extract_isbn",
             capabilities=("read", "write"),
             db_path=str(self.scratch),
             dry_run=dry_run,
+            backup_dir=None if dry_run else str(self.backup_dir),
         )
+        self.addCleanup(ctx.close)
+        return ctx
 
     def _manifest(self):
         return _load_manifest(PLUGIN_DIR / "cquarry-plugin.toml")
@@ -443,6 +545,56 @@ class TestVerbEndToEnd(unittest.TestCase):
         self.assertTrue(
             any("probe 'scan --ids 1' exited 0" in line for line in report.lines)
         )
+
+    def test_scan_trailing_flag_returns_usage_and_help_exits_zero(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = run_plugin_verb(
+                self._manifest(), self._context(True), ["scan", "--prefixes"]
+            )
+        self.assertEqual(code, 2)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = run_plugin_verb(
+                self._manifest(), self._context(True), ["scan", "--help"]
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("--prefixes", out.getvalue())
+
+    def test_scan_missing_file_and_deferred_detail_preservation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_epub = Path(tmp) / "empty.epub"
+            _make_epub(empty_epub, ["<html><p>no isbn at all</p></html>"])
+            self._install_format(1, "EPUB", empty_epub)
+            self._install_format(1, "MOBI", empty_epub)
+            # Book 2 has a catalogued EPUB whose file is missing on disk.
+            self._install_format(2, "EPUB", empty_epub)
+            ctx = self._context(True)
+            ctx.format_paths(2)["EPUB"].unlink()
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = run_plugin_verb(
+                    self._manifest(), self._context(True), ["scan", "--ids", "1,2"]
+                )
+        self.assertEqual(code, 0)
+        out = buf.getvalue()
+        self.assertIn("no isbn in the first", out)
+        self.assertIn("file missing on disk", out)
+
+    def test_scan_nonzero_apply_does_not_print_applied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "book.epub"
+            _make_epub(fixture, [f"<html><p>ISBN {GOOD_13}</p></html>"])
+            self._install_format(2, "EPUB", fixture)
+            ctx = self._context(False)
+            buf = io.StringIO()
+            with (
+                mock.patch.object(type(ctx.write), "apply", return_value=1),
+                contextlib.redirect_stdout(buf),
+            ):
+                code = run_plugin_verb(self._manifest(), ctx, ["scan", "--ids", "2"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("applied ", buf.getvalue())
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
 
 schema = 1
 name = "extract_isbn"
-version = "0.2.0"
+version = "0.2.1"
 api_version = 1
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -15,7 +15,7 @@ description = "Extract printed ISBNs from a book's own text and adopt them into 
 
 [requires]
 cquarry = ">=1.29.2"       # verified against the current engine release
-calibrequarry = ">=3.94.1" # the WriteGate label-pair fix
+calibrequarry = ">=3.98.1" # WriteGate.apply mandatory backup_dir rail
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"

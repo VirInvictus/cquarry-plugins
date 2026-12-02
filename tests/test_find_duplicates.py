@@ -11,11 +11,14 @@ harness against scratch libraries seeded with duplicate-shaped books.
 import contextlib
 import importlib.util
 import io
+import json
+import os
 import shutil
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGIN_DIR = REPO / "find_duplicates"
@@ -92,6 +95,11 @@ class TestMatcherLadder(unittest.TestCase):
         tokens = list(plugin._get_author_tokens("Ursula von der Leyen"))
         self.assertNotIn("von", tokens)
 
+    def test_single_token_author_soundex_respects_length(self) -> None:
+        ahash, rev = plugin.soundex_authors_match("Sanderson", length=8)
+        self.assertEqual(len(ahash), 8)
+        self.assertIsNone(rev)
+
 
 class TestGrouping(unittest.TestCase):
     def test_subset_groups_removed(self) -> None:
@@ -166,6 +174,11 @@ def _seed_library(db_path, books):
 class TestVerbs(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="cq-fdup-"))
+        patcher = mock.patch.dict(
+            os.environ, {"CQUARRY_PLUGIN_HOME": str(self.tmp / "plugin-home")}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.scratch = build_scratch(self.tmp / "lib")
         self._clean_scratch()
 
@@ -180,12 +193,14 @@ class TestVerbs(unittest.TestCase):
         conn.close()
 
     def _context(self) -> PluginContext:
-        return PluginContext(
+        ctx = PluginContext(
             plugin_name="find_duplicates",
             capabilities=("read",),
             db_path=str(self.scratch),
             dry_run=True,
         )
+        self.addCleanup(ctx.close)
+        return ctx
 
     def _manifest(self):
         return _load_manifest(PLUGIN_DIR / "cquarry-plugin.toml")
@@ -341,6 +356,128 @@ class TestVerbs(unittest.TestCase):
         self.assertIn("library_path", payload)
         self.assertIn("timestamp", payload)
         self.assertIn("entangled_groups_for_book", payload)
+        self.assertEqual(payload["library_uuid"], self._context().db.get_library_uuid())
+
+    def test_type_isbn_alias_matches_identifier(self) -> None:
+        self._seed(
+            [
+                ("Book One", ["Author A"], "9780140445688"),
+                ("Book Two", ["Author B"], "9780140445688"),
+            ]
+        )
+        code, out = self._search(["search", "--type", "isbn"])
+        self.assertEqual(code, 0)
+        self.assertIn("group 1 (2 book(s))", out)
+
+    def test_binary_search_keeps_config_clean_and_scopes_cache_per_library(
+        self,
+    ) -> None:
+        self._seed([("Book One", ["Author A"], None), ("Book Two", ["Author B"], None)])
+        payload = b"library-one-payload" * 50
+        conn = sqlite3.connect(self.scratch)
+        ids = [
+            r[0] for r in conn.execute("SELECT id FROM books ORDER BY id").fetchall()
+        ]
+        for bid in ids:
+            row = conn.execute("SELECT path FROM books WHERE id = ?", (bid,)).fetchone()
+            conn.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, 'EPUB', ?, 'E')",
+                (bid, len(payload)),
+            )
+            d = self.scratch.parent / row[0]
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "E.epub").write_bytes(payload)
+        conn.commit()
+        conn.close()
+        code, _out = self._search(["search", "--type", "binary"])
+        self.assertEqual(code, 0)
+        cfg = self._context().load_config()
+        self.assertNotIn("shaCache", cfg)
+        cache_path = self._context().config_path().parent / "sha_cache.json"
+        cache_data = json.loads(cache_path.read_text(encoding="utf-8"))
+        self.assertIn(str(self.scratch.resolve()), cache_data)
+
+    def test_exempt_remove_author_when_book_exemptions_exist(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_plugin_verb(
+                self._manifest(), self._context(), ["exempt", "--books", "1,2"]
+            )
+            run_plugin_verb(
+                self._manifest(),
+                self._context(),
+                ["exempt", "--authors", "Alice,Bob"],
+            )
+            code = run_plugin_verb(
+                self._manifest(),
+                self._context(),
+                ["exempt", "--remove", "0", "--kind", "author"],
+            )
+        self.assertEqual(code, 0)
+        lib_cfg = self._context().load_config()["libraries"][
+            str(self.scratch.resolve())
+        ]
+        self.assertEqual(lib_cfg["bookExemptions"], [[1, 2]])
+        self.assertEqual(lib_cfg["authorExemptions"], [])
+
+    def test_cross_library_skips_local_scan_respects_options_and_json(self) -> None:
+        self._seed(
+            [
+                ("Shared Title", ["Author Local"], "9780140445688"),
+                ("Other Book", ["Someone"], "9780195019193"),
+            ]
+        )
+        other = build_scratch(self.tmp / "other2")
+        conn = sqlite3.connect(other)
+        for tbl in ("books_authors_link", "books", "authors", "identifiers", "data"):
+            conn.execute(f"DELETE FROM {tbl}")
+        conn.commit()
+        conn.close()
+        _seed_library(
+            other, [("Shared Title", ["Different Target Author"], "9780140445688")]
+        )
+        # --author-match ignore works in cross-library titleauthor mode
+        code, out = self._search(
+            [
+                "search",
+                "--against",
+                str(other),
+                "--title-match",
+                "similar",
+                "--author-match",
+                "ignore",
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload["count"], 1)
+        # identifier mode uses O(N+M) lookup and honors --format json
+        code, out = self._search(
+            [
+                "search",
+                "--type",
+                "identifier",
+                "--against",
+                str(other),
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(code, 0)
+        id_payload = json.loads(out)
+        self.assertEqual(id_payload["count"], 1)
+        # binary cross-library skips running local BinaryCompareAlgorithm.run
+        with mock.patch.object(
+            plugin.BinaryCompareAlgorithm,
+            "run",
+            side_effect=AssertionError("local scan should not run for --against"),
+        ):
+            code, out = self._search(
+                ["search", "--type", "binary", "--against", str(other)]
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("cross-library:", out)
 
     def test_cross_library_reports_matches(self) -> None:
         self._seed([("The Same Book", ["Same Author"], "9780140445688")])
