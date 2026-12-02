@@ -38,9 +38,10 @@ Implemented (Phase 3 complete, updated in v0.6.0). Verbs:
   (alias `fix_author_ascii`), `fix_author_sort`, `fix_title_sort`,
   `check_fix_book_size`, `fix_mobi_asin` (atomic stdlib EXTH 113/504/501
   updater plus stored-size refresh), `fix_normalize_fields` (NFC normalization
-  across writable fields; `title` and custom text columns report as deferred
-  until host `PlanGate` exposes setters), and `check_fix_book_paths` (path
-  drift check; apply requires host `PlanGate.plan_update_path`).
+  across writable fields, including `title` and text custom columns on
+  `calibrequarry >= 3.101.0` and reporting them as deferred on older `3.98.1`
+  hosts), and `check_fix_book_paths` (path drift check; apply requires host
+  `PlanGate.plan_update_path`).
   `fix_normalize_notes` stays deferred awaiting a host notes writer;
   `cleanup_opf_files` stays declined per upstream's warning.
 - `search-epub --pattern REGEX [--scope html,plaintext,css,opf,ncx,zip] [--ignore-case|--case-sensitive] [--all-matches] [--exclude-matches] [--ids ID,... | --search QUERY] [--format text|json]`:

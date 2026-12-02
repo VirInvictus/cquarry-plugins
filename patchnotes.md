@@ -32,10 +32,11 @@ Released 2026-12-02. Resolves issue #6 and the in-repo items of issue #5
     BOOKMOBI EXTH 113/504/501 writer in `quality_check/mobi_exth.py` with
     PalmDB record-offset shifting, rollback on apply failure, and stored-size
     refresh), `fix_normalize_fields` (Unicode NFC normalization over writable
-    fields, reporting non-NFC `title` and custom text columns as deferred until
-    host `PlanGate` exposes setters), and `check_fix_book_paths` (Calibre path
-    drift detection, wired to `PlanGate.plan_update_path` when exposed and
-    refusing to bypass `WriteGate` otherwise).
+    fields, normalizing `title` and text custom columns on hosts exposing
+    `plan_set_title`/`plan_set_column` as in `calibrequarry >= 3.101.0` and
+    reporting them as deferred on `3.98.1` hosts), and `check_fix_book_paths`
+    (Calibre path drift detection, wired to `PlanGate.plan_update_path` when
+    exposed and refusing to bypass `WriteGate` otherwise).
   - Accepted crosswalk aliases `fix_author_initials` and `fix_author_ascii`,
     applied first-author polarity in `fix_swap_author_names`, and added
     `--search` targeting across `fix` and `search-epub`.

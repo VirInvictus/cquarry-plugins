@@ -1132,8 +1132,14 @@ class TestFixAndSearch(PluginTestCase):
         self.assertEqual(code_a, 0)
         payload = json.loads(out_a)
         self.assertTrue(payload["applied"])
-        self.assertTrue(any("plan_set_title" in d for d in payload["deferred"]))
+        nfc_title = unicodedata.normalize("NFC", nfd_title)
+        has_title_setter = callable(
+            getattr(self._context(False).plan, "plan_set_title", None)
+        )
         with db_connect(self.scratch) as conn:
+            got_title = conn.execute(
+                "SELECT title FROM books WHERE id = ?", (bid,)
+            ).fetchone()[0]
             got_author = conn.execute(
                 "SELECT a.name FROM books_authors_link bl JOIN authors a ON a.id = bl.author WHERE bl.book = ?",
                 (bid,),
@@ -1149,6 +1155,11 @@ class TestFixAndSearch(PluginTestCase):
             got_comment = conn.execute(
                 "SELECT text FROM comments WHERE book = ?", (bid,)
             ).fetchone()[0]
+        if has_title_setter:
+            self.assertEqual(got_title, nfc_title)
+            self.assertEqual(payload["deferred"], [])
+        else:
+            self.assertTrue(any("plan_set_title" in d for d in payload["deferred"]))
         self.assertEqual(got_author, nfc_author)
         self.assertEqual(got_pub, nfc_pub)
         self.assertEqual(got_tag, nfc_tag)

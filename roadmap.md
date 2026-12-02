@@ -39,15 +39,16 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
 ## Deferred & next lanes
 
-- [ ] **Host `api_version = 4` seams (coordinated with CalibreQuarry & cquarry)**:
-  - `PluginContext.cache_dir()`, `library_key()` (UUID-first), `open_output()`,
-    `delete_files="trash"` on `plan_remove_book`, and optional `context.progress()`.
-  - `PlanGate` setters needed to complete full in-repo parity without bypassing
-    `WriteGate`: `plan_set_title`, `plan_set_column`, `plan_update_path`, plus
-    `quiet=True` propagation on `PlanGate` action builders.
-  - `.calnotes/notes.db` write seam to unblock `quality_check`'s deferred
-    `fix_normalize_notes` verb (`cquarry 1.31.0` added read-only
-    `get_entity_notes()`).
+- [ ] **Adopt host `api_version = 4` (`calibrequarry >= 3.101.0`) and remaining host seams**:
+  - Migrate plugin storage/UX to `CalibreQuarry 3.101.0`'s shipped `api_version = 4`
+    seams (`PluginContext.cache_dir()`, UUID-first `library_key()`,
+    `open_output()`, `delete_files="trash"` on `plan_remove_book`, and
+    `context.progress()` / `context.page()`) and pin `calibrequarry >= 3.101.0`.
+  - Remaining host/engine seams needed to complete full parity without bypassing
+    `WriteGate`: `PlanGate.plan_update_path` (for `check_fix_book_paths --apply`),
+    `quiet=True` propagation on `PlanGate` action builders, and a `.calnotes/notes.db`
+    write seam to unblock `quality_check`'s `fix_normalize_notes` (`cquarry 1.31.0`
+    added read-only `get_entity_notes()`).
 - [ ] **Next CLI-native `kiwidude68` upstream ports** (gated on
       `docs/crosswalk.md` enumeration first): `count_pages`, `modify_epub`,
       and `manage_series`.
