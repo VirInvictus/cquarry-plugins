@@ -18,7 +18,6 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
-PLUGIN_DIRS = ("extract_isbn", "find_duplicates", "quality_check")
 
 try:
     from cquarry_cli.plugins.gates import PluginContext
@@ -94,10 +93,8 @@ def find_syntax_warnings(root: Path = REPO) -> list[tuple[Path, str]]:
     """Compile every Python source under the plugin and test directories and
     return any SyntaxWarning messages encountered."""
     found: list[tuple[Path, str]] = []
-    for folder in (*PLUGIN_DIRS, "tests"):
-        base = root / folder
-        if not base.is_dir():
-            continue
+    bases = [manifest.parent for manifest in root.glob("*/cquarry-plugin.toml")]
+    for base in (*sorted(bases), root / "tests"):
         for py_file in sorted(base.rglob("*.py")):
             source = py_file.read_text(encoding="utf-8")
             with warnings.catch_warnings(record=True) as caught:

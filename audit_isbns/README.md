@@ -1,0 +1,13 @@
+# audit_isbns
+
+Compare stored ISBNs with the ISBNs printed in the books.
+
+```text
+cquarry plugin run --library METADATA_DB audit_isbns scan [--id IDS] [--tag PREFIXES] [--sample N] [--seed N] [--limit N] [--max-printed N] [--format text|tsv|json] [--json PATH] [--quiet]
+```
+
+Poppler and DjVuLibre tools are optional for PDF and DjVu. Exit 1 indicates a finding or unreadable book. The optional JSON report must be outside the library.
+
+This original GPL-3.0-only plugin was adapted from
+[CalibreQuarry 3.102.0's audit_isbns.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/audit_isbns.py).
+The source is MIT-licensed. See [LICENSE.source](LICENSE.source).

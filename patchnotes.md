@@ -1,5 +1,22 @@
 # Patchnotes
 
+## v0.8.0
+
+Released 2026-12-03. Ships the read-only curation tools from issue #1.
+
+- Install `content_duplicates`, `audit_isbns`, `audit_cover_aspect`,
+  `audit_truncation`, `conversion_overrides`, `comments_census`, and
+  `spot_check` directly through CalibreQuarry. Each uses the host's
+  read-only library context and declares its original-script provenance.
+- Content duplicate scanning retains the compact fingerprint pass and
+  candidate-only text re-extraction. A bulk format lookup selects the
+  largest supported file available on disk for each book.
+- ISBN and comments JSON reports and Spot Check review files use guarded
+  output. Spot Check still supports sampling, review bundles, verdict
+  recording with ID reconciliation, and a follow-up worklist.
+- CI now lints every plugin directory and validates manifests for both the
+  upstream ports and original tools.
+
 ## v0.7.0
 
 Released 2026-12-02. Resolves issues #7 and #9

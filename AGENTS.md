@@ -5,7 +5,8 @@ Per-project guidance. Overrides the global file where they conflict.
 ## What this is
 
 The GPL-3 plugins monorepo for the CalibreQuarry plugin system: 1:1 ports of
-kiwidude68's Quality Check, Extract ISBN, and Find Duplicates. The host is
+kiwidude68's Quality Check, Extract ISBN, and Find Duplicates, plus original
+curation plugins adapted from the host's MIT scripts. The host is
 MIT (`~/.gitrepos/CalibreQuarry`, Phase 21 of its roadmap); the licensing
 compromise and the lane rules are recorded in that roadmap and in this repo's
 spec.md. **The import boundary is one-way: this repo's code may import the

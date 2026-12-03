@@ -1,7 +1,7 @@
 [project]
 name = "cquarry-plugins"
-version = "0.7.0"
-description = "GPL-3 plugins for the CalibreQuarry plugin system: 1:1 ports of kiwidude68's Quality Check, Extract ISBN, and Find Duplicates"
+version = "0.8.0"
+description = "GPL-3 plugins for CalibreQuarry, including original curation tools and kiwidude68 ports"
 requires-python = ">=3.14"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]

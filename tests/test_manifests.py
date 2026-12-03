@@ -10,7 +10,24 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PLUGIN_DIRS = ("extract_isbn", "find_duplicates", "quality_check")
+PORTS = ("extract_isbn", "find_duplicates", "quality_check")
+CURATION_PLUGINS = (
+    "audit_cover_aspect",
+    "audit_isbns",
+    "audit_truncation",
+    "comments_census",
+    "content_duplicates",
+    "conversion_overrides",
+    "spot_check",
+)
+PLUGIN_DIRS = sorted(
+    {
+        *PORTS,
+        *CURATION_PLUGINS,
+        *(path.parent.name for path in REPO.glob("*/cquarry-plugin.toml")),
+        *(path.parent.name for path in REPO.glob("*/plugin.py")),
+    }
+)
 CAPABILITIES = {"read", "write", "network"}
 DERIVATIONS = {"port", "clean-room", "original"}
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
@@ -19,6 +36,7 @@ ENTRY_RE = re.compile(
     r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$"
 )
 UPSTREAM_SOURCE = "https://github.com/kiwidude68/calibre_plugins"
+HOST_SOURCE = "https://github.com/VirInvictus/CalibreQuarry"
 
 
 def _load_manifest(plugin_dir: str) -> dict:
@@ -64,7 +82,7 @@ class TestManifestContract(unittest.TestCase):
             with self.subTest(plugin=plugin_dir):
                 caps = manifest["capabilities"]
                 self.assertIsInstance(caps, list)
-                self.assertTrue(caps, "a plugin declares at least one capability")
+                self.assertIn("read", caps, "read is the capability floor")
                 self.assertTrue(
                     set(caps).issubset(CAPABILITIES), f"unknown capability: {caps}"
                 )
@@ -90,17 +108,23 @@ class TestManifestContract(unittest.TestCase):
             manifest = _load_manifest(plugin_dir)
             with self.subTest(plugin=plugin_dir):
                 upstream = manifest["upstream"]
-                self.assertEqual(upstream["source"], UPSTREAM_SOURCE)
-                self.assertEqual(upstream["plugin"], plugin_dir)
                 self.assertRegex(upstream["version"], VERSION_RE)
-                self.assertEqual(upstream["license"], "GPL-3.0")
                 self.assertIn(upstream["derivation"], DERIVATIONS)
+                if upstream["derivation"] == "original":
+                    self.assertEqual(upstream["source"], HOST_SOURCE)
+                    self.assertRegex(upstream["plugin"], r"^scripts/\w+\.py$")
+                    self.assertEqual(upstream["license"], "MIT")
+                    self.assertTrue((REPO / plugin_dir / "LICENSE.source").is_file())
+                else:
+                    self.assertEqual(upstream["source"], UPSTREAM_SOURCE)
+                    self.assertEqual(upstream["plugin"], plugin_dir)
+                    self.assertEqual(upstream["license"], "GPL-3.0")
 
     def test_every_plugin_has_a_provenance_readme(self) -> None:
         for plugin_dir in PLUGIN_DIRS:
             readme = (REPO / plugin_dir / "README.md").read_text(encoding="utf-8")
             with self.subTest(plugin=plugin_dir):
-                self.assertIn(UPSTREAM_SOURCE, readme)
+                self.assertIn(_load_manifest(plugin_dir)["upstream"]["source"], readme)
                 self.assertIn("GPL-3", readme)
 
     def test_all_python_sources_free_of_syntax_warnings(self) -> None:

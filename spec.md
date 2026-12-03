@@ -11,7 +11,9 @@ each reproduces its upstream plugin's functional contract exactly, with GUI
 idioms mapped to named CLI twins. The CalibreQuarry host is MIT and lives in a
 separate repository; the import boundary is one-way (plugins depend on the
 host API; the host never imports from this repository), so the MIT license of
-the host and the GPL-3 license of these plugins coexist cleanly.
+the host and the GPL-3 license of these plugins coexist cleanly. Original
+curation plugins adapt author-owned CalibreQuarry scripts and use the same
+manifest and host gates.
 
 ## Semantics
 
@@ -24,11 +26,12 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `schema` | Manifest schema version; the host refuses values it does not know, fail-closed. |
 | `name` | Plugin name; must equal the directory name. Unique across a source. |
 | `version` | The plugin's own SemVer, independent of this repository's VERSION. |
-| `api_version` | The host plugin-API contract the plugin targets (integer). All three ports target 4. |
+| `api_version` | The host plugin-API contract the plugin targets (integer). The plugins in this source target 4. |
 | `license` | SPDX expression; `GPL-3.0-only` for every plugin in this repo. |
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
 | `entry` | `module:function` registration hook the host imports and calls. |
 | `description` | One human line. |
+| `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. |
 
 ### The version floors (fail-closed)
 
@@ -58,7 +61,10 @@ patterns live in the per-plugin cache directory.
 Report files use the host's guarded output API. The pager is opt-in for text
 written to stdout. Interactive progress stays out of JSON reports.
 Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
-requires the host's usual apply and backup rails.
+requires the host's usual apply and backup rails. The original read-only
+curation tools acquire their library data from the host context. Their
+explicitly requested reports and Spot Check ledger writes use guarded paths
+outside the library.
 
 ### Source discovery
 
@@ -73,7 +79,9 @@ Every plugin derived from upstream carries, in its README: the upstream
 repository and plugin folder, the upstream version this port tracks, the
 upstream license, and the derivation class (`port` for code derived from
 upstream GPL-3, `clean-room` for reimplementations, `original` for
-new plugins). The repository's LICENSE is GPL-3.0-only and covers every
+new plugins). When an original plugin adapts a CalibreQuarry script, the
+manifest identifies the MIT source and the plugin carries its license notice.
+The repository's LICENSE is GPL-3.0-only and covers every
 plugin; no GPL code enters the MIT host repositories, ever.
 
 ### Versions

@@ -1,0 +1,13 @@
+# audit_cover_aspect
+
+Flag covers with unusual width-to-height ratios.
+
+```text
+cquarry plugin run --library METADATA_DB audit_cover_aspect scan [--search EXPR | --ids IDS] [--low RATIO] [--high RATIO] [--quiet] [--format text|json]
+```
+
+Exit 1 indicates a cover outside the ratio bands. Missing or unreadable covers are skipped.
+
+This original GPL-3.0-only plugin was adapted from
+[CalibreQuarry 3.102.0's audit_cover_aspect.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/audit_cover_aspect.py).
+The source is MIT-licensed. See [LICENSE.source](LICENSE.source).

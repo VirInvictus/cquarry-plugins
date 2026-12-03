@@ -1,0 +1,22 @@
+schema = 1
+name = "spot_check"
+version = "0.1.0"
+api_version = 4
+license = "GPL-3.0-only"
+capabilities = ["read"]
+entry = "plugin:register"
+description = "Sample catalogued books for metadata and file-integrity defects."
+
+[requires]
+cquarry = ">=1.32.0"
+calibrequarry = ">=3.101.0"
+
+[upstream]
+source = "https://github.com/VirInvictus/CalibreQuarry"
+plugin = "scripts/spot_check.py"
+version = "3.102.0"
+license = "MIT"
+derivation = "original"
+
+[verify]
+probes = ["scan --worklist"]

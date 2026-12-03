@@ -1,0 +1,22 @@
+schema = 1
+name = "audit_isbns"
+version = "0.1.0"
+api_version = 4
+license = "GPL-3.0-only"
+capabilities = ["read"]
+entry = "plugin:register"
+description = "Compare stored ISBNs with the ISBNs printed in the books."
+
+[requires]
+cquarry = ">=1.32.0"
+calibrequarry = ">=3.101.0"
+
+[upstream]
+source = "https://github.com/VirInvictus/CalibreQuarry"
+plugin = "scripts/audit_isbns.py"
+version = "3.102.0"
+license = "MIT"
+derivation = "original"
+
+[verify]
+probes = ["scan --id 1"]

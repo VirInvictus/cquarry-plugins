@@ -1,8 +1,7 @@
 # cquarry-plugins
 
 GPL-3 plugins for the [CalibreQuarry](https://github.com/VirInvictus/CalibreQuarry)
-plugin system. This repository holds the proof-of-concept ports that prove the
-system: **extract_isbn**, **find_duplicates**, and **quality_check**, each a 1:1
+plugin system. The original three ports are **extract_isbn**, **find_duplicates**, and **quality_check**, each a 1:1
 port of the same-named plugin from
 [kiwidude68/calibre_plugins](https://github.com/kiwidude68/calibre_plugins)
 (Grant Drake's calibre plugin collection, GPL-3).
@@ -10,8 +9,9 @@ port of the same-named plugin from
 ## The licensing shape
 
 CalibreQuarry (the host) is MIT and never imports a byte of this repository.
-These plugins are GPL-3, derived from upstream GPL-3 code with attribution
-carried per plugin (see each plugin's README). The import boundary is one-way:
+The plugins are GPL-3, with upstream attribution carried in each plugin’s
+README. The original curation tools are adapted from author-owned MIT scripts
+and include their source license notices. The import boundary is one-way:
 plugins depend on the host's plugin API; the host depends on nothing here.
 
 ## Status
@@ -38,6 +38,18 @@ pure stdlib with zero third-party dependencies:
   atomic stdlib MOBI EXTH ASIN/EBOK repair, NFC field normalization, and book
   path drift checks).
 
+### Read-only curation tools
+
+| Plugin | What it reports |
+|---|---|
+| [`content_duplicates`](content_duplicates/) | Near-duplicate books and omnibus overlaps from body text |
+| [`audit_isbns`](audit_isbns/) | Stored ISBN disagreements with the number printed in a book |
+| [`audit_cover_aspect`](audit_cover_aspect/) | Unusually narrow or wide cover images |
+| [`audit_truncation`](audit_truncation/) | PDF page-count disagreements and stale Count Pages rows |
+| [`conversion_overrides`](conversion_overrides/) | Books with manual conversion recipes |
+| [`comments_census`](comments_census/) | Mechanical description defects and exact duplicate bodies |
+| [`spot_check`](spot_check/) | Sampled metadata and file defects, with review bundles and a verdict ledger |
+
 Each plugin directory carries a `cquarry-plugin.toml` declaring its
 capabilities, `api_version = 4`, and minimum supported `cquarry` and
 `calibrequarry` versions.
@@ -48,14 +60,21 @@ capabilities, `api_version = 4`, and minimum supported `cquarry` and
 cquarry plugin add https://github.com/VirInvictus/cquarry-plugins
 ```
 
-The host classifies this repository by discovery (three manifests, one per
-plugin directory, so a multi-plugin source), reports what it found, and gates
+The host discovers one manifest per plugin directory, reports what it found, and gates
 the write-capable plugins behind its verify-and-approve harness. Write verbs
 default to dry-run; passing `--apply` with `--backup-dir` writes through the
 host's WriteGate behind the closed-Calibre guard and mandatory out-of-tree
 backup rail. Use `cquarry plugin verify NAME` to re-verify and approve a
 specific plugin. Hosts older than 3.101.0 must upgrade before installing or
 updating to these plugin versions.
+
+For a single read-only curation tool, register the source and install it by name:
+
+```
+cquarry plugin add https://github.com/VirInvictus/cquarry-plugins --no-install
+cquarry plugin install comments_census
+cquarry plugin run --library /path/to/metadata.db comments_census scan --quiet
+```
 
 ISBN scans, duplicate searches, and Quality Check reports support
 `--output PATH` or `--page` for interactive text.
@@ -77,5 +96,5 @@ the lock) before running plugins or `--against` cross-library scans.
 
 ## License
 
-GPL-3.0-only; see [LICENSE](LICENSE). Upstream attribution per plugin in each
-plugin's README.
+GPL-3.0-only. See [LICENSE](LICENSE) and each plugin’s README for its source
+attribution.
