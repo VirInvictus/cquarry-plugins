@@ -1,0 +1,22 @@
+schema = 1
+name = "library_codes"
+version = "0.1.0"
+api_version = 4
+license = "GPL-3.0-only"
+capabilities = ["read", "write", "network"]
+entry = "plugin:register"
+description = "Look up Library of Congress classifications and optionally store LCC or DDC."
+
+[requires]
+cquarry = ">=1.33.0"
+calibrequarry = ">=3.103.0"
+
+[upstream]
+source = "https://github.com/VirInvictus/CalibreQuarry"
+plugin = "scripts/fetch_library_codes.py"
+version = "3.102.0"
+license = "MIT"
+derivation = "original"
+
+[verify]
+probes = ["scan --id 999999"]

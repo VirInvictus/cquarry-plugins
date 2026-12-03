@@ -1,5 +1,20 @@
 # Patchnotes
 
+## v0.9.0
+
+Released 2026-12-03. Completes the optional script migration in issue #1.
+
+- `library_codes` looks up Library of Congress and Dewey classifications
+  through the logged network gate. Review the dry run and apply through
+  the normal approval and backup checks. Responses and per-library misses
+  worklists live in the plugin cache by default.
+- `compress_pdf` inspects PDFs, previews verified Ghostscript compression,
+  and replaces catalogued PDFs through the WriteGate. Library applies
+  preserve the first `ORIGINAL_PDF` and synchronize stored format and
+  matching page-cache sizes. Out-of-tree exports leave the source alone.
+- Both plugins require CalibreQuarry 3.103.0 and cquarry 1.33.0. Existing
+  plugin manifests keep their previous floors.
+
 ## v0.8.0
 
 Released 2026-12-03. Ships the read-only curation tools from issue #1.

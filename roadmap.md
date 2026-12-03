@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.8.0.
+What is done, what is next. Updated as of v0.9.0.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.8.0)
+## Completed phases (v0.1.0 - v0.9.0)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -46,6 +46,10 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       plugins for content duplicates, printed ISBN audits, cover aspect,
       PDF truncation, conversion overrides, comments, and spot checks.
 
+- [x] **Write-capable curation tools (v0.9.0, issue #1)**: Library Codes uses
+      the logged network and identifier gates. Compress PDF uses verified
+      format replacement with a recoverable original and synchronized sizes.
+
 ## Deferred & next lanes
 
 - [ ] **Remaining host/engine seams**: `PlanGate.plan_update_path` (for
@@ -55,5 +59,3 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 - [ ] **Next CLI-native `kiwidude68` upstream ports** (gated on
       `docs/crosswalk.md` enumeration first): `count_pages`, `modify_epub`,
       and `manage_series` (parked in #8 pending the crosswalk and host write seams).
-- [ ] **Remaining curation scripts (issue #1)**: Library Codes and Compress
-      PDF, using the host network and write gates.

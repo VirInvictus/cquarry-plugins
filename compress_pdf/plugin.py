@@ -1,0 +1,423 @@
+"""Inspect or compress PDF formats with Ghostscript."""
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+
+from vir_tui import core as ui
+
+# Ghostscript pdfwrite quality presets:
+#   screen   72 dpi  smallest, low quality (web preview)
+#   ebook    150 dpi sweet spot for screen reading
+#   printer  300 dpi laser printer quality
+#   prepress 300 dpi commercial print quality
+PRESETS = ("screen", "ebook", "printer", "prepress")
+
+# Seconds a structural probe (pdfinfo / pdfdetach / pdfimages) gets before it is
+# treated as unreadable. Ghostscript itself is deliberately NOT bounded: a
+# legitimate 1 GB sourcebook takes many minutes, and killing that mid-convert is
+# the wrong answer. Only the cheap inspection reads are capped, so one damaged
+# file cannot wedge a whole --inspect sweep.
+PROBE_TIMEOUT = 120
+
+
+def fmt_size(n: int) -> str:
+    if n >= 1 << 30:
+        return f"{n / (1 << 30):.2f} GB"
+    if n >= 1 << 20:
+        return f"{n / (1 << 20):.1f} MB"
+    return f"{n / 1024:.1f} KB"
+
+
+def page_count(path: Path) -> int | None:
+    """Return PDF page count via pdfinfo if available; else None (skip the check)."""
+    pdfinfo = shutil.which("pdfinfo")
+    if not pdfinfo:
+        return None
+    try:
+        out = subprocess.check_output(
+            [pdfinfo, str(path)],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+            timeout=PROBE_TIMEOUT,
+        )
+    except subprocess.CalledProcessError, subprocess.TimeoutExpired:
+        return None
+    for line in out.splitlines():
+        if line.startswith("Pages:"):
+            return int(line.split(":", 1)[1].strip())
+    return None
+
+
+def pdf_features(path: Path) -> dict:
+    """Inspect a PDF's structural features via pdfinfo / pdfimages / pdfdetach.
+    Returns a dict; values are None when the underlying tool isn't available or
+    the field is absent. Never raises."""
+    f: dict = {
+        "size": path.stat().st_size,
+        "pages": None,
+        "optimized": None,
+        "form": None,  # 'AcroForm', 'XFA', or 'none'
+        "javascript": None,  # True / False
+        "attachments": 0,
+        "avg_dpi": None,
+        "image_count": 0,
+        "tagged": None,
+    }
+    pdfinfo = shutil.which("pdfinfo")
+    if pdfinfo:
+        try:
+            out = subprocess.check_output(
+                [pdfinfo, str(path)],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                errors="replace",
+                timeout=PROBE_TIMEOUT,
+            )
+            for line in out.splitlines():
+                if ":" not in line:
+                    continue
+                k, v = (s.strip() for s in line.split(":", 1))
+                if k == "Pages":
+                    f["pages"] = int(v)
+                elif k == "Optimized":
+                    f["optimized"] = v.lower() == "yes"
+                elif k == "Form":
+                    f["form"] = v
+                elif k == "JavaScript":
+                    f["javascript"] = v.lower() == "yes"
+                elif k == "Tagged":
+                    f["tagged"] = v.lower() == "yes"
+        except subprocess.CalledProcessError, subprocess.TimeoutExpired:
+            pass
+
+    pdfdetach = shutil.which("pdfdetach")
+    if pdfdetach:
+        try:
+            out = subprocess.check_output(
+                [pdfdetach, "-list", str(path)],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                errors="replace",
+                timeout=PROBE_TIMEOUT,
+            )
+            # Count entries; pdfdetach prefixes "0 embedded files" or a numbered list
+            for line in out.splitlines():
+                s = line.strip()
+                if not s:
+                    continue
+                if s.split()[0].isdigit() and "embedded files" in s:
+                    f["attachments"] = int(s.split()[0])
+                    break
+        except subprocess.CalledProcessError, subprocess.TimeoutExpired:
+            pass
+
+    pdfimages = shutil.which("pdfimages")
+    if pdfimages:
+        try:
+            out = subprocess.check_output(
+                [pdfimages, "-list", str(path)],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                errors="replace",
+                timeout=PROBE_TIMEOUT,
+            )
+            dpis: list[int] = []
+            for line in out.splitlines()[2:]:  # skip 2 header lines
+                cols = line.split()
+                if len(cols) < 14:
+                    continue
+                # x-ppi at column 12 (0-indexed) in poppler-utils
+                try:
+                    x_ppi = int(cols[12])
+                    if x_ppi > 0:
+                        dpis.append(x_ppi)
+                except ValueError, IndexError:
+                    continue
+            f["image_count"] = len(dpis)
+            if dpis:
+                f["avg_dpi"] = sum(dpis) // len(dpis)
+        except subprocess.CalledProcessError, subprocess.TimeoutExpired:
+            pass
+
+    return f
+
+
+def recommend(features: dict) -> tuple[str, str]:
+    """Return (verdict, rationale) based on the feature report.
+    verdict in: 'ebook', 'printer', 'skip-small', 'skip-optimized',
+                'skip-already-low-dpi', 'manual'."""
+    size_mb = features["size"] / (1 << 20)
+    if size_mb < 50:
+        return "skip-small", f"only {size_mb:.0f} MB, not worth the round-trip"
+
+    form = (features["form"] or "").lower()
+    has_form = form not in ("", "none")
+    has_js = bool(features["javascript"])
+    has_attachments = features["attachments"] > 0
+    optimized = features["optimized"]
+    dpi = features["avg_dpi"]
+
+    risks: list[str] = []
+    if has_form:
+        risks.append(f"form fields ({features['form']}) flatten on compression")
+    if has_js:
+        risks.append("JavaScript actions drop on compression")
+    if has_attachments:
+        risks.append(f"{features['attachments']} embedded file(s) may drop")
+
+    if dpi is None:
+        return (
+            "manual",
+            "no raster images detected; inspect manually before compressing",
+        )
+
+    if optimized is True and size_mb < 200 and dpi <= 200:
+        return "skip-optimized", "already optimized at moderate DPI; little to gain"
+
+    if dpi < 150:
+        return (
+            "skip-already-low-dpi",
+            f"avg image DPI is {dpi}; already at /ebook level",
+        )
+
+    if risks:
+        # Form/JS/attachments make /printer safer (still big savings, less aggressive)
+        rationale = "; ".join(risks) + "; use /printer to keep more headroom"
+        return "printer", rationale
+
+    if dpi >= 250:
+        est = int(100 * (1 - (150 / dpi) ** 2))
+        return "ebook", f"avg image DPI {dpi}; /ebook should shrink raster ~{est}%"
+    return "printer", f"avg image DPI {dpi}; modest savings with /printer is safer"
+
+
+def inspect_one(path: Path, brief: bool = False) -> dict:
+    f = pdf_features(path)
+    verdict, why = recommend(f)
+    f["verdict"] = verdict
+    f["rationale"] = why
+    if not brief:
+        ui.tqdm.write(f"{ui.BOLD}{path}{ui.RESET}")
+        ui.tqdm.write(f"  size:           {fmt_size(f['size'])}")
+        ui.tqdm.write(f"  pages:          {f['pages']}")
+        ui.tqdm.write(f"  optimized:      {f['optimized']}")
+        ui.tqdm.write(f"  form:           {f['form']}")
+        ui.tqdm.write(f"  javascript:     {f['javascript']}")
+        ui.tqdm.write(f"  attachments:    {f['attachments']}")
+        ui.tqdm.write(
+            f"  images:         {f['image_count']}  (avg {f['avg_dpi']} DPI)"
+            if f["avg_dpi"]
+            else f"  images:         {f['image_count']}"
+        )
+        ui.tqdm.write(f"  verdict:        {verdict}")
+        ui.tqdm.write(f"  rationale:      {why}")
+        ui.tqdm.write()
+    return f
+
+
+def inspect_path(target: Path, min_size_mb: int) -> None:
+    """Inspect a single PDF or every PDF in a directory tree above the size threshold."""
+    if target.is_file():
+        inspect_one(target)
+        return
+    min_bytes = min_size_mb * (1 << 20)
+    pdfs: list[tuple[int, Path]] = []
+    for p in ui.tqdm(list(target.rglob("*.pdf")), desc=ui.info("Finding PDFs")):
+        try:
+            sz = p.stat().st_size
+        except OSError:
+            continue
+        if sz >= min_bytes:
+            pdfs.append((sz, p))
+    pdfs.sort(reverse=True)
+
+    ui.tqdm.write(
+        f"{ui.BOLD}Inspecting {len(pdfs)} PDF(s) over {min_size_mb} MB under {target}{ui.RESET}\n"
+    )
+    summary: dict[str, list[tuple[Path, dict]]] = {}
+    for _, p in ui.tqdm(pdfs, desc=ui.info("Inspecting PDFs")):
+        f = inspect_one(p, brief=False)
+        summary.setdefault(f["verdict"], []).append((p, f))
+
+    ui.tqdm.write(f"{ui.BOLD}=== Summary by verdict ==={ui.RESET}")
+    total_save_ebook = 0
+    total_save_printer = 0
+    for v in (
+        "ebook",
+        "printer",
+        "skip-already-low-dpi",
+        "skip-optimized",
+        "skip-small",
+        "manual",
+    ):
+        if v not in summary:
+            continue
+        ui.tqdm.write(f"\n[{v}] ({len(summary[v])} file(s))")
+        for p, f in summary[v]:
+            est_pct = 0
+            if v == "ebook" and f["avg_dpi"]:
+                est_pct = int(100 * (1 - (150 / f["avg_dpi"]) ** 2))
+                est_save = int(f["size"] * est_pct / 100 * 0.85)  # 85% raster heuristic
+                total_save_ebook += est_save
+            if v == "printer" and f["avg_dpi"]:
+                if f["avg_dpi"] > 300:
+                    est_pct = int(100 * (1 - (300 / f["avg_dpi"]) ** 2))
+                else:
+                    est_pct = 30
+                est_save = int(f["size"] * est_pct / 100 * 0.75)
+                total_save_printer += est_save
+            label = f"~{est_pct}% est" if est_pct else "..."
+            ui.tqdm.write(f"  {fmt_size(f['size']):>10}  {label:>10}  {p}")
+    if total_save_ebook or total_save_printer:
+        ui.tqdm.write()
+        if total_save_ebook:
+            ui.tqdm.write(
+                f"Estimated savings if /ebook on the 'ebook' bucket: ~{fmt_size(total_save_ebook)}"
+            )
+        if total_save_printer:
+            ui.tqdm.write(
+                f"Estimated savings if /printer on the 'printer' bucket: ~{fmt_size(total_save_printer)}"
+            )
+
+
+def inspect(context, argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="cquarry plugin run compress_pdf inspect", allow_abbrev=False
+    )
+    parser.add_argument("path", type=Path, nargs="?", default=context.library_dir)
+    parser.add_argument("--min-size-mb", type=int, default=50)
+    args = parser.parse_args(argv)
+    target = args.path.expanduser().resolve()
+    if not target.exists() or args.min_size_mb < 0:
+        parser.error(
+            "inspection needs an existing path and a nonnegative size threshold"
+        )
+    inspect_path(target, args.min_size_mb)
+    return 0
+
+
+def _export_file(candidate: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=destination.parent) as stage:
+        with candidate.open("rb") as source:
+            shutil.copyfileobj(source, stage)
+        stage.flush()
+        os.fsync(stage.fileno())
+        os.link(stage.name, destination)
+
+
+def compress(context, argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="cquarry plugin run compress_pdf compress", allow_abbrev=False
+    )
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--preset", choices=PRESETS, default="ebook")
+    parser.add_argument(
+        "--out-dir", type=Path, help="export a compressed copy outside the library"
+    )
+    args = parser.parse_args(argv)
+    try:
+        return _compress(context, args)
+    except OSError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+def _compress(context, args) -> int:
+    original = args.path.expanduser().resolve()
+    if not original.is_file() or original.suffix.lower() != ".pdf":
+        print(f"ERROR: expected a readable PDF: {original}", file=sys.stderr)
+        return 2
+    gs = shutil.which("gs")
+    if not gs:
+        print("ERROR: Ghostscript (gs) is required on PATH.", file=sys.stderr)
+        return 2
+
+    export = None
+    book_id = None
+    if args.out_dir:
+        export = (args.out_dir.expanduser() / original.name).resolve()
+        if export.is_relative_to(context.library_dir) or export.exists():
+            print(
+                f"ERROR: export requires an unused path outside the library: {export}",
+                file=sys.stderr,
+            )
+            return 2
+    elif not context.dry_run:
+        book_id = context.db.find_book_by_path(str(original))
+        if book_id is None or context.format_paths(book_id).get("PDF") != original:
+            print("ERROR: use --out-dir for an uncatalogued PDF.", file=sys.stderr)
+            return 2
+
+    original_size = original.stat().st_size
+    with original.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    original_pages = page_count(original)
+    if shutil.which("pdfinfo") and original_pages is None:
+        print("ERROR: pdfinfo could not verify the input PDF.", file=sys.stderr)
+        return 1
+
+    with TemporaryDirectory(prefix="cquarry-compress-") as tmp:
+        updated = Path(tmp) / "compressed.pdf"
+        result = subprocess.run(
+            [
+                gs,
+                "-sDEVICE=pdfwrite",
+                "-dCompatibilityLevel=1.4",
+                f"-dPDFSETTINGS=/{args.preset}",
+                "-dSAFER",
+                "-dNOPAUSE",
+                "-dQUIET",
+                "-dBATCH",
+                f"-sOutputFile={updated}",
+                str(original),
+            ],
+            check=False,
+        )
+        if result.returncode or not updated.is_file():
+            print("ERROR: Ghostscript failed to produce a PDF.", file=sys.stderr)
+            return 1
+        with updated.open("rb") as stream:
+            if stream.read(5) != b"%PDF-":
+                print(
+                    "ERROR: Ghostscript output did not have a PDF header.",
+                    file=sys.stderr,
+                )
+                return 1
+        size = updated.stat().st_size
+        if original_pages is not None and page_count(updated) != original_pages:
+            print(
+                "ERROR: the converted PDF did not preserve the page count.",
+                file=sys.stderr,
+            )
+            return 1
+        if size >= original_size:
+            print("No size reduction. Original preserved.")
+            return 1
+
+        print(f"{original.name}: {fmt_size(original_size)} → {fmt_size(size)}")
+        if context.dry_run:
+            print("Dry run. Use host --apply to write the result.")
+            return 0
+        if export is not None:
+            _export_file(updated, export)
+            print(f"Exported to {export}")
+            return 0
+
+        action = context.plan.plan_replace_format(
+            book_id, "PDF", updated, expected_digest=digest, preserve_original=True
+        )
+        return context.write.apply(
+            context.db_path, [action], backup_dir=context.backup_dir
+        )
+
+
+def register(context):
+    return {"compress": compress, "inspect": inspect}

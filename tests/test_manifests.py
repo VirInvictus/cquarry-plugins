@@ -19,6 +19,8 @@ CURATION_PLUGINS = (
     "content_duplicates",
     "conversion_overrides",
     "spot_check",
+    "library_codes",
+    "compress_pdf",
 )
 PLUGIN_DIRS = sorted(
     {

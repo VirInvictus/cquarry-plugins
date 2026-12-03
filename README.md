@@ -50,6 +50,15 @@ pure stdlib with zero third-party dependencies:
 | [`comments_census`](comments_census/) | Mechanical description defects and exact duplicate bodies |
 | [`spot_check`](spot_check/) | Sampled metadata and file defects, with review bundles and a verdict ledger |
 
+### Write-capable curation tools
+
+- [`library_codes`](library_codes/) looks up Library of Congress and Dewey
+  codes and can store them as book identifiers.
+- [`compress_pdf`](compress_pdf/) previews verified Ghostscript compression
+  and can replace a catalogued PDF or export an out-of-tree copy.
+
+These two tools require CalibreQuarry 3.103.0 and cquarry 1.33.0.
+
 Each plugin directory carries a `cquarry-plugin.toml` declaring its
 capabilities, `api_version = 4`, and minimum supported `cquarry` and
 `calibrequarry` versions.

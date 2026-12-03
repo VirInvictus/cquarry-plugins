@@ -1,0 +1,20 @@
+# library_codes
+
+Look up Library of Congress classifications and optionally store LCC or DDC.
+
+This original GPL-3.0-only plugin was adapted from
+[CalibreQuarry 3.102.0's fetch_library_codes.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/fetch_library_codes.py).
+The source is MIT-licensed. See [LICENSE.source](LICENSE.source).
+
+```text
+cquarry plugin run --library METADATA_DB library_codes scan --id 42 --all-codes
+cquarry plugin run --library METADATA_DB --apply --backup-dir BACKUPS library_codes scan --id 42 --all-codes
+```
+
+The default is a dry run. Queries use the host's logged network capability.
+Select books by repeatable `--id` or hierarchical `--tag`. The default requests
+LCC. Use `--write-ddc` or `--all-codes` to record Dewey from the same response.
+`--sru-fallback` tries a title fragment after a clean ISBN miss and labels a
+surname-matched result as work-level. `--refresh` bypasses cached lookups.
+`--cache`, `--no-cache`, and `--misses-file` control the report files. By
+default they use the plugin cache, with a separate misses worklist per library.

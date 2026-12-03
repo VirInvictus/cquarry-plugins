@@ -1,0 +1,22 @@
+schema = 1
+name = "compress_pdf"
+version = "0.1.0"
+api_version = 4
+license = "GPL-3.0-only"
+capabilities = ["read", "write"]
+entry = "plugin:register"
+description = "Compress and verify PDF formats with Ghostscript."
+
+[requires]
+cquarry = ">=1.33.0"
+calibrequarry = ">=3.103.0"
+
+[upstream]
+source = "https://github.com/VirInvictus/CalibreQuarry"
+plugin = "scripts/compress_pdf.py"
+version = "3.102.0"
+license = "MIT"
+derivation = "original"
+
+[verify]
+probes = ["inspect"]

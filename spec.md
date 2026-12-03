@@ -64,7 +64,12 @@ Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
 requires the host's usual apply and backup rails. The original read-only
 curation tools acquire their library data from the host context. Their
 explicitly requested reports and Spot Check ledger writes use guarded paths
-outside the library.
+outside the library. Library Codes uses the bounded network gate and plans
+identifier changes before apply. Compress PDF stages and verifies each
+replacement before handing it to the host. The host preserves the first
+original, synchronizes format and matching page-cache sizes, and refuses
+out-of-date plans. Export destinations must be new and outside the library.
+These two plugins require CalibreQuarry 3.103.0 and cquarry 1.33.0.
 
 ### Source discovery
 
