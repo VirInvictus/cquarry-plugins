@@ -1,5 +1,14 @@
 # Patchnotes
 
+## v0.11.0
+
+Released 2026-12-03. Ships Modify EPUB for issue #8.
+
+- Run Modify EPUB 1.8.14 operations over scratch copies using the installed
+  Calibre CLI. Select operations individually or from a JSON preset.
+- Validate the candidate archive, refuse stale plans on apply, and keep the
+  first `ORIGINAL_EPUB` through the host's guarded format replacement.
+
 ## v0.10.0
 
 Released 2026-12-03. Ships Count Pages for issue #8.

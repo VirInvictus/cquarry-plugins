@@ -1,0 +1,22 @@
+# Modify EPUB
+
+A GPL-3 port of kiwidude68's [Modify EPUB 1.8.14](https://github.com/kiwidude68/calibre_plugins/tree/e14a679/modify_epub).
+The transform engine runs through the existing Calibre executable on a
+scratch copy.
+
+```text
+cquarry plugin run --library METADATA_DB modify_epub modify --ids 21,22 --remove-calibre-bookmarks --remove-os-artifacts
+cquarry plugin run --library METADATA_DB --apply --backup-dir BACKUPS modify_epub modify --ids 21 --remove-unused-images
+```
+
+Select the operations as flags or load a JSON `--preset` mapping upstream
+option names such as `"remove_os_artifacts"` to booleans. Explicit flags
+override the preset. Use `--save-preset FILE` to save the selected options. Use `--extra-css` for the stylesheet, margin flags
+for conversion overrides, and `--output-profile` for cover/jacket rendering.
+The original EPUB stays in place during preview. Apply keeps the first
+`ORIGINAL_EPUB` by default. Use `--no-save-original` to opt out.
+
+For a standalone EPUB outside the library, use `--file INPUT` and optionally
+`--output NEW_FILE`. Applying without `--output` atomically replaces the
+standalone input. These edits can use `--cover IMAGE` for cover replacement.
+Metadata and jacket updates use catalogued books.

@@ -64,6 +64,9 @@ These two tools require CalibreQuarry 3.103.0 and cquarry 1.33.0.
 - [Count Pages](count_pages/) estimates or downloads page counts and
   reports word and readability metrics, with optional gated writes.
 
+- [Modify EPUB](modify_epub/) previews or applies the upstream transforms
+  and preserves the first original EPUB on apply by default.
+
 Each plugin directory carries a `cquarry-plugin.toml` declaring its
 capabilities, `api_version = 4`, and minimum supported `cquarry` and
 `calibrequarry` versions.

@@ -198,7 +198,7 @@ and word-breaking semantics.
 
 ## modify_epub 1.8.14 (upstream `modify_epub/`)
 
-Run the pinned transform engine under Calibre on a scratch copy. Only a
+Shipped in v0.11.0. Run the pinned transform engine under Calibre on a scratch copy. Only a
 verified candidate reaches the host's guarded format replacement. The option
 spelling follows `dialogs.py` and the order follows `modify.py`.
 
@@ -216,7 +216,8 @@ spelling follows `dialogs.py` and the order follows `modify.py`.
 | Remove JavaScript and smarten punctuation | `--remove-javascript`, `--smarten-punctuation` |
 | Strip Kobo markup, spans, and pretty-print whitespace | `--strip-kobo`, `--strip-spans`, `--unpretty` |
 | Remove iTunes files, Calibre bookmarks, OS artifacts, unused images | `--remove-itunes-files`, `--remove-calibre-bookmarks`, `--remove-os-artifacts`, `--remove-unused-images` |
-| Load/save selected options; inspect processing results | Supply repeatable operation arguments via a `--preset` JSON file; text and JSON results |
+| Load/save selected options; inspect processing results | JSON `--preset` and `--save-preset` files; text and JSON results |
+| Upstream standalone `me.py` input, output, and cover | `modify --file INPUT [--output OUTPUT] [--cover IMAGE]` outside libraries; metadata and jacket updates require a catalogued book |
 | Confirmation, background processing, retain original format | Dry-run/apply, foreground transform, and first `ORIGINAL_EPUB` through the WriteGate |
 | Dialog layouts, buttons, shortcuts, help windows, toolbar, row marking | Declined: GUI-only controls; CLI arguments and reports provide their operations |
 

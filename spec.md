@@ -78,6 +78,9 @@ CLI for the upstream calculation algorithms. The helper processes operate on
 files and explicit requests. Plugins acquire library metadata through the
 host and route all catalog changes through its normal write gates.
 
+Modify EPUB uses the same subprocess boundary. The candidate must pass
+archive checks before the format plan can reach the guarded write path.
+
 ### Source discovery
 
 A directory containing a `cquarry-plugin.toml` at its root is a plugin. A

@@ -1,0 +1,414 @@
+"""Modify EPUB CLI with upstream transforms on scratch copies and guarded apply."""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
+
+OPERATIONS = (
+    "remove_missing_files",
+    "add_unmanifested_files",
+    "remove_unmanifested_files",
+    "flatten_toc",
+    "remove_broken_ncx_links",
+    "zero_xpgt_margins",
+    "remove_xpgt_files",
+    "remove_page_map",
+    "remove_gp_page_map",
+    "remove_drm_meta_tags",
+    "remove_legacy_jackets",
+    "remove_all_jackets",
+    "add_replace_jacket",
+    "jacket_end_book",
+    "remove_broken_covers",
+    "remove_cover",
+    "insert_replace_cover",
+    "remove_non_dc_elements",
+    "update_metadata",
+    "encode_html_utf8",
+    "remove_embedded_fonts",
+    "rewrite_css_margins",
+    "append_extra_css",
+    "remove_javascript",
+    "smarten_punctuation",
+    "strip_kobo",
+    "remove_itunes_files",
+    "remove_calibre_bookmarks",
+    "remove_os_artifacts",
+    "remove_unused_images",
+    "strip_spans",
+    "unpretty",
+)
+METADATA_FIELDS = (
+    "title",
+    "authors",
+    "author_sort",
+    "title_sort",
+    "comments",
+    "tags",
+    "publisher",
+    "languages",
+    "series",
+    "series_index",
+    "identifiers",
+    "pubdate",
+    "timestamp",
+    "rating",
+    "uuid",
+)
+
+
+def _safe_zip(path):
+    with zipfile.ZipFile(path) as archive:
+        names = set()
+        for entry in archive.infolist():
+            name = PurePosixPath(entry.filename)
+            if (
+                not name.parts
+                or name.is_absolute()
+                or ".." in name.parts
+                or "\\" in entry.filename
+                or name in names
+                or entry.external_attr >> 28 == 10
+            ):
+                raise ValueError(f"unsafe EPUB archive member: {entry.filename!r}")
+            names.add(name)
+        if "META-INF/container.xml" not in archive.namelist():
+            raise ValueError("the EPUB has no META-INF/container.xml")
+
+
+def _prepare(executable, temp, original, book, cover, options, conversion):
+    temp.mkdir()
+    candidate = temp / "book.epub"
+    with original.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    shutil.copyfile(original, candidate)
+    with candidate.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise ValueError("the EPUB changed while being staged")
+    _safe_zip(candidate)
+    cover_copy = None
+    if cover:
+        cover_copy = temp / "cover.jpg"
+        shutil.copyfile(cover, cover_copy)
+    request = temp / "request.json"
+    response = temp / "response.json"
+    request.write_text(
+        json.dumps(
+            {
+                "book": {field: book.get(field) for field in METADATA_FIELDS}
+                if book
+                else None,
+                "custom": book["custom"] if book else {},
+                "epub": str(candidate),
+                "cover": str(cover_copy) if cover_copy else None,
+                "options": options,
+                "conversion": conversion,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    worker = Path(__file__).with_name("calibre_worker.py")
+    outcome = subprocess.run(
+        [executable, "-e", str(worker), "--", str(request), str(response)],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+        timeout=600,
+        env={
+            **os.environ,
+            "CALIBRE_CONFIG_DIRECTORY": str(temp / "config"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        },
+    )
+    if outcome.returncode or not response.is_file():
+        details = (outcome.stderr or outcome.stdout).splitlines()
+        raise ValueError(
+            details[-1] if details else "Calibre returned no transform result"
+        )
+    changed = json.loads(response.read_text(encoding="utf-8"))["changed"]
+    if changed:
+        _safe_zip(candidate)
+        with zipfile.ZipFile(candidate) as archive:
+            if member := archive.testzip():
+                raise ValueError(
+                    f"transformed EPUB member failed CRC verification: {member}"
+                )
+    return candidate, digest, changed
+
+
+def _custom_metadata(db, book_id):
+    custom = {}
+    for column in db.get_custom_columns().values():
+        datatype = column["datatype"]
+        if datatype == "composite":
+            continue
+        label = f"#{column['label']}"
+        result = {
+            "name": column["name"],
+            "datatype": datatype,
+            "display": column["display"],
+            "is_multiple": (
+                {"cache_to_list": "|", "ui_to_list": ",", "list_to_ui": ", "}
+                if column["is_multiple"]
+                else {}
+            ),
+            "#value#": db.field(book_id, label),
+        }
+        if datatype == "series":
+            result["#extra#"] = db.field(book_id, f"{label}_index")
+        custom[label] = result
+    return custom
+
+
+def _ids(context, args):
+    if args.ids is not None:
+        try:
+            return sorted({int(part) for part in args.ids.split(",")})
+        except ValueError as exc:
+            raise ValueError("--ids needs comma-separated integers") from exc
+    if args.search is None or not args.search.strip():
+        raise ValueError("select books with --ids or a nonblank --search")
+    return sorted(context.db.search(args.search))
+
+
+def _standalone(context, args, parser, executable, options, conversion):
+    if options["update_metadata"] or options["add_replace_jacket"]:
+        parser.error("--update-metadata and --add-replace-jacket need library metadata")
+    original = args.file.expanduser().resolve()
+    destination = args.output.expanduser().resolve() if args.output else original
+    if any(
+        path.is_relative_to(context.library_dir)
+        or any((parent / "metadata.db").is_file() for parent in path.parents)
+        for path in (original, destination)
+    ):
+        parser.error("use --ids for EPUBs inside a Calibre library")
+    if original.suffix.lower() != ".epub" or destination.suffix.lower() != ".epub":
+        parser.error("standalone input and output must be EPUB paths")
+    if destination != original and destination.exists():
+        parser.error("the standalone output must be a new file")
+    if options["insert_replace_cover"] and args.cover is None:
+        parser.error("--insert-replace-cover requires --cover with a standalone EPUB")
+
+    try:
+        with TemporaryDirectory(prefix="cquarry-modify-epub-") as tmp:
+            candidate, digest, changed = _prepare(
+                executable,
+                Path(tmp) / "epub",
+                original,
+                None,
+                args.cover.expanduser().resolve() if args.cover else None,
+                options,
+                conversion,
+            )
+            if args.format == "json":
+                print(
+                    json.dumps(
+                        {
+                            "path": str(original),
+                            "output": str(destination),
+                            "changed": changed,
+                        }
+                    )
+                )
+            else:
+                print(f"{original}: {'changed' if changed else 'unchanged'}")
+            if context.dry_run or not changed:
+                return 0
+            with original.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                    raise ValueError("the EPUB changed after planning")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(
+                prefix=".cquarry-epub-", dir=destination.parent
+            ) as stage:
+                staged = Path(stage) / "replacement.epub"
+                shutil.copyfile(candidate, staged)
+                shutil.copymode(original, staged)
+                with staged.open("rb") as stream:
+                    os.fsync(stream.fileno())
+                if destination != original:
+                    os.link(staged, destination)
+                else:
+                    os.replace(staged, original)
+    except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def modify(context, argv):
+    parser = argparse.ArgumentParser(
+        prog="cquarry plugin run modify_epub modify", allow_abbrev=False
+    )
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--ids")
+    selection.add_argument("--search")
+    selection.add_argument(
+        "--file", type=Path, help="standalone EPUB outside the library"
+    )
+    parser.add_argument(
+        "--output", type=Path, help="new EPUB path for standalone apply"
+    )
+    parser.add_argument("--cover", type=Path, help="cover image for standalone apply")
+    parser.add_argument("--preset", type=Path, help="JSON file with saved options")
+    parser.add_argument(
+        "--save-preset", type=Path, help="write the selected options to a JSON file"
+    )
+    parser.add_argument(
+        "--extra-css", type=Path, help="stylesheet for --append-extra-css"
+    )
+    parser.add_argument("--margin-top", type=float)
+    parser.add_argument("--margin-right", type=float)
+    parser.add_argument("--margin-bottom", type=float)
+    parser.add_argument("--margin-left", type=float)
+    parser.add_argument("--output-profile")
+    parser.add_argument(
+        "--save-original", action=argparse.BooleanOptionalAction, default=True
+    )
+    parser.add_argument("--format", choices=("text", "json"), default="text")
+    for operation in OPERATIONS:
+        parser.add_argument(
+            "--" + operation.replace("_", "-"),
+            action=argparse.BooleanOptionalAction,
+            default=None,
+        )
+    args = parser.parse_args(argv)
+    try:
+        if args.file is None and (args.output or args.cover):
+            parser.error("--output and --cover require a standalone --file")
+        selected = _ids(context, args) if args.file is None else []
+        preset = (
+            json.loads(args.preset.expanduser().read_text(encoding="utf-8"))
+            if args.preset
+            else {}
+        )
+        if not isinstance(preset, dict) or any(
+            key not in OPERATIONS or not isinstance(value, bool)
+            for key, value in preset.items()
+        ):
+            raise ValueError("the preset must map known operation names to booleans")
+        options = {
+            name: getattr(args, name)
+            if getattr(args, name) is not None
+            else preset.get(name, False)
+            for name in OPERATIONS
+        }
+        conversion = {
+            "page_setup": {
+                field: value
+                for field in (
+                    "margin_left",
+                    "margin_right",
+                    "margin_top",
+                    "margin_bottom",
+                    "output_profile",
+                )
+                if (value := getattr(args, field)) is not None
+            },
+        }
+        if args.extra_css:
+            conversion["look_and_feel"] = {
+                "extra_css": args.extra_css.expanduser().read_text(encoding="utf-8")
+            }
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    if not any(options.values()):
+        parser.error("select at least one EPUB operation")
+    if options["append_extra_css"] and not args.extra_css:
+        parser.error("--append-extra-css requires --extra-css FILE")
+    if args.save_preset:
+        target = args.save_preset.expanduser().resolve()
+        if target.is_relative_to(context.library_dir):
+            parser.error("the preset output must be outside the library")
+        try:
+            with context.open_output(target) as (stream, _):
+                json.dump(options, stream, indent=2)
+                stream.write("\n")
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+    executable = shutil.which("calibre-debug")
+    if executable is None:
+        print("ERROR: calibre-debug is required for Modify EPUB.", file=sys.stderr)
+        return 2
+
+    if args.file:
+        return _standalone(context, args, parser, executable, options, conversion)
+
+    actions = []
+    results = []
+    with TemporaryDirectory(prefix="cquarry-modify-epub-") as tmp:
+        for book_id in selected:
+            book = context.db.get_book(book_id, include_comments=True)
+            original = context.format_paths(book_id).get("EPUB") if book else None
+            outcome = {"id": book_id}
+            results.append(outcome)
+            if original is None or not original.is_file():
+                outcome["error"] = "no catalogued EPUB"
+                continue
+            try:
+                cover = context.db.get_cover_path(book_id)
+                book["custom"] = _custom_metadata(context.db, book_id)
+                candidate, digest, changed = _prepare(
+                    executable,
+                    Path(tmp) / str(book_id),
+                    original,
+                    book,
+                    cover,
+                    options,
+                    conversion,
+                )
+                outcome["changed"] = changed
+                if changed:
+                    actions.append(
+                        context.plan.plan_replace_format(
+                            book_id,
+                            "EPUB",
+                            candidate,
+                            expected_digest=digest,
+                            preserve_original=args.save_original,
+                        )
+                    )
+            except (
+                OSError,
+                ValueError,
+                subprocess.SubprocessError,
+                zipfile.BadZipFile,
+            ) as exc:
+                outcome["error"] = str(exc)
+        if args.format == "json":
+            print(
+                json.dumps(
+                    {"books": results, "planned_actions": len(actions)},
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            for row in results:
+                detail = row.get("error") or (
+                    "changed" if row["changed"] else "unchanged"
+                )
+                print(f"#{row['id']}: {detail}")
+            print(f"{len(actions)} planned replacement(s)")
+        if any("error" in row for row in results):
+            return 1
+        if actions and not context.dry_run:
+            return context.write.apply(
+                context.db_path,
+                actions,
+                backup_dir=context.backup_dir,
+                quiet=args.format == "json",
+            )
+    return 0
+
+
+def register(context):
+    return {"modify": modify}

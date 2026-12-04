@@ -11,6 +11,9 @@ idiom (see Viaduct's sync notes).
   Calibre worker carries the upstream calculation code and NLTK source
   notices. The English tokenizer model is supplied separately.
 
+- Added Modify EPUB **1.8.14** from the same window. The upstream worker
+  transforms scratch copies and the host owns format replacement.
+
 ## 2026-11-23: initial window (clone at e14a679, "FictionDb - fix for threadsafe log")
 
 - Clone created for Phase 21 (the CalibreQuarry plugin system lane).
