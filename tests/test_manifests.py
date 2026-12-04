@@ -16,6 +16,7 @@ PORTS = (
     "quality_check",
     "count_pages",
     "modify_epub",
+    "manage_series",
 )
 CURATION_PLUGINS = (
     "audit_cover_aspect",

@@ -1,5 +1,15 @@
 # Patchnotes
 
+## v0.12.0
+
+Released 2026-12-03. Completes issue #8 with Manage Series.
+
+- Preview or apply ordered, locked, and fractional series indices for
+  standard and custom series. Use an ordered JSON plan to edit titles and
+  dates, omit books, or insert empty series entries.
+- Report conflicting indices before apply. Title sorting uses Calibre's ICU
+  collation. Series changes take the existing WriteGate path.
+
 ## v0.11.0
 
 Released 2026-12-03. Ships Modify EPUB for issue #8.

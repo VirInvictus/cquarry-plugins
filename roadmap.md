@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.11.0.
+What is done, what is next. Updated as of v0.12.0.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.11.0)
+## Completed phases (v0.1.0 - v0.12.0)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -56,11 +56,12 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 - [x] **Modify EPUB (v0.11.0, issue #8)**: upstream EPUB transformations with
       staged archive validation and recoverable originals.
 
+- [x] **Manage Series (v0.12.0, issue #8)**: standard and custom series planning,
+      index conflict checks, metadata edits, and empty series entries.
+
 ## Deferred & next lanes
 
 - [ ] **Remaining host/engine seams**: `PlanGate.plan_update_path` (for
       `check_fix_book_paths --apply`), `quiet=True` propagation on action
-      builders, a custom series setter that preserves its index, and a
+      builders, adoption of the host custom-series action in Quality Check, and a
       `.calnotes/notes.db` write seam for `fix_normalize_notes`.
-- [ ] **Next CLI-native `kiwidude68` upstream ports** (gated on
-      `docs/crosswalk.md` enumeration first): `manage_series` remains in #8.

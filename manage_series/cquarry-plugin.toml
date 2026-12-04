@@ -1,0 +1,22 @@
+schema = 1
+name = "manage_series"
+version = "0.1.0"
+api_version = 4
+license = "GPL-3.0-only"
+capabilities = ["read", "write"]
+entry = "plugin:register"
+description = "Plan and apply standard and custom series renumbering."
+
+[requires]
+cquarry = ">=1.33.0"
+calibrequarry = ">=3.103.0"
+
+[upstream]
+source = "https://github.com/kiwidude68/calibre_plugins"
+plugin = "manage_series"
+version = "1.5.5"
+license = "GPL-3.0"
+derivation = "port"
+
+[verify]
+probes = ["renumber --ids 1,2 --series ScratchSeries"]

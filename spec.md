@@ -81,6 +81,10 @@ host and route all catalog changes through its normal write gates.
 Modify EPUB uses the same subprocess boundary. The candidate must pass
 archive checks before the format plan can reach the guarded write path.
 
+Manage Series applies explicit ordered rows through the series, custom
+series, and empty-book actions. Conflicting indices require an explicit
+override before apply.
+
 ### Source discovery
 
 A directory containing a `cquarry-plugin.toml` at its root is a plugin. A

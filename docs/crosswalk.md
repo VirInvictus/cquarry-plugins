@@ -223,6 +223,8 @@ spelling follows `dialogs.py` and the order follows `modify.py`.
 
 ## manage_series 1.5.5 (upstream `manage_series/`)
 
+Shipped in v0.12.0.
+
 | Upstream surface | CLI twin |
 |---|---|
 | Select standard or a custom series column, name, starting number | `renumber --column --series --start`, using standard series by default |

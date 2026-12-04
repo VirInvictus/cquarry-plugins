@@ -19,7 +19,7 @@ import from here. No GPL bytes enter the MIT repos.**
   HEAD e14a679 as of 2026-11-23). READ-ONLY by policy; never edit it, never
   run anything in it. Sync windows: `docs/upstream-sync.md`.
 - Pinned ports: extract_isbn 1.6.7, find_duplicates 1.10.11, quality_check
-  1.15.0.
+  1.15.0, count_pages 1.15.3, modify_epub 1.8.14, and manage_series 1.5.5.
 - chaley's `cbhaley/my_calibre_plugins` is NOT a source of truth: it holds
   only a returned "(old)" Quality Check fork slated for deletion upstream.
 
@@ -36,8 +36,9 @@ import from here. No GPL bytes enter the MIT repos.**
 - Floors (`requires.cquarry`, `requires.calibrequarry`) are re-pinned in the
   same commit that starts using the newer surface. The lint suite validates
   structure and that the API 4 host floor is compatible.
-- stdlib-only: no third-party dependencies. The plugins load into the host
-  without pip.
+- Plugins use the Python standard library in the host and load without pip.
+  Count Pages and Modify EPUB use the installed Calibre CLI for upstream
+  calculations and transforms. Manage Series uses it for ICU title sorting.
 
 ## Tooling
 

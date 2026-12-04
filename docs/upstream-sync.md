@@ -14,6 +14,9 @@ idiom (see Viaduct's sync notes).
 - Added Modify EPUB **1.8.14** from the same window. The upstream worker
   transforms scratch copies and the host owns format replacement.
 
+- Added Manage Series **1.5.5**. The CLI uses the upstream numbering rules
+  and Calibre's ICU title sorting.
+
 ## 2026-11-23: initial window (clone at e14a679, "FictionDb - fix for threadsafe log")
 
 - Clone created for Phase 21 (the CalibreQuarry plugin system lane).
