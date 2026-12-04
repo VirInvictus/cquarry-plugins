@@ -1,5 +1,18 @@
 # Patchnotes
 
+## v0.10.0
+
+Released 2026-12-03. Ships Count Pages for issue #8.
+
+- Estimate page counts, words, and readability using the pinned Count Pages
+  1.15.3 algorithms and Calibre's existing command-line tools. Download page
+  counts through the host from the six upstream providers.
+- Preview or apply custom metric columns and native page metadata. Use
+  `totals` to summarize stored values for a selection.
+- Readability accepts the pinned English model from an upstream install or
+  archive. The model is supplied separately because its redistribution terms
+  are unclear.
+
 ## v0.9.0
 
 Released 2026-12-03. Completes the optional script migration in issue #1.

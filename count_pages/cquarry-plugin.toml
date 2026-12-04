@@ -1,0 +1,22 @@
+schema = 1
+name = "count_pages"
+version = "0.1.0"
+api_version = 4
+license = "GPL-3.0-only"
+capabilities = ["read", "write", "network"]
+entry = "plugin:register"
+description = "Estimate or download page counts and report word and readability statistics."
+
+[requires]
+cquarry = ">=1.33.0"
+calibrequarry = ">=3.103.0"
+
+[upstream]
+source = "https://github.com/kiwidude68/calibre_plugins"
+plugin = "count_pages"
+version = "1.15.3"
+license = "GPL-3.0"
+derivation = "port"
+
+[verify]
+probes = ["totals --native-pages --format json"]

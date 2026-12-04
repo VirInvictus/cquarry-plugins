@@ -7,6 +7,7 @@ What every upstream surface item becomes in this repository. Row dispositions:
   equivalent the host provides; behavior unchanged.
 - **extension**: a CLI capability upstream delegates to the GUI; implemented
   here behind the host's gates.
+- **planned**: upstream surface mapped to its intended CLI behavior before implementation.
 - **declined**: with the recorded reason. A deviation without a twin is
   recorded, never silent.
 
@@ -173,3 +174,61 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | `maxTags`, `maxTagExclusions`, `authorInitialsMode`, `searchScope`, `hiddenMenus`, `suppressFixDialog`, `searchHistoryLength` (`config.py:174-177`) | ported / declined | The first four port as plugin config/flags; `hiddenMenus` and `suppressFixDialog` are GUI idioms, declined (recorded). |
 | Exclusion lists per check (`exclusionsByCheck`, library-DB namespaced `QualityCheckPlugin/settings`, schema 1.9 migration, dead-id pruning) | substituted | Host persistent config keyed by library UUID with legacy path fallback; the missing-data checks stay non-excludable (carried rule). |
 | Action Chains hook (`action_chains.py`) | substituted | The plugin's verb surface IS the headless entry shape (fix key + target ids); no separate hook needed. |
+
+## count_pages 1.15.3 (upstream `count_pages/`)
+
+The rows below shipped in v0.10.0 for issue #8. The host process stays
+stdlib-only. Calibre's own helper process supplies its viewer, conversion,
+and word-breaking semantics.
+
+| Upstream surface | CLI twin |
+|---|---|
+| Estimate over selected books, preferences-based format selection, or preferred output | `estimate --ids/--search --preferred-format`; reports the format used and any unsupported or unreadable input |
+| Paragraph APNX, calibre viewer, Adobe Digital Editions, custom characters per page (`statistics.py`) | `estimate --algorithm paragraphs/viewer/ade/chars --chars-per-page`; helper runs the matching upstream calculation |
+| Exact PDF, CBR, CBZ page counts | `estimate` chooses the native page-count path for those formats |
+| Standard or ICU word count | `estimate --metrics words --icu-words`; default uses calibre's standard counter |
+| Flesch Reading Ease (including German), Flesch-Kincaid grade, Gunning Fog | `estimate --metrics ease,grade,fog`, using the upstream tokenizer and formulae with the operator-supplied pinned English model |
+| Six page-download providers; selected provider or ordered configured providers; try all sources | `download --source` (repeatable), `--all-sources`; network calls use the host gate |
+| Optional word and readability estimates alongside downloaded pages | `download --metrics` combines the downloaded page count with local statistics |
+| Column routing, overwrite-existing, update-if-unchanged | Explicit metric-to-column mapping with `--column METRIC=LABEL`; `--native-pages` for native page rows; overwrite controls the plan |
+| Show totals, count/average/range for selection | `totals --column METRIC=LABEL` over the same scope |
+| Per-library settings and ordered source preferences | Explicit repeatable flags, with automation supplying the same arguments for subsequent runs |
+| Background batch size, confirmation, job failures, marked results | Foreground per-book work and results, dry-run/apply, stdout reports, stderr diagnostics |
+| Default toolbar action, icon, menus, dialog reset and keyboard shortcuts | Declined: GUI-only controls. Explicit verb and arguments select the equivalent operation |
+
+## modify_epub 1.8.14 (upstream `modify_epub/`)
+
+Run the pinned transform engine under Calibre on a scratch copy. Only a
+verified candidate reaches the host's guarded format replacement. The option
+spelling follows `dialogs.py` and the order follows `modify.py`.
+
+| Upstream surface | CLI twin |
+|---|---|
+| Remove missing manifest entries | `--remove-missing-files` |
+| Add or remove unmanifested files | `--add-unmanifested-files` or `--remove-unmanifested-files` |
+| Flatten TOC and prune broken NCX links | `--flatten-toc`, `--remove-broken-ncx-links` |
+| Zero XPGT margins or remove XPGT/style references | `--zero-xpgt-margins`, `--remove-xpgt-files` |
+| Adobe and Google Play page maps; recognized DRM metadata markers | `--remove-page-map`, `--remove-gp-page-map`, `--remove-drm-meta-tags` |
+| Remove legacy or all jackets, add or replace jacket, put jacket last | `--remove-legacy-jackets`, `--remove-all-jackets`, `--add-replace-jacket`, `--jacket-end-book` |
+| Remove broken cover refs, remove cover, insert or replace from library | `--remove-broken-covers`, `--remove-cover`, `--insert-replace-cover` |
+| Remove non-DC metadata or update from library metadata | `--remove-non-dc-elements`, `--update-metadata` |
+| Encode HTML as UTF-8, remove embedded fonts, rewrite CSS margins, append configured CSS | `--encode-html-utf8`, `--remove-embedded-fonts`, `--rewrite-css-margins`, `--append-extra-css` |
+| Remove JavaScript and smarten punctuation | `--remove-javascript`, `--smarten-punctuation` |
+| Strip Kobo markup, spans, and pretty-print whitespace | `--strip-kobo`, `--strip-spans`, `--unpretty` |
+| Remove iTunes files, Calibre bookmarks, OS artifacts, unused images | `--remove-itunes-files`, `--remove-calibre-bookmarks`, `--remove-os-artifacts`, `--remove-unused-images` |
+| Load/save selected options; inspect processing results | Supply repeatable operation arguments via a `--preset` JSON file; text and JSON results |
+| Confirmation, background processing, retain original format | Dry-run/apply, foreground transform, and first `ORIGINAL_EPUB` through the WriteGate |
+| Dialog layouts, buttons, shortcuts, help windows, toolbar, row marking | Declined: GUI-only controls; CLI arguments and reports provide their operations |
+
+## manage_series 1.5.5 (upstream `manage_series/`)
+
+| Upstream surface | CLI twin |
+|---|---|
+| Select standard or a custom series column, name, starting number | `renumber --column --series --start`, using standard series by default |
+| Bring in selected books; reorder by drag, arrows, sort keys, and remove from working set | Ordered IDs or rows in a plan; `--order` for sorting; omit rows to exclude them from the plan |
+| Lock one or many indices, lock original indices, clear assigned indices | Per-row fixed or original index in the plan; omit the lock to unassign |
+| Indent and outdent, zero/one/two decimal slots, invalid non-increasing rows | Explicit per-row indent levels; preview reports conflicts before apply |
+| Edit titles and dates alongside series values | Per-row title and publication date changes in the same batch |
+| Add an empty book inside the series sequence | A new-book row in the ordered plan, using the host's empty-book action |
+| Open Goodreads/Fantastic Fiction/other search shortcuts | Declined: GUI browser shortcuts leave the series plan untouched |
+| Approval, context menus, row icons, warnings, keyboard navigation | Dry-run/apply, explicit CLI plan data, and report diagnostics |

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PORTS = ("extract_isbn", "find_duplicates", "quality_check")
+PORTS = ("extract_isbn", "find_duplicates", "quality_check", "count_pages")
 CURATION_PLUGINS = (
     "audit_cover_aspect",
     "audit_isbns",

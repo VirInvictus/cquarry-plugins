@@ -71,6 +71,13 @@ original, synchronizes format and matching page-cache sizes, and refuses
 out-of-date plans. Export destinations must be new and outside the library.
 These two plugins require CalibreQuarry 3.103.0 and cquarry 1.33.0.
 
+### Upstream Calibre worker processes
+
+Count Pages keeps its handler stdlib-only and calls the installed Calibre
+CLI for the upstream calculation algorithms. The helper processes operate on
+files and explicit requests. Plugins acquire library metadata through the
+host and route all catalog changes through its normal write gates.
+
 ### Source discovery
 
 A directory containing a `cquarry-plugin.toml` at its root is a plugin. A
