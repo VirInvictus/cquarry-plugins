@@ -71,6 +71,10 @@ original, synchronizes format and matching page-cache sizes, and refuses
 out-of-date plans. Export destinations must be new and outside the library.
 These two plugins require CalibreQuarry 3.103.0 and cquarry 1.33.0.
 
+Quality Check repairs drifted book folders through the host's planning
+and write gates. JSON apply requests quiet actions and a quiet batch summary.
+Quality Check 0.8.0 requires CalibreQuarry 4.1.0 and cquarry 1.34.0 or newer.
+
 ### Upstream Calibre worker processes
 
 Count Pages keeps its handler stdlib-only and calls the installed Calibre

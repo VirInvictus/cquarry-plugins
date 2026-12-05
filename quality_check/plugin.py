@@ -28,8 +28,6 @@ Verbs (all dry-run safe; fixes demand --apply):
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import json
 import re
 import sys
@@ -235,18 +233,11 @@ def _progress_books(context, book_ids, title: str, *, quiet: bool):
 
 def _apply_actions(context, actions, *, json_mode: bool) -> int:
     """Execute actions via WriteGate, keeping stdout clean in JSON mode."""
-    if json_mode:
-        with contextlib.redirect_stdout(io.StringIO()):
-            return context.write.apply(
-                context.db_path,
-                actions,
-                backup_dir=context.backup_dir,
-                quiet=True,
-            )
     return context.write.apply(
         context.db_path,
         actions,
         backup_dir=context.backup_dir,
+        quiet=json_mode,
     )
 
 
@@ -643,35 +634,6 @@ def fix(context, argv: list[str]) -> int:
         print(f"plan: {len(actions)} action(s)")
         return 0
 
-    if args.key == "check_fix_book_paths" and deferred and not actions:
-        msg = (
-            "check_fix_book_paths found path drift, but this host does not yet "
-            "expose PlanGate.plan_update_path; refusing to bypass WriteGate"
-        )
-        if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "action_count": 0,
-                        "actions": [],
-                        "applied": False,
-                        "deferred": deferred,
-                        "dry_run": False,
-                        "error": msg,
-                        "exit_code": 1,
-                        "key": args.key,
-                        "plan_lines": lines,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        else:
-            for line in lines:
-                print(line)
-            print(f"ERROR: {msg}", file=sys.stderr)
-        return 1
-
     if args.format == "text":
         for line in lines:
             print(line)
@@ -832,6 +794,7 @@ def _run_fix_mobi_asin(
             print("nothing to apply")
         return 0
 
+    quiet = args.format == "json"
     originals: list[tuple[Path, bytes]] = []
     actions = []
     try:
@@ -839,7 +802,9 @@ def _run_fix_mobi_asin(
             originals.append((path, path.read_bytes()))
             new_size = mobi_exth.update_exth_asin(path, asin, b"EBOK")
             actions.append(
-                context.plan.plan_refresh_format_size(book_id, fmt, name, new_size)
+                context.plan.plan_refresh_format_size(
+                    book_id, fmt, name, new_size, quiet=quiet
+                )
             )
         code = _apply_actions(context, actions, json_mode=(args.format == "json"))
     except BaseException:
@@ -882,6 +847,7 @@ def _plan_fix(context, args, ids, db, books_by_id):
     lines = []
     deferred: list[str] = []
     key = args.key
+    quiet = args.format == "json"
     if key == "fix_author_initials":
         key = "fix_reformat_initials"
     elif key == "fix_author_ascii":
@@ -916,7 +882,9 @@ def _plan_fix(context, args, ids, db, books_by_id):
             target_with_comma = "," not in authors[0]
             swapped = [_swap_author_name(a, target_with_comma) for a in authors]
             if swapped != authors:
-                actions.append(context.plan.plan_set_authors(book_id, swapped))
+                actions.append(
+                    context.plan.plan_set_authors(book_id, swapped, quiet=quiet)
+                )
                 lines.append(f"  #{book_id}: authors swap -> {swapped}")
             else:
                 lines.append(f"  #{book_id}: authors unchanged")
@@ -927,7 +895,9 @@ def _plan_fix(context, args, ids, db, books_by_id):
                 for a in authors
             ]
             if new_authors != authors:
-                actions.append(context.plan.plan_set_authors(book_id, new_authors))
+                actions.append(
+                    context.plan.plan_set_authors(book_id, new_authors, quiet=quiet)
+                )
                 lines.append(f"  #{book_id}: initials -> {new_authors}")
             else:
                 lines.append(
@@ -937,7 +907,9 @@ def _plan_fix(context, args, ids, db, books_by_id):
         elif key == "fix_ascii_authors":
             new_authors = [checks_db._decode_ascii(a) for a in authors]
             if new_authors != authors:
-                actions.append(context.plan.plan_set_authors(book_id, new_authors))
+                actions.append(
+                    context.plan.plan_set_authors(book_id, new_authors, quiet=quiet)
+                )
                 lines.append(f"  #{book_id}: ascii -> {new_authors}")
             else:
                 lines.append(f"  #{book_id}: authors already ASCII")
@@ -946,7 +918,9 @@ def _plan_fix(context, args, ids, db, books_by_id):
             computed = checks_db.compute_author_sort(db, book_id, book)
             stored = book.get("author_sort") or ""
             if computed and computed != stored:
-                actions.append(context.plan.plan_set_author_sort(book_id, computed))
+                actions.append(
+                    context.plan.plan_set_author_sort(book_id, computed, quiet=quiet)
+                )
                 lines.append(f"  #{book_id}: author sort -> {computed!r}")
             else:
                 lines.append(f"  #{book_id}: author sort already current")
@@ -957,7 +931,9 @@ def _plan_fix(context, args, ids, db, books_by_id):
             )
             stored = book.get("title_sort") or ""
             if computed != stored:
-                actions.append(context.plan.plan_set_title_sort(book_id, computed))
+                actions.append(
+                    context.plan.plan_set_title_sort(book_id, computed, quiet=quiet)
+                )
                 lines.append(f"  #{book_id}: title sort -> {computed!r}")
             else:
                 lines.append(f"  #{book_id}: title sort already current")
@@ -978,7 +954,7 @@ def _plan_fix(context, args, ids, db, books_by_id):
                 if actual != stored_size:
                     actions.append(
                         context.plan.plan_refresh_format_size(
-                            book_id, fmt, detail["name"], actual
+                            book_id, fmt, detail["name"], actual, quiet=quiet
                         )
                     )
                     lines.append(
@@ -993,20 +969,15 @@ def _plan_fix(context, args, ids, db, books_by_id):
             if existing == expected:
                 continue
             lines.append(f"  #{book_id}: path {existing!r} -> {expected!r}")
-            plan_update = getattr(context.plan, "plan_update_path", None)
-            if callable(plan_update):
-                actions.append(plan_update(book_id))
-            else:
-                deferred.append(
-                    f"#{book_id} path {existing!r} -> {expected!r} "
-                    "(requires host PlanGate.plan_update_path)"
-                )
+            actions.append(context.plan.plan_update_path(book_id, quiet=quiet))
 
         elif key == "fix_normalize_fields":
             title = book.get("title") or ""
             norm_title = _normalize_nfc(title)
             if title != norm_title:
-                actions.append(context.plan.plan_set_title(book_id, norm_title))
+                actions.append(
+                    context.plan.plan_set_title(book_id, norm_title, quiet=quiet)
+                )
                 lines.append(f"  #{book_id}: title NFC normalized")
 
             raw_authors = list(book.get("authors") or [])
@@ -1014,7 +985,7 @@ def _plan_fix(context, args, ids, db, books_by_id):
             if raw_authors != norm_authors:
                 actions.append(
                     context.plan.plan_set_authors(
-                        book_id, [unpipe_author(a) for a in norm_authors]
+                        book_id, [unpipe_author(a) for a in norm_authors], quiet=quiet
                     )
                 )
                 lines.append(f"  #{book_id}: authors NFC normalized -> {norm_authors}")
@@ -1022,19 +993,25 @@ def _plan_fix(context, args, ids, db, books_by_id):
             asort = book.get("author_sort") or ""
             norm_asort = _normalize_nfc(asort)
             if asort != norm_asort:
-                actions.append(context.plan.plan_set_author_sort(book_id, norm_asort))
+                actions.append(
+                    context.plan.plan_set_author_sort(book_id, norm_asort, quiet=quiet)
+                )
                 lines.append(f"  #{book_id}: author_sort NFC normalized")
 
             tsort = book.get("title_sort") or ""
             norm_tsort = _normalize_nfc(tsort)
             if tsort != norm_tsort:
-                actions.append(context.plan.plan_set_title_sort(book_id, norm_tsort))
+                actions.append(
+                    context.plan.plan_set_title_sort(book_id, norm_tsort, quiet=quiet)
+                )
                 lines.append(f"  #{book_id}: title_sort NFC normalized")
 
             publisher = book.get("publisher") or ""
             norm_pub = _normalize_nfc(publisher)
             if publisher != norm_pub:
-                actions.append(context.plan.plan_set_publisher(book_id, norm_pub))
+                actions.append(
+                    context.plan.plan_set_publisher(book_id, norm_pub, quiet=quiet)
+                )
                 lines.append(f"  #{book_id}: publisher NFC normalized -> {norm_pub!r}")
 
             comments = comments_map.get(book_id) if comments_map is not None else None
@@ -1042,7 +1019,9 @@ def _plan_fix(context, args, ids, db, books_by_id):
                 norm_comments = _normalize_nfc(comments)
                 if comments != norm_comments:
                     actions.append(
-                        context.plan.plan_set_comments(book_id, norm_comments)
+                        context.plan.plan_set_comments(
+                            book_id, norm_comments, quiet=quiet
+                        )
                     )
                     lines.append(f"  #{book_id}: comments NFC normalized")
 
@@ -1053,7 +1032,9 @@ def _plan_fix(context, args, ids, db, books_by_id):
                 if rkey not in seen_entity_renames:
                     seen_entity_renames.add(rkey)
                     actions.append(
-                        context.plan.plan_rename_entity("series", series, norm_series)
+                        context.plan.plan_rename_entity(
+                            "series", series, norm_series, quiet=quiet
+                        )
                     )
                     lines.append(
                         f"  series {series!r}: NFC normalized -> {norm_series!r}"
@@ -1066,7 +1047,9 @@ def _plan_fix(context, args, ids, db, books_by_id):
                     if rkey not in seen_entity_renames:
                         seen_entity_renames.add(rkey)
                         actions.append(
-                            context.plan.plan_rename_entity("tags", tag, norm_tag)
+                            context.plan.plan_rename_entity(
+                                "tags", tag, norm_tag, quiet=quiet
+                            )
                         )
                         lines.append(f"  tag {tag!r}: NFC normalized -> {norm_tag!r}")
 
@@ -1087,7 +1070,9 @@ def _plan_fix(context, args, ids, db, books_by_id):
                         "(requires a host series setter that preserves its index)"
                     )
                     continue
-                actions.append(context.plan.plan_set_column(book_id, label, norm_val))
+                actions.append(
+                    context.plan.plan_set_column(book_id, label, norm_val, quiet=quiet)
+                )
                 lines.append(f"  #{book_id} {label}: NFC normalized")
 
     return actions, lines, deferred

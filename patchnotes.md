@@ -1,5 +1,13 @@
 # Patchnotes
 
+## v0.13.0
+
+Released 2026-12-04.
+
+- Quality Check 0.8.0 repairs book folders and format names through
+  CalibreQuarry's WriteGate and emits clean JSON on apply. Requires
+  CalibreQuarry 4.1.0 and cquarry 1.34.0 or newer (CalibreQuarry #113).
+
 ## v0.12.0
 
 Released 2026-12-03. Completes issue #8 with Manage Series.

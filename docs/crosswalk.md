@@ -161,11 +161,11 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | `fix_author_ascii` (unidecode rename) | substituted | The NFKD approximation (same substitution as the check; recorded). |
 | `fix_author_sort` / `fix_title_sort` (recompute + write) | ported | Through the host's sort seams. |
 | `check_fix_book_size` (stored size vs filesystem; `format_metadata(update_db=True)`) | ported | Upstream requires calibre >= 5.9's API; the port's equivalent is the host's format-metadata rescan; floor note in the manifest when pinned. |
-| `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported (apply host-gated) | Path-construction and drift detection ported in `quality_check`; applying path relayout wires to `PlanGate.plan_update_path` once exposed by the host (refuses to bypass `WriteGate`). |
+| `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported | `quality_check` reports folder drift and applies the repair through `PlanGate.plan_update_path` and `WriteGate`. |
 | `cleanup_opf_files` (save-to-disk orphan cleanup) | declined | On upstream's own warning: never run against the calibre library itself. Recorded. |
 | `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Atomic stdlib MOBI EXTH updater in `quality_check/mobi_exth.py` (shifts PalmDB offsets, preserves existing EXTH/DRM/title, rolls back on apply failure) plus `plan_refresh_format_size`. |
 | `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | Exclusion list carried verbatim; writable fields apply through `PlanGate` (including `title` and writable text custom columns). Custom series report as deferred until the host can preserve their indices. |
-| `fix_normalize_notes` (NFC over category notes; calibre >= 7 notes API) | deferred | Needs a host notes surface; recorded as the named deferred shape until the host exposes notes access. |
+| `fix_normalize_notes` (NFC over category notes; calibre >= 7 notes API) | deferred | Needs a Calibre-compatible category-note writer (CalibreQuarry #113). |
 
 ### Config and exclusions
 

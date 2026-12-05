@@ -1195,102 +1195,73 @@ class TestFixAndSearch(PluginTestCase):
         self.assertEqual(db.field(bid, "#cycle"), nfd)
         self.assertIn("#cycle", " ".join(json.loads(out)["deferred"]))
 
-    def test_check_fix_book_paths_detects_drift_and_refuses_gate_bypass(self) -> None:
+    def test_check_fix_book_paths_dry_run_then_repairs_the_catalogued_file(
+        self,
+    ) -> None:
         bid = self._seed_author("Bronte| Anne")
-        # Dry run detects drift from 'p' -> 'Bronte, Anne/B (<bid>)'
-        code_d, out_d, _ = self.run_verb(
-            [
-                "fix",
-                "--key",
-                "check_fix_book_paths",
-                "--ids",
-                str(bid),
-                "--format",
-                "json",
-            ],
-            apply=False,
-        )
-        self.assertEqual(code_d, 0)
-        dry = json.loads(out_d)
-        self.assertTrue(
-            any(f"Bronte, Anne/B ({bid})" in line for line in dry["plan_lines"])
-        )
-        self.assertTrue(any("plan_update_path" in note for note in dry["deferred"]))
-
-        # Apply without host plan_update_path refuses cleanly (exit 1)
-        code_a, out_a, _ = self.run_verb(
-            [
-                "fix",
-                "--key",
-                "check_fix_book_paths",
-                "--ids",
-                str(bid),
-                "--format",
-                "json",
-            ],
-            apply=True,
-        )
-        self.assertEqual(code_a, 1)
-        self.assertFalse(json.loads(out_a)["applied"])
-
-        # A book already at its expected path reports zero drift and exits 0
-        expected = plugin.checks_db.construct_expected_book_path(
-            bid, "B", ["Bronte| Anne"]
-        )
+        old_rel = f"Old Author/Old Title ({bid})"
+        old_dir = self.scratch.parent / old_rel
+        old_dir.mkdir(parents=True)
+        old_file = old_dir / "Old Title.epub"
+        old_file.write_bytes(b"book payload")
         with db_connect(self.scratch) as conn:
-            conn.execute("UPDATE books SET path = ? WHERE id = ?", (expected, bid))
-        code_ok, out_ok, _ = self.run_verb(
-            [
-                "fix",
-                "--key",
-                "check_fix_book_paths",
-                "--ids",
-                str(bid),
-                "--format",
-                "json",
-            ],
-            apply=True,
-        )
-        self.assertEqual(code_ok, 0)
-        self.assertEqual(json.loads(out_ok)["deferred"], [])
+            conn.execute("UPDATE books SET path = ? WHERE id = ?", (old_rel, bid))
+            conn.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name)"
+                " VALUES (?, 'EPUB', 12, 'Old Title')",
+                (bid,),
+            )
+        argv = [
+            "fix",
+            "--key",
+            "check_fix_book_paths",
+            "--ids",
+            str(bid),
+            "--format",
+            "json",
+        ]
 
-        # Forward compatibility: when a future host exposes plan_update_path, it is invoked
+        rc, stdout, err = self.run_verb(argv, apply=False)
+        self.assertEqual(rc, 0, err)
+        dry = json.loads(stdout)
+        expected = f"Bronte, Anne/B ({bid})"
+        self.assertTrue(any(expected in line for line in dry["plan_lines"]))
+        self.assertEqual(dry["action_count"], 1)
+        self.assertEqual(dry["deferred"], [])
+        self.assertTrue(old_file.exists())
+        self.assertFalse(list(self.backup_dir.glob("metadata-*.db")))
+
+        gate_type = type(self._context(False).plan)
+        with mock.patch.object(
+            gate_type,
+            "plan_update_path",
+            autospec=True,
+            side_effect=gate_type.plan_update_path,
+        ) as plan:
+            rc, stdout, err = self.run_verb(argv, apply=True)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(json.loads(stdout)["applied"])
+        self.assertEqual(plan.call_args.args[1:], (bid,))
+        self.assertEqual(plan.call_args.kwargs, {"quiet": True})
+        self.assertTrue(list(self.backup_dir.glob("metadata-*.db")))
+        self.assertFalse(old_dir.exists())
         with db_connect(self.scratch) as conn:
-            conn.execute("UPDATE books SET path = 'stale/dir' WHERE id = ?", (bid,))
-        ctx = self._context(True)
-        called_ids: list[int] = []
+            self.assertEqual(
+                conn.execute("SELECT path FROM books WHERE id = ?", (bid,)).fetchone(),
+                (expected,),
+            )
+            stem = conn.execute(
+                "SELECT name FROM data WHERE book = ?", (bid,)
+            ).fetchone()[0]
+        self.assertEqual(stem, "B - Bronte, Anne")
+        self.assertEqual(
+            (self.scratch.parent / expected / f"{stem}.epub").read_bytes(),
+            b"book payload",
+        )
 
-        def fake_plan_update_path(book_id: int):
-            called_ids.append(book_id)
-            return (f"update path on book {book_id}", lambda _wdb: (0, "applied"))
-
-        with (
-            mock.patch.object(
-                type(ctx.plan),
-                "plan_update_path",
-                staticmethod(fake_plan_update_path),
-                create=True,
-            ),
-            mock.patch.object(type(ctx.write), "apply", return_value=0),
-        ):
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                code_fwd = run_plugin_verb(
-                    self._manifest(),
-                    ctx,
-                    [
-                        "fix",
-                        "--key",
-                        "check_fix_book_paths",
-                        "--ids",
-                        str(bid),
-                        "--format",
-                        "json",
-                    ],
-                )
-        self.assertEqual(code_fwd, 0)
-        self.assertEqual(called_ids, [bid])
-        self.assertTrue(json.loads(buf.getvalue())["applied"])
+        rc, stdout, err = self.run_verb(argv, apply=True)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(stdout)["action_count"], 0)
 
     def test_fix_swap_first_author_polarity_and_french_title_sort(self) -> None:
         with db_connect(self.scratch) as conn:

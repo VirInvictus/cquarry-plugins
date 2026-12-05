@@ -25,7 +25,7 @@ upstream's own warning (never run against the calibre library itself).
 
 ## Status
 
-Implemented (Phase 3 complete, updated in v0.7.0). Verbs:
+Verbs:
 
 - `check [--family all|metadata|missing|covers|mobi|epub] [--ids ID,... | --search QUERY] [--max-tags N] [--initials-mode A.B.] [--cover-mode no-cover|size|dimensions|aspect] [--format text|json]`:
   runs the full check battery (19 metadata checks including language-aware
@@ -39,8 +39,10 @@ Implemented (Phase 3 complete, updated in v0.7.0). Verbs:
   `check_fix_book_size`, `fix_mobi_asin` (atomic stdlib EXTH 113/504/501
   updater plus stored-size refresh), `fix_normalize_fields` (NFC normalization
   across writable fields, including `title` and text custom columns.
-  Custom series are reported as deferred to preserve their index), and `check_fix_book_paths` (path drift check; apply requires host
-  `PlanGate.plan_update_path`).
+  Custom series are reported as deferred to preserve their index), and
+  `check_fix_book_paths` (preview or apply folder and format-name repair
+  through WriteGate). Path repair requires CalibreQuarry 4.1.0 and cquarry
+  1.34.0 or newer.
   `fix_normalize_notes` stays deferred awaiting a host notes writer;
   `cleanup_opf_files` stays declined per upstream's warning.
 - `search-epub --pattern REGEX [--scope html,plaintext,css,opf,ncx,zip] [--ignore-case|--case-sensitive] [--all-matches] [--exclude-matches] [--ids ID,... | --search QUERY] [--format text|json]`:
