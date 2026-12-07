@@ -74,6 +74,8 @@ capabilities, `api_version = 4`, and minimum supported `cquarry` and
 
 ## Install and use
 
+Install the [CalibreQuarry host](https://github.com/VirInvictus/CalibreQuarry#install) first. Consult each plugin's linked README for its commands, requirements and write behavior.
+
 ```
 cquarry plugin add https://github.com/VirInvictus/cquarry-plugins
 ```
@@ -111,6 +113,10 @@ the lock) before running plugins or `--against` cross-library scans.
 - `docs/crosswalk.md`: the parity ledger; every upstream check, matcher,
   option, and fix mapped to its CLI twin.
 - `docs/upstream-sync.md`: dated upstream windows against kiwidude68.
+
+## Contributing and support
+
+See the [shared contribution guidance](https://github.com/VirInvictus/.github/blob/main/CONTRIBUTING.md). Report reproducible plugin defects in this repository's [issue tracker](https://github.com/VirInvictus/cquarry-plugins/issues); include host and plugin versions and a sanitized reproduction. Preserve upstream attribution and the host/plugin licensing boundary.
 
 ## License
 
