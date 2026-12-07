@@ -13,6 +13,10 @@ concurrency:
 
 jobs:
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        dependencies: [published, upstream-main]
     runs-on: ubuntu-latest
     # The suite itself finishes in seconds; 15 minutes bounds a hung
     # pip resolve or runner, not the tests.
@@ -28,6 +32,10 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       # The plugin ports import the host's public APIs: install the pair.
-      - run: pip install git+https://github.com/VirInvictus/cquarry.git@main
-      - run: pip install git+https://github.com/VirInvictus/CalibreQuarry.git@main
+      - if: matrix.dependencies == 'upstream-main'
+        run: pip install git+https://github.com/VirInvictus/cquarry.git@main
+      - if: matrix.dependencies == 'upstream-main'
+        run: pip install git+https://github.com/VirInvictus/CalibreQuarry.git@main
+      - if: matrix.dependencies == 'published'
+        run: pip install calibrequarry
       - run: python -m unittest discover -s tests
