@@ -49,7 +49,8 @@ earliest-mtime copy of each byte-identical format), `delete (--ids ID,... |
 `rename --kind --from --to [--format text|json]` (the entity rename behind the
 variations report). By default, merge and delete remove database rows only.
 Pass `--trash` with `--apply` to move removed book directories to Calibre's
-recoverable `.caltrash`.
+recoverable `.caltrash`. Merge copies any missing formats into the keeper
+only after the host checks that Calibre is closed and takes a backup.
 
 ## Locking note (`cquarry >= 1.29.9`)
 

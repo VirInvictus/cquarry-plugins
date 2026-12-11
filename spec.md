@@ -62,7 +62,9 @@ patterns live in the per-plugin cache directory.
 Report files use the host's guarded output API. The pager is opt-in for text
 written to stdout. Interactive progress stays out of JSON reports.
 Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
-requires the host's usual apply and backup rails. The original read-only
+requires the host's usual apply and backup rails. Duplicate merges copy
+formats and register them only after WriteGate has checked that Calibre is
+closed and taken the backup. The original read-only
 curation tools acquire their library data from the host context. Their
 explicitly requested reports and Spot Check ledger writes use guarded paths
 outside the library. Library Codes uses the bounded network gate and plans
@@ -76,7 +78,9 @@ requires cquarry 1.33.0 or newer, and Compress PDF requires cquarry 1.34.3
 or newer.
 
 Quality Check repairs drifted book folders through the host's planning
-and write gates. JSON apply requests quiet actions and a quiet batch summary.
+and write gates. MOBI EXTH repairs use scratch copies and a guarded atomic
+replacement that refuses a stale source and updates the registered size.
+JSON apply keeps the report on stdout.
 Quality Check requires CalibreQuarry 4.1.0 and cquarry 1.34.3 or newer.
 
 ### Upstream Calibre worker processes

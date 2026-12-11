@@ -28,8 +28,10 @@ Verbs (all dry-run safe; fixes demand --apply):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
+import shutil
 import sys
 import tempfile
 import unicodedata
@@ -693,9 +695,8 @@ def _run_fix_mobi_asin(
     *,
     effective_write: bool,
 ) -> int:
-    """Plan and optionally apply EXTH 113/504/501 ASIN/EBOK updates to MOBI/AZW/AZW3
-    files atomically, then refresh stored format sizes through WriteGate."""
-    updates: list[tuple[int, str, Path, str, str, str]] = []
+    """Stage EXTH repairs and replace the formats through WriteGate."""
+    updates: list[tuple[int, str, Path, str]] = []
     lines: list[str] = []
     for book_id in ids:
         book = books_by_id.get(book_id)
@@ -735,7 +736,7 @@ def _run_fix_mobi_asin(
                     f"  #{book_id} {fmt}: EXTH ASIN/EBOK already matches {asin!r}"
                 )
                 continue
-            updates.append((book_id, fmt, path, detail["name"], asin, asin_source))
+            updates.append((book_id, fmt, path, asin))
             lines.append(
                 f"  #{book_id} {fmt}: set EXTH 113/504={asin!r} ({asin_source}), 501=EBOK"
             )
@@ -750,7 +751,7 @@ def _run_fix_mobi_asin(
                         "action_count": len(updates),
                         "actions": [
                             f"update EXTH ASIN={asin} (EBOK) on book {bid} {fmt}"
-                            for bid, fmt, _p, _n, asin, _s in updates
+                            for bid, fmt, _path, asin in updates
                         ],
                         "applied": False,
                         "deferred": [],
@@ -795,25 +796,20 @@ def _run_fix_mobi_asin(
         return 0
 
     quiet = args.format == "json"
-    originals: list[tuple[Path, bytes]] = []
     actions = []
-    try:
-        for book_id, fmt, path, name, asin, _src in updates:
-            originals.append((path, path.read_bytes()))
-            new_size = mobi_exth.update_exth_asin(path, asin, b"EBOK")
+    with tempfile.TemporaryDirectory(prefix="quality-check-mobi-") as scratch:
+        for index, (book_id, fmt, path, asin) in enumerate(updates):
+            staged = Path(scratch) / f"{index}.{fmt.lower()}"
+            shutil.copyfile(path, staged)
+            with staged.open("rb") as original:
+                digest = hashlib.file_digest(original, "sha256").hexdigest()
+            mobi_exth.update_exth_asin(staged, asin, b"EBOK")
             actions.append(
-                context.plan.plan_refresh_format_size(
-                    book_id, fmt, name, new_size, quiet=quiet
+                context.plan.plan_replace_format(
+                    book_id, fmt, staged, expected_digest=digest
                 )
             )
-        code = _apply_actions(context, actions, json_mode=(args.format == "json"))
-    except BaseException:
-        for path, data in reversed(originals):
-            path.write_bytes(data)
-        raise
-    if code != 0:
-        for path, data in reversed(originals):
-            path.write_bytes(data)
+        code = _apply_actions(context, actions, json_mode=quiet)
 
     if args.format == "json":
         print(

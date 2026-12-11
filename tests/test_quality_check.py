@@ -1044,6 +1044,32 @@ class TestFixAndSearch(PluginTestCase):
         self.assertEqual(json.loads(out_d)["action_count"], 1)
         self.assertEqual(mpath.read_bytes(), initial)
 
+        # Refused writes may prepare scratch files, but never touch the book.
+        original_stat = mpath.stat()
+        real_update = plugin.mobi_exth.update_exth_asin
+
+        def update_only_staged(target, *args):
+            self.assertFalse(target.is_relative_to(self.scratch.parent))
+            return real_update(target, *args)
+
+        for running, backup in ((True, str(self.backup_dir)), (False, None)):
+            with (
+                self.subTest(running=running, backup=backup),
+                self._context(True) as refused,
+                mock.patch("cquarry_cli.guards.calibre_running", return_value=running),
+                mock.patch.object(
+                    plugin.mobi_exth, "update_exth_asin", side_effect=update_only_staged
+                ),
+                mock.patch.object(
+                    Path, "write_bytes", side_effect=AssertionError("direct write")
+                ),
+            ):
+                refused.backup_dir = backup
+                with self.assertRaises(PermissionError):
+                    plugin.fix(refused, ["--key", "fix_mobi_asin", "--ids", str(bid)])
+                self.assertEqual(mpath.read_bytes(), initial)
+                self.assertEqual(mpath.stat().st_mtime_ns, original_stat.st_mtime_ns)
+
         # Rollback when WriteGate.apply returns non-zero restores exact bytes
         ctx_fail = self._context(True)
         with (
