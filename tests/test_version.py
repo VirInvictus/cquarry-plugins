@@ -1,5 +1,6 @@
 """The version-sync pin: VERSION == pyproject == the newest patchnotes heading."""
 
+import re
 import tomllib
 import unittest
 from pathlib import Path
@@ -18,8 +19,13 @@ def _pyproject_version() -> str:
 
 def _patchnotes_version() -> str:
     for line in (REPO / "patchnotes.md").read_text(encoding="utf-8").splitlines():
+        heading = re.fullmatch(
+            r"## v(\d+\.\d+\.\d+)(?: \(\d{4}-\d{2}-\d{2}\): \S.*)?", line
+        )
+        if heading:
+            return heading[1]
         if line.startswith("## v"):
-            return line.removeprefix("## v").strip()
+            raise AssertionError(f"invalid release heading: {line}")
     raise AssertionError("patchnotes.md carries no '## vX.Y.Z' heading")
 
 

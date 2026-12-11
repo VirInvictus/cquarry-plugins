@@ -1,9 +1,10 @@
 """Modify EPUB calls the pinned transform worker only on scratch copies."""
 
+import errno
 import json
 import shutil
 import zipfile
-from unittest import skipUnless
+from unittest import mock, skipUnless
 
 from tests._harness import PluginTestCase
 from tests.test_extract_isbn import _make_epub
@@ -37,7 +38,8 @@ class TestModifyEPUB(PluginTestCase):
             "json",
         ]
         for apply in (False, True):
-            rc, out, err = self.run_verb(args, apply=apply)
+            with mock.patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "link")):
+                rc, out, err = self.run_verb(args, apply=apply)
             self.assertEqual(rc, 0, out + err)
             self.assertEqual(json.loads(out)["planned_actions"], 1)
             with zipfile.ZipFile(target) as archive:

@@ -4,6 +4,8 @@ A GPL-3 port of kiwidude68's [Modify EPUB 1.8.14](https://github.com/kiwidude68/
 The transform engine runs through the existing Calibre executable on a
 scratch copy.
 
+Requires CalibreQuarry 3.103.0 and cquarry 1.34.3 or newer.
+
 ```text
 cquarry plugin run --library METADATA_DB modify_epub modify --ids 21,22 --remove-calibre-bookmarks --remove-os-artifacts
 cquarry plugin run --library METADATA_DB --apply --backup-dir BACKUPS modify_epub modify --ids 21 --remove-unused-images

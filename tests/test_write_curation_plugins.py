@@ -1,8 +1,9 @@
 """Host-gated tests for the optional network and PDF tools."""
 
+import errno
 from unittest import mock
 
-from tests._harness import PluginTestCase, db_connect
+from tests._harness import PluginTestCase, db_connect, load_plugin, offline_network
 
 SRU_RESPONSE = b"""<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
   <records><record><recordData><mods xmlns="http://www.loc.gov/mods/v3">
@@ -18,9 +19,13 @@ class TestLibraryCodes(PluginTestCase):
     def test_preview_then_apply_through_the_host(self):
         from io import BytesIO
 
-        with mock.patch(
-            "urllib.request.urlopen", side_effect=lambda *a, **kw: BytesIO(SRU_RESPONSE)
-        ) as request:
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=lambda *a, **kw: BytesIO(SRU_RESPONSE),
+            ) as request,
+        ):
             for apply in (False, True):
                 rc, output, err = self.run_verb(
                     ["scan", "--id", "1", "--all-codes", "--no-cache", "--delay", "0"],
@@ -47,6 +52,69 @@ class TestLibraryCodes(PluginTestCase):
 
 class TestCompressPDF(PluginTestCase):
     PLUGIN_NAME = "compress_pdf"
+
+    def test_uncatalogued_pdf_needs_export_directory_in_preview_and_apply(self):
+        pdf = self.tmp / "standalone.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        with (
+            mock.patch("shutil.which", return_value="/mock/gs"),
+            mock.patch("subprocess.check_output") as probe,
+            mock.patch("subprocess.run") as worker,
+        ):
+            for apply in (False, True):
+                with self.subTest(apply=apply):
+                    rc, _, err = self.run_verb(["compress", str(pdf)], apply=apply)
+                    self.assertEqual(rc, 2)
+                    self.assertIn("use --out-dir", err)
+            probe.assert_not_called()
+            worker.assert_not_called()
+
+    def test_preview_requires_unused_export_filename(self):
+        pdf = self.tmp / "standalone.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        output = self.tmp / "outputs"
+        output.mkdir()
+        destination = output / pdf.name
+        destination.symlink_to(output / "unused.pdf")
+        with (
+            mock.patch("shutil.which", return_value="/mock/gs"),
+            mock.patch("subprocess.check_output") as probe,
+            mock.patch("subprocess.run") as worker,
+        ):
+            rc, _, err = self.run_verb(["compress", str(pdf), "--out-dir", str(output)])
+        self.assertEqual(rc, 2)
+        self.assertIn("unused path", err)
+        probe.assert_not_called()
+        worker.assert_not_called()
+
+    def test_pdf_probes_handle_missing_files_and_bad_output(self):
+        plugin = load_plugin("compress_pdf")
+        pdf = self.tmp / "missing.pdf"
+        with mock.patch("shutil.which", return_value=None):
+            self.assertIsNone(plugin.pdf_features(pdf)["pages"])
+
+        pdf.write_bytes(b"%PDF-1.4")
+        with (
+            mock.patch("shutil.which", return_value="/mock/probe"),
+            mock.patch("subprocess.check_output", return_value="Pages: unknown\n"),
+        ):
+            self.assertIsNone(plugin.page_count(pdf))
+            self.assertIsNone(plugin.pdf_features(pdf)["pages"])
+        with (
+            mock.patch("shutil.which", return_value="/mock/probe"),
+            mock.patch("subprocess.check_output", side_effect=FileNotFoundError),
+        ):
+            self.assertIsNone(plugin.page_count(pdf))
+            self.assertIsNone(plugin.pdf_features(pdf)["pages"])
+
+    def test_inspect_finds_uppercase_pdf_extensions(self):
+        folder = self.tmp / "documents"
+        folder.mkdir()
+        (folder / "example.PDF").write_bytes(b"%PDF-1.4")
+        with mock.patch("shutil.which", return_value=None):
+            rc, out, err = self.run_verb(["inspect", str(folder), "--min-size-mb", "0"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("example.PDF", out)
 
     def test_preview_then_apply_preserves_the_original_and_syncs_size(self):
         from pathlib import Path
@@ -82,7 +150,8 @@ class TestCompressPDF(PluginTestCase):
             self.assertEqual(pdf.read_bytes(), source.read_bytes())
             with self.make_context() as context:
                 self.assertEqual(set(context.format_paths(book_id)), {"PDF"})
-            rc, _, err = self.run_verb(["compress", str(pdf)], apply=True)
+            with mock.patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "link")):
+                rc, _, err = self.run_verb(["compress", str(pdf)], apply=True)
             self.assertEqual(rc, 0, err)
         self.assertEqual(pdf.read_bytes(), new_pdf)
         with self.make_context() as context:
