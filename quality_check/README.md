@@ -30,7 +30,12 @@ Verbs:
 - `check [--family all|metadata|missing|covers|mobi|epub] [--ids ID,... | --search QUERY] [--max-tags N] [--initials-mode A.B.] [--cover-mode no-cover|size|dimensions|aspect] [--format text|json]`:
   runs the full check battery (19 metadata checks including language-aware
   `check_title_sort`, 11 missing-data saved searches, 4 cover modes, 4 MOBI/AZW
-  EXTH checks, and 41 ePub structure/jacket/cover/conversion/style checks).
+  EXTH checks, and 41 EPUB structure/jacket/cover/conversion/style checks).
+  For cover checks, use `--cover-size KIB`, `--cover-width PX` and/or
+  `--cover-height PX`, or `--cover-aspect WIDTH_OVER_HEIGHT`. Select a
+  comparison with `--cover-op`: use `lt` or `gt` for size, and
+  `lt`, `gt`, `eq`, or `neq` for dimensions and aspect ratio.
+  `--cover-tolerance PERCENT` sets the aspect ratio tolerance (default 10).
 - `fix --key KEY [--ids ID,... | --search QUERY] [--initials-mode A.B.] [--dry-run] [--format text|json]`:
   dry-run by default; `--apply` executes behind the host's WriteGate and
   mandatory out-of-tree backup rail. Supported keys: `fix_swap_author_names`,

@@ -1,7 +1,6 @@
 # The CalibreQuarry plugin manifest contract; the field semantics live in the
 # repo spec.md and the host checks all three version gates fail-closed at
-# install, update, and load. The check battery is multi-file (the package
-# loader, host >=3.96.0).
+# install, update, and load. See [requires] below for this plugin's floors.
 
 schema = 1
 name = "quality_check"

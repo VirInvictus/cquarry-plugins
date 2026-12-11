@@ -33,6 +33,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `description` | One human line. |
 | `[requires]` | Minimum host and engine versions. See the version floors below. |
 | `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. |
+| `[verify]` | Optional `probes` list of plugin verb and argument strings. The host runs each as a dry run against a fresh scratch library, never against the live library. |
 
 ### The version floors (fail-closed)
 

@@ -1,8 +1,13 @@
 # Modify EPUB
 
-A GPL-3 port of kiwidude68's [Modify EPUB 1.8.14](https://github.com/kiwidude68/calibre_plugins/tree/e14a679/modify_epub).
-The transform engine runs through the existing Calibre executable on a
-scratch copy.
+Preview or apply upstream EPUB transformations. The engine runs through the existing Calibre executable on a scratch copy.
+
+## Upstream provenance (attribution)
+
+- Upstream repository: [kiwidude68/calibre_plugins](https://github.com/kiwidude68/calibre_plugins)
+- Upstream plugin folder: [`modify_epub`](https://github.com/kiwidude68/calibre_plugins/tree/e14a679/modify_epub), version tracked: **1.8.14**
+- Upstream license: GPL-3.0 (see the manifest's `[upstream]` section)
+- Derivation class: `port`
 
 Requires CalibreQuarry 3.103.0 and cquarry 1.34.3 or newer.
 

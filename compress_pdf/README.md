@@ -10,11 +10,15 @@ Requires CalibreQuarry 3.103.0 and cquarry 1.34.3 or newer.
 
 ```text
 cquarry plugin run --library METADATA_DB compress_pdf inspect --min-size-mb 50
+cquarry plugin run --library METADATA_DB compress_pdf inspect BOOK.pdf
 cquarry plugin run --library METADATA_DB compress_pdf compress BOOK.pdf --preset ebook
 cquarry plugin run --library METADATA_DB --apply --backup-dir BACKUPS compress_pdf compress BOOK.pdf
 ```
 
-The default is a dry run. Ghostscript writes a temporary file, and Poppler's
+`inspect [PATH]` accepts a PDF file or a directory. It defaults to the
+library directory and applies `--min-size-mb` only to directory scans.
+
+Compression defaults to a dry run. Ghostscript writes a temporary file, and Poppler's
 `pdfinfo`, when present, verifies that the page count is unchanged. A conversion
 that cannot be verified or uses more space is refused. Applying to a library
 format preserves the first `ORIGINAL_PDF` and updates its registered size. Use

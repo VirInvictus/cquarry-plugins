@@ -1,8 +1,18 @@
 # Count Pages
 
-A GPL-3 port of kiwidude68's [Count Pages 1.15.3](https://github.com/kiwidude68/calibre_plugins/tree/e14a679/count_pages).
+Estimate or download page counts and report word and readability metrics.
+
+## Upstream provenance (attribution)
+
+- Upstream repository: [kiwidude68/calibre_plugins](https://github.com/kiwidude68/calibre_plugins)
+- Upstream plugin folder: [`count_pages`](https://github.com/kiwidude68/calibre_plugins/tree/e14a679/count_pages), version tracked: **1.15.3**
+- Upstream license: GPL-3.0 (see the manifest's `[upstream]` section)
+- Derivation class: `port`
+
 The calculation sources retain their upstream notices. The bundled NLTK
 source carries its Apache 2.0 notice in `_calibre_vendor/nltk_lite`.
+
+Requires CalibreQuarry 3.103.0 and cquarry 1.33.0 or newer.
 
 ```text
 cquarry plugin run --library METADATA_DB count_pages estimate --ids 21,22 --metrics pages,words --algorithm ade
@@ -17,6 +27,18 @@ or `--native-pages` to plan writes. Column targets must be editable.
 Use the host's `--apply` and `--backup-dir` before the plugin name to execute.
 If any selected book returns an error, the run reports it and cancels all
 writes. `totals` ignores boolean values.
+
+Select books by `--ids` or `--search QUERY` and choose `--format text|json`
+for any verb. For `estimate` or `download`, use `--preferred-format FORMAT`
+to try one format first and `--input-order FORMAT,...` to order the next
+choices. The remaining supported formats still serve as fallbacks.
+`--chars-per-page N` sets the denominator for the `chars` algorithm
+(default 1500); `--icu-words` is the default, and `--no-icu-words`
+disables it. `--overwrite` is the default for metric writes;
+`--no-overwrite` fills missing values only. `--update-if-unchanged`
+also plans actions for values that already match. On `download`,
+`--all-sources` tries the supported providers in order until one returns
+a count, unless `--source` selects providers explicitly.
 
 Downloaded native counts use algorithm `-1` to mark an external count and
 leave the source format empty. Provider errors appear in the report.
