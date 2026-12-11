@@ -140,6 +140,82 @@ class TestActions(PluginTestCase):
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM data").fetchone()[0], 1)
         conn.close()
 
+    def test_merge_gate_refusal_leaves_keeper_directory_untouched(self) -> None:
+        _seed_library(
+            self.scratch, [("Keeper", ["Author"], None), ("Source", ["Author"], None)]
+        )
+        with db_connect(self.scratch) as db:
+            (keeper, dup) = [
+                row[0] for row in db.execute("SELECT id FROM books ORDER BY id")
+            ]
+        keep_file = _install_format(self.scratch, keeper, "MOBI", b"keeper")
+        _install_format(self.scratch, dup, "EPUB", b"source")
+        original_stat = keep_file.parent.stat()
+        args = ["merge", "--keeper", str(keeper), "--ids", str(dup)]
+        for running, backup in ((True, str(self.backup_dir)), (False, None)):
+            with (
+                self.subTest(running=running, backup=backup),
+                self._context(True) as context,
+                mock.patch("cquarry_cli.guards.calibre_running", return_value=running),
+                mock.patch(
+                    "shutil.copy", side_effect=AssertionError("copy before gate")
+                ),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                context.backup_dir = backup
+                with self.assertRaises(PermissionError):
+                    run_plugin_verb(self._manifest(), context, args)
+            self.assertEqual(list(keep_file.parent.iterdir()), [keep_file])
+            self.assertEqual(
+                keep_file.parent.stat().st_mtime_ns, original_stat.st_mtime_ns
+            )
+
+    def test_merge_with_all_missing_sources_skips_apply(self) -> None:
+        _seed_library(self.scratch, [("Keeper", ["Author"], None)])
+        with db_connect(self.scratch) as db:
+            keeper = db.execute("SELECT id FROM books").fetchone()[0]
+        args = ["merge", "--keeper", str(keeper), "--ids", str(keeper + 100)]
+        with self._context(True) as context:
+            with mock.patch.object(
+                type(context.write), "apply", return_value=0
+            ) as apply_batch:
+                code, output = self._run(args + ["--format", "json"], apply=True)
+                self.assertEqual(code, 0)
+                self.assertFalse(json.loads(output)["applied"])
+                code, output = self._run(args, apply=True)
+                self.assertEqual(code, 0)
+                self.assertIn("nothing to merge", output)
+                self.assertNotIn("merged", output)
+            apply_batch.assert_not_called()
+
+    def test_merge_discards_copy_when_later_database_action_fails(self) -> None:
+        _seed_library(
+            self.scratch, [("Keeper", ["Author"], None), ("Source", ["Author"], None)]
+        )
+        with db_connect(self.scratch) as db:
+            (keeper, dup) = [
+                row[0] for row in db.execute("SELECT id FROM books ORDER BY id")
+            ]
+            keeper_path = db.execute(
+                "SELECT path FROM books WHERE id = ?", (keeper,)
+            ).fetchone()[0]
+        payload = b"source"
+        src = _install_format(self.scratch, dup, "EPUB", payload)
+        with mock.patch(
+            "cquarry.write.WritableCalibreDB.remove_book",
+            side_effect=ValueError("fixture failure"),
+        ):
+            rc, _, err = self.run_verb(
+                ["merge", "--keeper", str(keeper), "--ids", str(dup)], apply=True
+            )
+        self.assertEqual(rc, 1, err)
+        self.assertIn("fixture failure", err)
+        self.assertFalse((self.scratch.parent / keeper_path).exists())
+        self.assertEqual(src.read_bytes(), payload)
+        with self._context(False) as context:
+            self.assertEqual(context.format_paths(keeper), {})
+            self.assertIsNotNone(context.db.get_book(dup))
+
     def test_merge_moves_formats_fills_and_removes(self) -> None:
         _seed_library(
             self.scratch,
@@ -418,7 +494,7 @@ class TestActions(PluginTestCase):
     def test_host_verify_still_passes(self) -> None:
         report, manifest, _digest = verify(PLUGIN_DIR)
         self.assertTrue(report.ok, report.lines)
-        self.assertEqual(manifest.version, "0.6.0")
+        self.assertEqual(manifest.version, "0.6.1")
 
     def test_merge_rating_converts_internal_scale(self) -> None:
         _seed_library(

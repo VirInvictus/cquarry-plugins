@@ -4,7 +4,7 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.6.0"
+version = "0.6.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]

@@ -1246,17 +1246,17 @@ def _book_row(db, book_id):
 
 
 def _plan_merge(context, keeper, sources, fields, *, trash=False):
-    """The merge plan: (actions, plan_lines, file_copies).
+    """Return the actions, report lines, format copies, and found source count.
 
-    File copies happen outside the batch (files are not transactional);
-    the actions cover the row-level mutations in one transaction.
-    Returns (None, [], []) when the keeper book does not exist."""
+    Format registrations come first so copied formats can follow a later
+    keeper path change. Return no actions plan when the keeper is missing.
+    """
     from cquarry.helpers import calibre_rating_to_stars
 
     db = context.db
     keeper_row = _book_row(db, keeper)
     if keeper_row is None:
-        return None, [], []
+        return None, [], [], 0
     keeper_formats = set(db.get_formats(keeper).keys())
     root = Path(context.db_path).parent
     keeper_dir = root / keeper_row["path"]
@@ -1267,7 +1267,7 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False):
         f"merge: keeper #{keeper} {keeper_row['title']!r}; "
         f"sources: {', '.join('#' + str(s) for s in sources)}"
     ]
-    copies: list[tuple[Path, Path]] = []
+    copies: list[tuple[str, Path, Path, int]] = []
     planned_dests: set[Path] = set()
     orig_lists = {
         f: list(keeper_row.get(f) or []) for f in ("authors", "tags", "languages")
@@ -1297,11 +1297,11 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False):
             size = src_path.stat().st_size
             dest = keeper_dir / f"{stem}.{fmt.lower()}"
             counter = 2
-            while dest.exists() or dest in planned_dests:
+            while dest.exists() or dest.is_symlink() or dest in planned_dests:
                 dest = keeper_dir / f"{stem}-{counter}.{fmt.lower()}"
                 counter += 1
             planned_dests.add(dest)
-            copies.append((src_path, dest))
+            copies.append((fmt, src_path, dest, size))
             format_actions.append(
                 context.plan.plan_add_format(keeper, fmt, dest.stem, size)
             )
@@ -1371,7 +1371,7 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False):
         )
     # Register copied formats before set_authors (which may re-lay the book dir).
     actions = format_actions + scalar_actions + list_actions + remove_actions
-    return actions, lines, copies
+    return actions, lines, copies, len(remove_actions)
 
 
 def _field_action(context, book_id, field, value):
@@ -1392,6 +1392,64 @@ def _field_action(context, book_id, field, value):
     if field == "comments":
         return w.plan_set_comments(book_id, value)
     raise ValueError(f"field {field!r} is not mergeable")
+
+
+def _apply_merge(context, keeper, actions, copies, *, json_mode):
+    """Run file copies with their registrations inside the guarded batch."""
+    installed: list[tuple[str, Path]] = []
+    created_dirs: list[Path] = []
+    library = context.library_dir.resolve()
+
+    def copy_action(copy, register):
+        fmt, src, dest, size = copy
+
+        def apply(writer):
+            parent = dest.parent.resolve()
+            if not parent.is_relative_to(library) or parent == library:
+                raise ValueError(
+                    "merge destination must be in the keeper's library folder"
+                )
+            dest_path = parent / dest.name
+            missing = []
+            while not parent.exists():
+                missing.append(parent)
+                parent = parent.parent
+            for directory in reversed(missing):
+                directory.mkdir()
+                created_dirs.append(directory)
+
+            with src.open("rb") as source, dest_path.open("xb") as output:
+                installed.append((fmt, dest_path))
+                shutil.copyfileobj(source, output)
+            if dest_path.stat().st_size != size:
+                raise ValueError(f"source format changed size during merge: {src}")
+            shutil.copymode(src, dest_path)
+            return register(writer)
+
+        return apply
+
+    guarded = [
+        (label, copy_action(copy, register))
+        for copy, (label, register) in zip(copies, actions[: len(copies)], strict=True)
+    ]
+    code = 1
+    try:
+        code = _apply_actions(
+            context, guarded + actions[len(copies) :], json_mode=json_mode
+        )
+        return code
+    finally:
+        if code and (installed or created_dirs):
+            # An error during post-commit work can leave registered formats.
+            # Keep those files even if WriteGate reports a failed operation.
+            context.close()
+            registered = context.db.get_formats(keeper)
+            for fmt, path in reversed(installed):
+                if fmt not in registered:
+                    path.unlink(missing_ok=True)
+            for directory in reversed(created_dirs):
+                with contextlib.suppress(OSError):
+                    directory.rmdir()
 
 
 def merge(context, argv: list[str]) -> int:
@@ -1432,7 +1490,7 @@ def merge(context, argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
-    actions, lines, copies = _plan_merge(
+    actions, lines, copies, found_sources = _plan_merge(
         context, args.keeper, sources, fields, trash=args.trash
     )
     if actions is None:
@@ -1470,27 +1528,20 @@ def merge(context, argv: list[str]) -> int:
         else:
             print(f"plan: {len(actions)} action(s) in one transaction")
         return 0
-    copied: list[Path] = []
-    try:
-        for src, dest in copies:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(src, dest)
-            copied.append(dest)
-        code = _apply_actions(context, actions, json_mode=(args.format == "json"))
-    except Exception:
-        for dest in copied:
-            dest.unlink(missing_ok=True)
-        raise
-    if code != 0:
-        for dest in copied:
-            dest.unlink(missing_ok=True)
+    code = (
+        _apply_merge(
+            context, args.keeper, actions, copies, json_mode=args.format == "json"
+        )
+        if actions
+        else 0
+    )
     if args.format == "json":
         print(
             json.dumps(
                 {
                     "action_count": len(actions),
                     "actions": [label for label, _act in actions],
-                    "applied": code == 0,
+                    "applied": bool(actions) and code == 0,
                     "dry_run": False,
                     "exit_code": code,
                     "file_copies": len(copies) if code == 0 else 0,
@@ -1503,9 +1554,11 @@ def merge(context, argv: list[str]) -> int:
             )
         )
         return code
-    if code == 0:
+    if not actions:
+        print("nothing to merge")
+    elif code == 0:
         print(
-            f"merged {len(sources)} source book(s) into #{args.keeper}: "
+            f"merged {found_sources} source book(s) into #{args.keeper}: "
             f"{len(actions)} action(s), {len(copies)} file copy(ies)"
         )
     return code

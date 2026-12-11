@@ -1,5 +1,12 @@
 # Patchnotes
 
+## v0.14.1 (2026-12-10): Guard duplicate merges and MOBI repairs before writing
+
+- Quality Check stages MOBI EXTH repairs and uses the host's atomic format
+  replacement. Refused applies leave the original file and timestamp alone.
+- Find Duplicates copies formats inside the guarded write batch, cleans up
+  copies that fail to register, and reports an empty merge accurately (#20).
+
 ## v0.14.0 (2026-12-10): Require safer format writes and keep HTTP fixtures offline
 
 - Compress PDF checks ownership before preview and apply, requires a new

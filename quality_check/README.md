@@ -42,7 +42,8 @@ Verbs:
   Custom series are reported as deferred to preserve their index), and
   `check_fix_book_paths` (preview or apply folder and format-name repair
   through WriteGate). Path repair requires CalibreQuarry 4.1.0 and cquarry
-  1.34.3 or newer.
+  1.34.3 or newer. MOBI EXTH repair stages a copy and applies it through
+  the same gate, which verifies the original and updates the stored size.
   `fix_normalize_notes` stays deferred awaiting a host notes writer;
   `cleanup_opf_files` stays declined per upstream's warning.
 - `search-epub --pattern REGEX [--scope html,plaintext,css,opf,ncx,zip] [--ignore-case|--case-sensitive] [--all-matches] [--exclude-matches] [--ids ID,... | --search QUERY] [--format text|json]`:
