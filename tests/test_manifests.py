@@ -96,6 +96,14 @@ class TestManifestContract(unittest.TestCase):
                     set(caps).issubset(CAPABILITIES), f"unknown capability: {caps}"
                 )
 
+    def test_guarded_format_plugins_require_safe_engine(self) -> None:
+        for plugin_dir in ("compress_pdf", "modify_epub", "quality_check"):
+            with self.subTest(plugin=plugin_dir):
+                floor = _load_manifest(plugin_dir)["requires"]["cquarry"]
+                self.assertGreaterEqual(
+                    tuple(map(int, floor[2:].split("."))), (1, 34, 3)
+                )
+
     def test_version_floors_are_declared(self) -> None:
         for plugin_dir in PLUGIN_DIRS:
             manifest = _load_manifest(plugin_dir)

@@ -31,6 +31,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
 | `entry` | `module:function` registration hook the host imports and calls. |
 | `description` | One human line. |
+| `[requires]` | Minimum host and engine versions. See the version floors below. |
 | `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. |
 
 ### The version floors (fail-closed)
@@ -68,12 +69,15 @@ outside the library. Library Codes uses the bounded network gate and plans
 identifier changes before apply. Compress PDF stages and verifies each
 replacement before handing it to the host. The host preserves the first
 original, synchronizes format and matching page-cache sizes, and refuses
-out-of-date plans. Export destinations must be new and outside the library.
-These two plugins require CalibreQuarry 3.103.0 and cquarry 1.33.0.
+out-of-date plans. Compress PDF requires a catalogued PDF or an explicit new
+export destination outside the library in both preview and apply. Library
+Codes and Compress PDF require CalibreQuarry 3.103.0 or newer. Library Codes
+requires cquarry 1.33.0 or newer, and Compress PDF requires cquarry 1.34.3
+or newer.
 
 Quality Check repairs drifted book folders through the host's planning
 and write gates. JSON apply requests quiet actions and a quiet batch summary.
-Quality Check 0.8.0 requires CalibreQuarry 4.1.0 and cquarry 1.34.0 or newer.
+Quality Check requires CalibreQuarry 4.1.0 and cquarry 1.34.3 or newer.
 
 ### Upstream Calibre worker processes
 
@@ -88,6 +92,10 @@ archive checks before the format plan can reach the guarded write path.
 Manage Series applies explicit ordered rows through the series, custom
 series, and empty-book actions. Conflicting indices require an explicit
 override before apply.
+
+These three ports require CalibreQuarry 3.103.0 or newer. Count Pages and
+Manage Series require cquarry 1.33.0 or newer. Modify EPUB requires cquarry
+1.34.3 or newer.
 
 ### Source discovery
 

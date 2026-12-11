@@ -47,11 +47,14 @@ def page_count(path: Path) -> int | None:
             errors="replace",
             timeout=PROBE_TIMEOUT,
         )
-    except subprocess.CalledProcessError, subprocess.TimeoutExpired:
+    except OSError, subprocess.SubprocessError:
         return None
     for line in out.splitlines():
         if line.startswith("Pages:"):
-            return int(line.split(":", 1)[1].strip())
+            try:
+                return int(line.split(":", 1)[1].strip())
+            except ValueError:
+                return None
     return None
 
 
@@ -60,7 +63,7 @@ def pdf_features(path: Path) -> dict:
     Returns a dict; values are None when the underlying tool isn't available or
     the field is absent. Never raises."""
     f: dict = {
-        "size": path.stat().st_size,
+        "size": None,
         "pages": None,
         "optimized": None,
         "form": None,  # 'AcroForm', 'XFA', or 'none'
@@ -70,6 +73,11 @@ def pdf_features(path: Path) -> dict:
         "image_count": 0,
         "tagged": None,
     }
+    try:
+        f["size"] = path.stat().st_size
+    except OSError:
+        return f
+
     pdfinfo = shutil.which("pdfinfo")
     if pdfinfo:
         try:
@@ -85,7 +93,8 @@ def pdf_features(path: Path) -> dict:
                     continue
                 k, v = (s.strip() for s in line.split(":", 1))
                 if k == "Pages":
-                    f["pages"] = int(v)
+                    if v.isdecimal():
+                        f["pages"] = int(v)
                 elif k == "Optimized":
                     f["optimized"] = v.lower() == "yes"
                 elif k == "Form":
@@ -94,7 +103,7 @@ def pdf_features(path: Path) -> dict:
                     f["javascript"] = v.lower() == "yes"
                 elif k == "Tagged":
                     f["tagged"] = v.lower() == "yes"
-        except subprocess.CalledProcessError, subprocess.TimeoutExpired:
+        except OSError, ValueError, subprocess.SubprocessError:
             pass
 
     pdfdetach = shutil.which("pdfdetach")
@@ -115,7 +124,7 @@ def pdf_features(path: Path) -> dict:
                 if s.split()[0].isdigit() and "embedded files" in s:
                     f["attachments"] = int(s.split()[0])
                     break
-        except subprocess.CalledProcessError, subprocess.TimeoutExpired:
+        except OSError, ValueError, subprocess.SubprocessError:
             pass
 
     pdfimages = shutil.which("pdfimages")
@@ -143,7 +152,7 @@ def pdf_features(path: Path) -> dict:
             f["image_count"] = len(dpis)
             if dpis:
                 f["avg_dpi"] = sum(dpis) // len(dpis)
-        except subprocess.CalledProcessError, subprocess.TimeoutExpired:
+        except OSError, ValueError, subprocess.SubprocessError:
             pass
 
     return f
@@ -153,6 +162,8 @@ def recommend(features: dict) -> tuple[str, str]:
     """Return (verdict, rationale) based on the feature report.
     verdict in: 'ebook', 'printer', 'skip-small', 'skip-optimized',
                 'skip-already-low-dpi', 'manual'."""
+    if features["size"] is None:
+        return "manual", "file size unavailable"
     size_mb = features["size"] / (1 << 20)
     if size_mb < 50:
         return "skip-small", f"only {size_mb:.0f} MB, not worth the round-trip"
@@ -205,7 +216,8 @@ def inspect_one(path: Path, brief: bool = False) -> dict:
     f["rationale"] = why
     if not brief:
         ui.tqdm.write(f"{ui.BOLD}{path}{ui.RESET}")
-        ui.tqdm.write(f"  size:           {fmt_size(f['size'])}")
+        size = fmt_size(f["size"]) if f["size"] is not None else "unavailable"
+        ui.tqdm.write(f"  size:           {size}")
         ui.tqdm.write(f"  pages:          {f['pages']}")
         ui.tqdm.write(f"  optimized:      {f['optimized']}")
         ui.tqdm.write(f"  form:           {f['form']}")
@@ -218,7 +230,7 @@ def inspect_one(path: Path, brief: bool = False) -> dict:
         )
         ui.tqdm.write(f"  verdict:        {verdict}")
         ui.tqdm.write(f"  rationale:      {why}")
-        ui.tqdm.write()
+        ui.tqdm.write("")
     return f
 
 
@@ -229,7 +241,10 @@ def inspect_path(target: Path, min_size_mb: int) -> None:
         return
     min_bytes = min_size_mb * (1 << 20)
     pdfs: list[tuple[int, Path]] = []
-    for p in ui.tqdm(list(target.rglob("*.pdf")), desc=ui.info("Finding PDFs")):
+    candidates = list(target.rglob("*.pdf", case_sensitive=False))
+    for p in ui.tqdm(candidates, desc=ui.info("Finding PDFs")):
+        if not p.is_file():
+            continue
         try:
             sz = p.stat().st_size
         except OSError:
@@ -274,9 +289,10 @@ def inspect_path(target: Path, min_size_mb: int) -> None:
                 est_save = int(f["size"] * est_pct / 100 * 0.75)
                 total_save_printer += est_save
             label = f"~{est_pct}% est" if est_pct else "..."
-            ui.tqdm.write(f"  {fmt_size(f['size']):>10}  {label:>10}  {p}")
+            size = fmt_size(f["size"]) if f["size"] is not None else "unavailable"
+            ui.tqdm.write(f"  {size:>10}  {label:>10}  {p}")
     if total_save_ebook or total_save_printer:
-        ui.tqdm.write()
+        ui.tqdm.write("")
         if total_save_ebook:
             ui.tqdm.write(
                 f"Estimated savings if /ebook on the 'ebook' bucket: ~{fmt_size(total_save_ebook)}"
@@ -335,26 +351,36 @@ def _compress(context, args) -> int:
     if not original.is_file() or original.suffix.lower() != ".pdf":
         print(f"ERROR: expected a readable PDF: {original}", file=sys.stderr)
         return 2
-    gs = shutil.which("gs")
-    if not gs:
-        print("ERROR: Ghostscript (gs) is required on PATH.", file=sys.stderr)
-        return 2
-
     export = None
     book_id = None
     if args.out_dir:
-        export = (args.out_dir.expanduser() / original.name).resolve()
-        if export.is_relative_to(context.library_dir) or export.exists():
+        export = args.out_dir.expanduser().resolve() / original.name
+        if (
+            export.is_relative_to(context.library_dir.resolve())
+            or export.is_symlink()
+            or export.exists()
+        ):
             print(
                 f"ERROR: export requires an unused path outside the library: {export}",
                 file=sys.stderr,
             )
             return 2
-    elif not context.dry_run:
+    else:
         book_id = context.db.find_book_by_path(str(original))
-        if book_id is None or context.format_paths(book_id).get("PDF") != original:
+        catalogued = (
+            context.format_paths(book_id).get("PDF") if book_id is not None else None
+        )
+        if (
+            catalogued is None
+            or catalogued.parent.resolve() / catalogued.name != original
+        ):
             print("ERROR: use --out-dir for an uncatalogued PDF.", file=sys.stderr)
             return 2
+
+    gs = shutil.which("gs")
+    if not gs:
+        print("ERROR: Ghostscript (gs) is required on PATH.", file=sys.stderr)
+        return 2
 
     original_size = original.stat().st_size
     with original.open("rb") as stream:

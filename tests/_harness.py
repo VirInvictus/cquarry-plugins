@@ -9,6 +9,7 @@ import importlib.util
 import io
 import os
 import shutil
+import socket
 import sqlite3
 import sys
 import tempfile
@@ -34,6 +35,20 @@ except ImportError:  # pragma: no cover - CI installs the host before the suite
     build_scratch = None  # type: ignore[assignment]
     run_plugin_verb = None  # type: ignore[assignment]
     HOST_AVAILABLE = False
+
+
+@contextlib.contextmanager
+def offline_network():
+    """Fail before a fixture can make a DNS lookup or open a connection."""
+    error = AssertionError("unexpected network use in an offline fixture")
+    with (
+        mock.patch.object(socket, "getaddrinfo", side_effect=error),
+        mock.patch.object(socket, "gethostbyname", side_effect=error),
+        mock.patch.object(socket, "gethostbyname_ex", side_effect=error),
+        mock.patch.object(socket.socket, "connect", side_effect=error),
+        mock.patch.object(socket.socket, "connect_ex", side_effect=error),
+    ):
+        yield
 
 
 def load_plugin(plugin_name: str, alias: str | None = None):

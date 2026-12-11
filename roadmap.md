@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.13.0.
+What is done, what is next. Updated as of v0.14.0.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.13.0)
+## Completed phases (v0.1.0 - v0.14.0)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -62,6 +62,10 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
 - [x] **Manage Series (v0.12.0, issue #8)**: standard and custom series planning,
       index conflict checks, metadata edits, and empty series entries.
+
+- [x] **Format safeguards and offline fixtures (v0.14.0, 2026-12-10)**:
+      Compress PDF validates preview and export paths, three plugins require
+      cquarry 1.34.3, and both HTTP fixtures run offline (#16, #36, #37).
 
 ## Deferred & next lanes
 

@@ -6,6 +6,8 @@ This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's compress_pdf.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/compress_pdf.py).
 The source is MIT-licensed. See [LICENSE.source](LICENSE.source).
 
+Requires CalibreQuarry 3.103.0 and cquarry 1.34.3 or newer.
+
 ```text
 cquarry plugin run --library METADATA_DB compress_pdf inspect --min-size-mb 50
 cquarry plugin run --library METADATA_DB compress_pdf compress BOOK.pdf --preset ebook
@@ -16,4 +18,5 @@ The default is a dry run. Ghostscript writes a temporary file, and Poppler's
 `pdfinfo`, when present, verifies that the page count is unchanged. A conversion
 that cannot be verified or uses more space is refused. Applying to a library
 format preserves the first `ORIGINAL_PDF` and updates its registered size. Use
-`--out-dir` with apply to write an out-of-tree copy of a standalone PDF.
+`--out-dir` to preview or export a standalone PDF. The destination must be
+a new path outside the library.

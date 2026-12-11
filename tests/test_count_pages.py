@@ -6,7 +6,7 @@ import shutil
 import zipfile
 from unittest import mock, skipUnless
 
-from tests._harness import PluginTestCase, db_connect
+from tests._harness import PluginTestCase, db_connect, offline_network
 
 
 class TestCountPages(PluginTestCase):
@@ -22,9 +22,12 @@ class TestCountPages(PluginTestCase):
             db.execute(
                 "INSERT INTO identifiers(book, type, val) VALUES (1, 'goodreads', '123')"
             )
-        with mock.patch(
-            "urllib.request.urlopen",
-            side_effect=lambda *a, **kw: io.BytesIO(b'{"numPages":144}'),
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=lambda *a, **kw: io.BytesIO(b'{"numPages":144}'),
+            ) as request,
         ):
             rc, output, err = self.run_verb(
                 ["download", "--ids", "1", "--native-pages", "--format", "json"],
@@ -33,6 +36,7 @@ class TestCountPages(PluginTestCase):
             )
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(output)["books"][0]["metrics"], {"pages": 144})
+        request.assert_called_once()
         rc, output, err = self.run_verb(
             ["totals", "--native-pages", "--format", "json"]
         )

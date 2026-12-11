@@ -1,5 +1,15 @@
 # Patchnotes
 
+## v0.14.0 (2026-12-10): Require safer format writes and keep HTTP fixtures offline
+
+- Compress PDF checks ownership before preview and apply, requires a new
+  export path outside the library, and handles unavailable PDF probes and
+  uppercase PDF extensions (#16).
+- Quality Check, Modify EPUB, and Compress PDF require cquarry 1.34.3 for
+  safer path repair, rollback, and original-format preservation (#36).
+- Count Pages and Library Codes tests use the host's HTTP opener and block
+  outbound network access during fixture runs (#37).
+
 ## v0.13.0
 
 Released 2026-12-04.
