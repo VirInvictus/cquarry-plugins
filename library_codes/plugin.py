@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
+from cquarry.helpers import unpipe_author
 from vir_tui import core as ui
 
 SRU_BASE = "http://lx2.loc.gov:210/LCDB"
@@ -99,7 +100,7 @@ def load_cache(path: str) -> dict[str, dict]:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
         return data if isinstance(data, dict) else {}
-    except FileNotFoundError, json.JSONDecodeError:
+    except FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError:
         return {}
 
 
@@ -112,7 +113,7 @@ def save_cache(context, path: Path, cache: dict[str, dict]) -> None:
 # LoC SRU
 # --------------------------------------------------------------------------
 def sru_url(cql: str, max_records: int = 5) -> str:
-    query = urllib.parse.quote(cql)
+    query = urllib.parse.quote(cql, safe="")
     return (
         f"{SRU_BASE}?version=1.1&operation=searchRetrieve&recordSchema=mods"
         f"&maximumRecords={max_records}&query={query}"
@@ -120,7 +121,8 @@ def sru_url(cql: str, max_records: int = 5) -> str:
 
 
 def isbn_query(isbn: str) -> str:
-    return f"bath.isbn={isbn}"
+    cleaned = isbn.replace('"', "").replace("\\", "\\\\")
+    return f'bath.isbn="{cleaned}"'
 
 
 def title_fragment(title: str, cap: int = 45) -> str:
@@ -142,7 +144,7 @@ def author_surname(name: str) -> str:
     a plain display name. Empty when unusable (no name, or the Calibre
     'Unknown' placeholder): the caller skips the fallback then, because the
     client-side filter could never certify a record for it."""
-    s = " ".join((name or "").split())
+    s = " ".join(unpipe_author(name).split())
     if not s or s.lower() == "unknown":
         return ""
     if "," in s:
@@ -246,7 +248,7 @@ def author_matches(name_parts: list[str], author: str) -> bool:
     work-level caveat in the report is the honest boundary of a surname
     filter. Unusable authors (empty, the 'Unknown' placeholder) match
     nothing."""
-    folded = " ".join((author or "").split()).lower()
+    folded = " ".join(unpipe_author(author).split()).lower()
     if not folded or folded == "unknown":
         return False
     head = folded.split(",", 1)[0].strip() if "," in folded else ""
@@ -437,9 +439,11 @@ MISSES_RUN_SECTIONS_KEPT = 8
 _MISSES_RUN_MARKER = "# --- run "
 
 
-def write_misses_worklist(context, results: list[dict], path: Path, mode: str) -> int:
+def write_misses_worklist(
+    context, results: list[dict], path: Path, mode: str, *, refresh: bool
+) -> int:
     """Append this run's manual-research worklist as a timestamped section:
-    every book the SRU pass could not code, one per line as
+    books still missing an LCC, or unmatched refresh candidates, one per line as
     `id<TAB>isbn<TAB>ddc<TAB>title`, under a `# --- run <UTC stamp>
     (<mode>): N miss(es) of M queried` header with the id list beside it.
     Append, never truncate (issue #36: any later run, however small, used
@@ -447,7 +451,9 @@ def write_misses_worklist(context, results: list[dict], path: Path, mode: str) -
     MISSES_RUN_SECTIONS_KEPT sections, with pre-marker (single-run-era)
     content counting as one legacy section until pruned. A report artifact,
     not a database write: it is produced in dry runs too."""
-    misses = [r for r in results if not r.get("lcc")]
+    misses = [
+        row for row in results if not row.get("lcc") and (refresh or not row["has_lcc"])
+    ]
     if not misses:
         return 0
 
@@ -538,7 +544,7 @@ def report(results: list[dict], quiet: bool, want_ddc: bool = False) -> None:
 def scan(context, argv: list[str]) -> int:
     try:
         return _scan(context, argv)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
@@ -670,8 +676,9 @@ def _scan(context, argv: list[str]) -> int:
         .expanduser()
         .resolve()
     )
+    library_dir = context.library_dir.resolve()
     if (not args.no_cache and cache_path == misses_path) or any(
-        p.is_relative_to(context.library_dir) for p in (cache_path, misses_path)
+        p.is_relative_to(library_dir) for p in (cache_path, misses_path)
     ):
         ap.error(
             "cache and misses output need separate destinations outside the library"
@@ -686,8 +693,8 @@ def _scan(context, argv: list[str]) -> int:
     read_cache = {} if args.refresh else cache
     mode = "APPLY" if applying else "DRY RUN"
     print(
-        f"{mode}: {len(targets)} book(s) with an ISBN and no "
-        f"{'LCC/DDC' if want_ddc else 'LCC'}"
+        f"{mode}: {len(targets)} book(s) selected for "
+        f"{'LCC/DDC' if want_ddc else 'LCC'} lookup"
     )
     if args.refresh:
         print(
@@ -704,6 +711,16 @@ def _scan(context, argv: list[str]) -> int:
     consecutive_failures = 0
     queried = 0
     aborted = False
+
+    def record_lookup(key, codes):
+        nonlocal queried
+        queried += 1
+        if args.no_cache:
+            return
+        if codes is not None:
+            cache[key] = codes
+        if queried % 25 == 0:
+            save_cache(context, cache_path, cache)
 
     try:
         for i, t in enumerate(ui.tqdm(targets, desc=ui.info("Fetching codes")), 1):
@@ -726,7 +743,7 @@ def _scan(context, argv: list[str]) -> int:
                         file=sys.stderr,
                     )
                     return 1
-                queried += 1
+                record_lookup(isbn, codes)
                 if codes is None:
                     consecutive_failures += 1
                     if not args.quiet:
@@ -752,10 +769,6 @@ def _scan(context, argv: list[str]) -> int:
                     continue
                 consecutive_failures = 0
                 src = "loc"
-                if not args.no_cache:
-                    cache[isbn] = codes
-                    if queried % 25 == 0:
-                        save_cache(context, cache_path, cache)
             if not codes and args.sru_fallback and t.get("authors"):
                 # A clean ISBN miss, fresh OR cached-out (a resume re-run
                 # must get the work-level retry too): one paced
@@ -785,7 +798,7 @@ def _scan(context, argv: list[str]) -> int:
                         max_records=20,
                         author=t["authors"][0],
                     )
-                    queried += 1
+                    record_lookup(wkey, wcodes)
                     if wcodes is None:
                         consecutive_failures += 1
                         if consecutive_failures >= ABORT_AFTER_CONSECUTIVE_FAILURES:
@@ -800,8 +813,7 @@ def _scan(context, argv: list[str]) -> int:
                             aborted = True
                             break
                     else:
-                        if not args.no_cache:
-                            cache[wkey] = wcodes
+                        consecutive_failures = 0
                         if wcodes:
                             codes = wcodes
                             src = "loc-work"
@@ -814,9 +826,9 @@ def _scan(context, argv: list[str]) -> int:
             via = "work" if src in ("loc-work", "cache-work") else "isbn"
             results.append({**t, "lcc": lcc, "ddc": ddc, "via": via})
 
-            if lcc:
+            if lcc and (args.refresh or not t["has_lcc"]):
                 writes.append((t["id"], "lcc", lcc))
-            if want_ddc and ddc:
+            if want_ddc and ddc and (args.refresh or not t["has_ddc"]):
                 # DDC rides the same SRU response; store it whenever it was
                 # asked for and found, even for a book the catalogue has no
                 # LCC for (the old nesting silently dropped exactly those).
@@ -850,7 +862,9 @@ def _scan(context, argv: list[str]) -> int:
             save_cache(context, cache_path, cache)
 
     report(results, args.quiet, want_ddc=want_ddc)
-    misses = write_misses_worklist(context, results, misses_path, mode)
+    misses = write_misses_worklist(
+        context, results, misses_path, mode, refresh=args.refresh
+    )
     if misses:
         print(f"appended {misses} miss(es) to {misses_path} for the manual pass")
 

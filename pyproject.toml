@@ -1,6 +1,6 @@
 [project]
 name = "cquarry-plugins"
-version = "0.14.1"
+version = "0.14.2"
 description = "GPL-3 plugins for CalibreQuarry, including original curation tools and kiwidude68 ports"
 requires-python = ">=3.14"
 license = "GPL-3.0-only"

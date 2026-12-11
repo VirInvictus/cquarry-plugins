@@ -1,6 +1,9 @@
 """Host-gated tests for the optional network and PDF tools."""
 
+import contextlib
 import errno
+import io
+import json
 from unittest import mock
 
 from tests._harness import PluginTestCase, db_connect, load_plugin, offline_network
@@ -48,6 +51,166 @@ class TestLibraryCodes(PluginTestCase):
                     self.assertEqual(identifiers, {})
         self.assertEqual(request.call_count, 2)
         self.assertTrue(list(self.backup_dir.rglob("*.db")))
+
+    def test_ddc_scan_keeps_curated_lcc_and_skips_its_worklist_entry(self):
+        for response in (
+            SRU_RESPONSE,
+            SRU_RESPONSE.replace(
+                b'<classification authority="lcc">PR6023.A93</classification>', b""
+            ),
+        ):
+            with db_connect(self.scratch) as db:
+                db.execute(
+                    "DELETE FROM identifiers WHERE book=1 AND type IN ('lcc', 'ddc')"
+                )
+                db.execute(
+                    "INSERT INTO identifiers(book, type, val) VALUES (1, 'lcc', 'QA76')"
+                )
+            with (
+                self.subTest(has_lcc=b"PR6023.A93" in response),
+                offline_network(),
+                mock.patch(
+                    "urllib.request.OpenerDirector.open",
+                    return_value=io.BytesIO(response),
+                ),
+            ):
+                worklist = self.tmp / "misses.tsv"
+                rc, output, err = self.run_verb(
+                    [
+                        "scan",
+                        "--id",
+                        "1",
+                        "--write-ddc",
+                        "--no-cache",
+                        "--delay",
+                        "0",
+                        "--misses-file",
+                        str(worklist),
+                    ],
+                    apply=True,
+                    capabilities=("read", "write", "network"),
+                )
+                self.assertEqual(rc, 0, err)
+                self.assertIn("1 identifier(s)", output)
+                self.assertFalse(worklist.exists())
+                with db_connect(self.scratch) as db:
+                    codes = dict(
+                        db.execute(
+                            "SELECT type, val FROM identifiers WHERE book=1 AND type IN ('lcc', 'ddc')"
+                        )
+                    )
+                    self.assertEqual(codes, {"lcc": "QA76", "ddc": "823.912"})
+
+    def test_sru_quotes_isbns_and_matches_piped_authors(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        plugin = load_plugin("library_codes")
+        query = plugin.isbn_query("978 0140445688")
+        self.assertEqual(query, 'bath.isbn="978 0140445688"')
+        url = plugin.sru_url(plugin.isbn_query("identifier/part"))
+        self.assertIn("%2F", urlsplit(url).query)
+        self.assertEqual(
+            parse_qs(urlsplit(url).query)["query"], ['bath.isbn="identifier/part"']
+        )
+        self.assertEqual(plugin.author_surname("Smith| John"), "smith")
+        response = SRU_RESPONSE.replace(
+            b"<classification",
+            b"<name><namePart>Smith, John</namePart></name><classification",
+            1,
+        )
+        self.assertEqual(
+            plugin.parse_mods_for_author(response, "Smith| John")["lcc"], "PR6023.A93"
+        )
+
+    def test_corrupt_cache_recovers_on_scan(self):
+        cache = self.tmp / "cache.json"
+        cache.write_bytes(b"\xff")
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                return_value=io.BytesIO(SRU_RESPONSE),
+            ),
+        ):
+            code, output, err = self.run_verb(
+                ["scan", "--id", "1", "--cache", str(cache), "--delay", "0"],
+                capabilities=("read", "network"),
+            )
+        self.assertEqual(code, 0, err)
+        self.assertIn("1 identifier(s)", output)
+        self.assertTrue(json.loads(cache.read_text()))
+
+    def test_report_paths_are_checked_against_resolved_library_root(self):
+        plugin = load_plugin("library_codes")
+        alias = self.tmp / "alias"
+        alias.symlink_to(self.scratch.parent, target_is_directory=True)
+        for flag in ("--cache", "--misses-file"):
+            with (
+                self.subTest(flag=flag),
+                self.make_context(capabilities=("read", "network")) as context,
+                mock.patch.object(
+                    type(context),
+                    "library_dir",
+                    new_callable=mock.PropertyMock,
+                    return_value=alias,
+                ),
+                mock.patch.object(
+                    plugin,
+                    "fetch_codes",
+                    side_effect=AssertionError("lookup after invalid path"),
+                ),
+                offline_network(),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+            ):
+                with self.assertRaises(SystemExit) as exit_info:
+                    plugin.scan(
+                        context,
+                        ["--id", "1", flag, str(self.scratch.parent / "report")],
+                    )
+                self.assertEqual(exit_info.exception.code, 2)
+                self.assertIn("outside the library", stderr.getvalue())
+
+    def test_checkpoint_includes_fallback_queries(self):
+        plugin = load_plugin("library_codes")
+        targets = [
+            dict(
+                id=i,
+                title=f"Book {i}",
+                isbn=str(i),
+                authors=["John Smith"],
+                tag="",
+                has_lcc=False,
+                has_ddc=False,
+            )
+            for i in range(1, 14)
+        ]
+        cache = self.tmp / "cache.json"
+        cache.write_text('{"1": {}}')
+        with (
+            self.make_context(capabilities=("read", "network")) as context,
+            offline_network(),
+            mock.patch.object(plugin, "load_targets", return_value=targets),
+            mock.patch.object(plugin, "fetch_codes", return_value={}) as fetch,
+            mock.patch.object(plugin, "save_cache", wraps=plugin.save_cache) as save,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            rc = plugin.scan(
+                context,
+                [
+                    "--cache",
+                    str(cache),
+                    "--misses-file",
+                    str(self.tmp / "misses.tsv"),
+                    "--sru-fallback",
+                    "--delay",
+                    "0",
+                    "--quiet",
+                ],
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(fetch.call_count, 25)
+        self.assertEqual(save.call_count, 2)
 
 
 class TestCompressPDF(PluginTestCase):
