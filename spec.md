@@ -68,7 +68,8 @@ closed and taken the backup. The original read-only
 curation tools acquire their library data from the host context. Their
 explicitly requested reports and Spot Check ledger writes use guarded paths
 outside the library. Library Codes uses the bounded network gate and plans
-identifier changes before apply. Compress PDF stages and verifies each
+identifier changes before apply. Existing classification codes are preserved
+unless the operator requests a refresh. Compress PDF stages and verifies each
 replacement before handing it to the host. The host preserves the first
 original, synchronizes format and matching page-cache sizes, and refuses
 out-of-date plans. Compress PDF requires a catalogued PDF or an explicit new
@@ -88,7 +89,10 @@ Quality Check requires CalibreQuarry 4.1.0 and cquarry 1.34.3 or newer.
 Count Pages keeps its handler stdlib-only and calls the installed Calibre
 CLI for the upstream calculation algorithms. The helper processes operate on
 files and explicit requests. Plugins acquire library metadata through the
-host and route all catalog changes through its normal write gates.
+host and route all catalog changes through its normal write gates. Count
+Pages validates writable metric columns before measuring, and a row error
+cancels all writes in the selection. Downloaded native counts record an
+external algorithm marker and an empty source format.
 
 Modify EPUB uses the same subprocess boundary. The candidate must pass
 archive checks before the format plan can reach the guarded write path.

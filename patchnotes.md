@@ -1,5 +1,16 @@
 # Patchnotes
 
+## v0.14.2 (2026-12-10): Preserve curated codes and fix page-count writes
+
+- Library Codes keeps existing LCC and DDC unless refreshed. It quotes ISBN
+  queries, recognizes pipe-encoded author names, and checkpoints fallback
+  lookups. Bad cache encoding is treated as a cache miss (#17).
+- Count Pages validates selections, metric columns, and model paths before
+  measuring. A book error cancels the entire apply. Zero readability scores
+  are retained, and totals omit boolean values (#19).
+- Downloaded page counts record external provenance. Provider path IDs keep
+  their slashes where required, and failed requests report their cause (#19).
+
 ## v0.14.1 (2026-12-10): Guard duplicate merges and MOBI repairs before writing
 
 - Quality Check stages MOBI EXTH repairs and uses the host's atomic format

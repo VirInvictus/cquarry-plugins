@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
 ALGORITHMS = ("paragraphs", "viewer", "ade", "chars")
+DOWNLOADED_ALGORITHM = -1
 METRICS = ("pages", "words", "ease", "grade", "fog")
 SOURCES = {
     "goodreads": (
@@ -123,16 +124,23 @@ def _selection(context, args):
     return sorted(ids)
 
 
-def _columns(raw):
+def _columns(context, raw, *, writable=False):
     columns = {}
+    labels = set()
     for pair in raw:
         metric, equals, label = pair.partition("=")
         metric, label = metric.strip(), label.strip().lstrip("#")
         if not equals or metric not in METRICS or not label or metric in columns:
             raise ValueError(f"invalid or repeated --column {pair!r}")
-        if label in columns.values():
+        column = context.db.find_custom_column(f"#{label}")
+        if column is None:
+            raise ValueError(f"unknown custom column #{label}")
+        if writable and (not column["editable"] or column["datatype"] == "composite"):
+            raise ValueError(f"custom column #{label} is not editable")
+        if column["label"] in labels:
             raise ValueError(f"column #{label} is mapped more than once")
-        columns[metric] = label
+        labels.add(column["label"])
+        columns[metric] = column
     return columns
 
 
@@ -182,6 +190,7 @@ def _local_statistics(format_code, path, args, metrics):
 
 
 def _download_pages(context, book, sources):
+    failures = []
     for source in sources:
         key, template, pattern = SOURCES[source]
         identity = book["identifiers"].get(key)
@@ -192,18 +201,19 @@ def _download_pages(context, book, sources):
             if not suffix:
                 continue
             identity = suffix[0]
+        safe = "/" if source == "babelio.com" else ""
         try:
             payload = context.network.fetch_bytes(
-                template.format(quote(identity, safe="")),
+                template.format(quote(identity, safe=safe)),
                 timeout=20,
                 max_bytes=12_000_000,
             )
-        except OSError, ValueError:
-            continue
-        match = re.search(pattern, payload.decode("utf-8", errors="replace"), re.I)
-        if match and int(match[1]) > 0:
-            return int(match[1]), source
-    return None, None
+            match = re.search(pattern, payload.decode("utf-8", errors="replace"), re.I)
+            if match and (pages := int(match[1])) > 0:
+                return pages, source, failures
+        except (OSError, ValueError) as exc:
+            failures.append(f"{source}: {exc}")
+    return None, None, failures
 
 
 def _report(args, rows, count):
@@ -214,6 +224,8 @@ def _report(args, rows, count):
             print(
                 f"#{row['id']} {row.get('title', '')}: {row.get('error') or row.get('metrics', '')}"
             )
+            for error in row.get("source_errors", ()):
+                print(f"WARNING: #{row['id']} {error}", file=sys.stderr)
         print(f"{len(rows)} book(s), {count} planned write(s)")
 
 
@@ -242,15 +254,22 @@ def _measure(context, argv, *, download):
     metrics = list(dict.fromkeys(part.strip() for part in args.metrics.split(",")))
     if set(metrics) - set(METRICS) or args.chars_per_page < 1:
         parser.error("select known metrics and a positive chars-per-page value")
-    if set(metrics) & {"ease", "grade", "fog"}:
-        if args.readability_model is None:
-            parser.error(
-                "readability needs --readability-model from upstream Count Pages 1.15.3"
-            )
-        args.readability_model = args.readability_model.expanduser().resolve()
-    columns = _columns(args.column)
     if not context.dry_run and (args.ids is None and args.search is None):
         parser.error("apply requires an explicit --ids or --search selection")
+    try:
+        columns = _columns(context, args.column, writable=True)
+        ids = _selection(context, args)
+        if set(metrics) & {"ease", "grade", "fog"}:
+            model = args.readability_model
+            if model is None or not model.expanduser().is_file():
+                raise ValueError(
+                    "readability needs --readability-model pointing to a file "
+                    "from upstream Count Pages 1.15.3"
+                )
+            args.readability_model = model.expanduser().resolve()
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
     rows = []
     actions = []
@@ -263,7 +282,7 @@ def _measure(context, argv, *, download):
     formats_order = tuple(dict.fromkeys([*preferred, *priority, *FORMATS]))
     page_meta = context.db.get_page_metadata() if args.native_pages else {}
     books = {book["id"]: book for book in context.db.get_all_books()}
-    for book_id in _selection(context, args):
+    for book_id in ids:
         book = books.get(book_id)
         if book is None:
             rows.append({"id": book_id, "error": "unknown book"})
@@ -281,12 +300,16 @@ def _measure(context, argv, *, download):
             sources = args.source or (
                 list(SOURCES) if args.all_sources else ["goodreads"]
             )
-            value, source = _download_pages(context, book, sources)
+            value, source, failures = _download_pages(context, book, sources)
             if value is not None:
                 values["pages"] = value
                 row["source"] = source
+                if failures:
+                    row["source_errors"] = failures
             else:
                 row["error"] = "no page count found in the selected sources"
+                if failures:
+                    row["error"] += f" ({', '.join(failures)})"
             local_metrics = [metric for metric in metrics if metric != "pages"]
 
         try:
@@ -304,38 +327,58 @@ def _measure(context, argv, *, download):
                 values.update(_local_statistics(fmt, paths[fmt], args, local_metrics))
                 row["format"] = fmt
             row["metrics"] = values
+            local_format = (fmt or "") if not download else ""
+            format_size = (
+                paths[local_format].stat().st_size
+                if args.native_pages and local_format and values.get("pages")
+                else 0
+            )
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            row["error"] = str(exc)
+            row["error"] = f"{row['error']}. {exc}" if "error" in row else str(exc)
+        if "error" in row:
+            continue
 
         for metric, value in values.items():
-            if value is None or value == 0:
+            is_count = metric in ("pages", "words")
+            if value is None or (is_count and value <= 0):
                 continue
-            label = columns.get(metric)
+            label = columns.get(metric, {}).get("label")
             if label:
                 current = context.db.field(book_id, f"#{label}")
-                if (args.overwrite or current in (None, 0)) and (
+                missing = current is None or (is_count and current == 0)
+                if (args.overwrite or missing) and (
                     args.update_if_unchanged or current != value
                 ):
                     actions.append(context.plan.plan_set_column(book_id, label, value))
             if metric == "pages" and args.native_pages:
-                current = page_meta.get(book_id, {}).get("pages")
-                if (args.overwrite or current in (None, 0)) and (
-                    args.update_if_unchanged or current != value
+                metadata = page_meta.get(book_id, {})
+                algorithm = (
+                    DOWNLOADED_ALGORITHM
+                    if download
+                    else ALGORITHMS.index(args.algorithm)
+                )
+                new = (int(value), algorithm, local_format, format_size)
+                old = tuple(
+                    metadata.get(key)
+                    for key in ("pages", "algorithm", "format", "format_size")
+                )
+                if (args.overwrite or old[0] in (None, 0)) and (
+                    args.update_if_unchanged or old != new
                 ):
-                    local_format = fmt if not download else ""
                     actions.append(
                         context.plan.plan_set_pages(
                             book_id,
                             int(value),
-                            algorithm=ALGORITHMS.index(args.algorithm),
-                            format=local_format or "",
-                            format_size=paths[local_format].stat().st_size
-                            if local_format
-                            else 0,
+                            algorithm=algorithm,
+                            format=local_format,
+                            format_size=format_size,
                         )
                     )
 
-    _report(args, rows, len(actions))
+    failed = any("error" in row for row in rows)
+    _report(args, rows, 0 if failed else len(actions))
+    if failed:
+        return 1
     if actions and not context.dry_run:
         output = (
             contextlib.redirect_stdout(sys.stderr)
@@ -351,7 +394,7 @@ def _measure(context, argv, *, download):
             )
         if rc:
             return rc
-    return int(any("error" in row for row in rows))
+    return 0
 
 
 def estimate(context, argv):
@@ -364,20 +407,33 @@ def download(context, argv):
 
 def totals(context, argv):
     args = _parser("totals").parse_args(argv)
-    columns = _columns(args.column)
-    ids = _selection(context, args)
+    try:
+        columns = _columns(context, args.column)
+        ids = _selection(context, args)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     page_meta = context.db.get_page_metadata() if args.native_pages else {}
     result = {"selected": len(ids), "metrics": {}}
     for metric in METRICS:
         if metric in columns:
-            values = [
-                context.db.field(book_id, f"#{columns[metric]}") for book_id in ids
-            ]
+            column = columns[metric]
+            values = (
+                []
+                if column["datatype"] == "bool"
+                else [
+                    context.db.field(book_id, f"#{column['label']}") for book_id in ids
+                ]
+            )
         elif metric == "pages" and args.native_pages:
             values = [page_meta.get(book_id, {}).get("pages") for book_id in ids]
         else:
             continue
-        values = [value for value in values if isinstance(value, (int, float))]
+        values = [
+            value
+            for value in values
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+        ]
         result["metrics"][metric] = {
             "count": len(values),
             "total": sum(values) if metric in ("pages", "words") else None,

@@ -1,16 +1,28 @@
 """Public Count Pages verbs over scratch data and a fixture network response."""
 
+import contextlib
 import io
 import json
 import shutil
 import zipfile
 from unittest import mock, skipUnless
 
-from tests._harness import PluginTestCase, db_connect, offline_network
+from tests._harness import PluginTestCase, db_connect, load_plugin, offline_network
 
 
 class TestCountPages(PluginTestCase):
     PLUGIN_NAME = "count_pages"
+
+    def setUp(self):
+        super().setUp()
+        with db_connect(self.scratch) as db:
+            db.execute("ALTER TABLE custom_columns ADD COLUMN editable BOOL DEFAULT 1")
+            db.execute(
+                "ALTER TABLE custom_columns ADD COLUMN display TEXT DEFAULT '{}'"
+            )
+            db.execute(
+                "ALTER TABLE custom_columns ADD COLUMN normalized BOOL DEFAULT 0"
+            )
 
     def test_download_can_apply_to_native_pages(self):
         with db_connect(self.scratch) as db:
@@ -37,11 +49,153 @@ class TestCountPages(PluginTestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(output)["books"][0]["metrics"], {"pages": 144})
         request.assert_called_once()
+        with db_connect(self.scratch) as db:
+            algorithm, format_code = db.execute(
+                "SELECT algorithm, format FROM books_pages_link WHERE book = 1"
+            ).fetchone()
+        self.assertEqual((algorithm, format_code), (-1, ""))
         rc, output, err = self.run_verb(
             ["totals", "--native-pages", "--format", "json"]
         )
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(output)["metrics"]["pages"]["total"], 144)
+
+    def test_bad_selection_and_column_arguments_return_usage_error(self):
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            writer.create_custom_column("locked", "Locked", "int", editable=False)
+        for verb, flag, value, message in (
+            ("estimate", "--column", "invalid", "--column"),
+            ("download", "--ids", "abc", "--ids"),
+            ("totals", "--search", " ", "--search"),
+            ("totals", "--column", "pages=missing", "#missing"),
+            ("estimate", "--column", "pages=locked", "#locked"),
+            (
+                "estimate",
+                "--readability-model",
+                str(self.tmp / "missing-model"),
+                "--readability-model",
+            ),
+        ):
+            with self.subTest(verb=verb, flag=flag, value=value):
+                args = [verb, flag, value]
+                if flag == "--readability-model":
+                    args.extend(["--metrics", "ease"])
+                rc, _, err = self.run_verb(args)
+                self.assertEqual(rc, 2)
+                self.assertIn(message, err)
+
+    def test_totals_excludes_boolean_custom_column_values(self):
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            writer.create_custom_column("flag", "Flag", "bool")
+            writer.set_custom_column(1, "flag", True)
+        rc, output, err = self.run_verb(
+            ["totals", "--column", "pages=flag", "--format", "json"]
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(output)["metrics"]["pages"]["count"], 0)
+
+    def test_zero_readability_is_written(self):
+        from cquarry.write import WritableCalibreDB
+
+        plugin = load_plugin("count_pages")
+        source = self.tmp / "book.txt"
+        source.write_text("A fixture with readable words.")
+        model = self.tmp / "model"
+        model.touch()
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            writer.create_custom_column("ease", "Ease", "float")
+            book = writer.add_book("Fixture", ["Example"], formats=[source])
+        with (
+            self.make_context(apply=True) as context,
+            mock.patch.object(plugin, "_local_statistics", return_value={"ease": 0.0}),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            code = plugin.estimate(
+                context,
+                [
+                    "--ids",
+                    str(book),
+                    "--metrics",
+                    "ease",
+                    "--column",
+                    "ease=ease",
+                    "--readability-model",
+                    str(model),
+                    "--format",
+                    "json",
+                ],
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout.getvalue())["planned_actions"], 1)
+        with self.make_context() as context:
+            self.assertEqual(context.db.field(book, "#ease"), 0.0)
+
+    def test_any_row_error_prevents_all_writes(self):
+        from cquarry.write import WritableCalibreDB
+
+        plugin = load_plugin("count_pages")
+        source = self.tmp / "book.txt"
+        source.write_text("A fixture with words.")
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            writer.create_custom_column("words", "Words", "int")
+            book = writer.add_book("Fixture", ["Example"], formats=[source])
+        for options in (
+            ["--ids", f"{book},99999", "--metrics", "words"],
+            ["--ids", str(book), "--metrics", "pages,words", "--algorithm", "ade"],
+        ):
+            with (
+                self.subTest(options=options),
+                self.make_context(apply=True) as context,
+                mock.patch.object(
+                    plugin, "_local_statistics", return_value={"words": 4}
+                ),
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+            ):
+                code = plugin.estimate(
+                    context, [*options, "--column", "words=words", "--format", "json"]
+                )
+                self.assertEqual(code, 1)
+                self.assertEqual(json.loads(stdout.getvalue())["planned_actions"], 0)
+            with self.make_context() as context:
+                self.assertIsNone(context.db.field(book, "#words"))
+        self.assertFalse(list(self.backup_dir.rglob("*.db")))
+
+    def test_provider_preserves_path_segments_and_reports_failures(self):
+        with db_connect(self.scratch) as db:
+            db.execute(
+                "INSERT INTO identifiers(book, type, val) VALUES (1, 'babelio_id', 'Author-Title/12345')"
+            )
+        args = ["download", "--ids", "1", "--source", "babelio.com", "--format", "json"]
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                return_value=io.BytesIO(b'<div class="livre_refs">345 pages</div>'),
+            ) as request,
+        ):
+            rc, output, err = self.run_verb(args, capabilities=("read", "network"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(
+            request.call_args.args[0],
+            "https://www.babelio.com/livres/Author-Title/12345",
+        )
+        self.assertEqual(json.loads(output)["books"][0]["metrics"]["pages"], 345)
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=TimeoutError("fixture timeout"),
+            ),
+        ):
+            rc, output, err = self.run_verb(args, capabilities=("read", "network"))
+        self.assertEqual(rc, 1, err)
+        error = json.loads(output)["books"][0]["error"]
+        self.assertIn("babelio.com", error)
+        self.assertIn("fixture timeout", error)
 
     @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
     def test_real_calibre_worker_reads_comic_pages(self):
