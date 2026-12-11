@@ -40,21 +40,21 @@ cites are upstream files. A check lands in code only after it has a row here.
 | Upstream surface | Disposition | CLI twin / notes |
 |---|---|---|
 | Scan driver: in-process thread (<= `workerThreshold` books) vs queued out-of-process batches (`jobs.py:30-203`) | substituted (partial) | One sequential foreground verb over the target set. `workerThreshold`/`batchSize` are GUI job-queue cancel-safety and are **declined** (recorded). |
-| Format preference order (`sort_formats_by_preference` over calibre's `input_format_order`, EPUB first, PDF near-last) | ported | The order list carried as plugin config; unknown formats last. |
+| Format preference order (`sort_formats_by_preference` over calibre's `input_format_order`, EPUB first, PDF near-last) | ported | The port uses a fixed format order (EPUB first, PDF near the end, TXT last); unknown formats sort alphabetically after the known formats. |
 | PDF page-count via podofo with `pdfinfo` fallback (`pdf.py:94-157`) | substituted | Page count via poppler (`pdfinfo`); single tool, no podofo. |
 | PDF windows: 10 front + 5 back, one whole-document pass at <= 15 pages (`pdf.py:23-24, 77-86`) | ported | Windows carried exactly; extraction via `pdftotext` (the host's poppler seam) instead of `pdftohtml -xml`. |
 | `< 100` bytes of extracted text reads as DRM (`pdf.py:229-230`) | ported | An empty/near-empty extraction is the decline class; the DRM naming becomes the row error. |
 | Non-PDF spine windows `EPUB_FILE_SCANS` `((15,10,-5),(10,6,-4),(6,4,-2),(3,2,-1),(2,1,-1),(1,1,0))`, front forward / rear reversed / middle forward, stop on first hit (`nonpdf.py:17-22, 63-78`) | ported | Table carried verbatim; spine iteration via stdlib zip + OPF parsing through the host's file resolver instead of calibre's `EbookIterator`. |
 | Markup skipping + scan regex (`scan.py:17-20`: style blocks deleted, tags to `!`, the 9-22 char window ending in digit/x) | ported | Verbatim (pure logic). |
 | Cleanup: `-10 `/`-13 ` 4-char prefix strip, non-`[0-9X]` strip, all-identical-digit rejection (`scan.py:65-90`) | ported | Verbatim. |
-| Validation: ISBN-10 checksum unrestricted; ISBN-13 prefix gate (default `977/978/979`, comma-extended) then checksum; first ISBN-13 else first ISBN-10 (`scan.py:32-37`, calibre `check_isbn`) | ported | Checksum delegates to `cquarry.helpers.isbn_check_digit_is_valid` (`cquarry >= 1.32.0`); prefix list as config. |
+| Validation: ISBN-10 checksum unrestricted; ISBN-13 prefix gate (default `977/978/979`, comma-extended) then checksum; first ISBN-13 else first ISBN-10 (`scan.py:32-37`, calibre `check_isbn`) | ported | Checksum delegates to `cquarry.helpers.isbn_check_digit_is_valid` (`cquarry >= 1.32.0`); `--prefixes` sets the comma-separated list; the port does not read a plugin setting for it. |
 | Classification: extracted / same-isbn / failed / no-format (`jobs.py:83-92, 101-131`) | ported | The four classes and the detail-line format carried into the report. |
 | Write: bulk `set_field('identifiers', ...)`, key `isbn`, identical-skip (`action.py:160-177`) | ported | Through the host WriteGate (`set_identifier` seams); identical-skip policy carried. |
 | Staleness re-check before apply (`action.py:132-159`) | substituted | The host's read-back verify owns this class; the plan names the snapshot. |
 | `proceed_question` apply prompt + "Some books changed" warning | substituted | The dry run IS the prompt; `--apply` proceeds; changed-since-plan rows re-evaluated at apply. |
 | `postTask` `marked:isbn_updated` search | ported | The report carries the changed-book ids, pipe-ready (the recorded twin). |
 | `displayFailures` failure dialog | ported | Failures always in the report; the exit contract carries the signal (no dialog toggle). |
-| Config: `validISBN13Prefix`, `postTask`, `workerThreshold`, `batchSize`, `displayFailures`, `askForConfirmation` (`config.py:32-56`) | ported / declined | `validISBN13Prefix` and the report shape port; `askForConfirmation` = the host dry-run default; `workerThreshold`/`batchSize` declined (GUI cancel-safety); `displayFailures` declined (report is unconditional). |
+| Config: `validISBN13Prefix`, `postTask`, `workerThreshold`, `batchSize`, `displayFailures`, `askForConfirmation` (`config.py:32-56`) | ported / declined | `--prefixes` replaces `validISBN13Prefix` and the report shape is retained; `askForConfirmation` = the host dry-run default; `workerThreshold`/`batchSize` declined (GUI cancel-safety); `displayFailures` declined (report is unconditional). |
 
 ## find_duplicates 1.10.11 (upstream `find_duplicates/`)
 
@@ -126,7 +126,7 @@ The ported framework is the same loop with the report as the surface.
 | `check_titles_series` (title contains `-` or starts with a digit) | ported | Carried. |
 | `check_title_case` (titlecase comparison) | ported | calibre's `titlecase` algorithm ported locally (small, pure). |
 
-### ePub checks (31 menu keys / 27 methods + search)
+### EPUB checks (41 checks, plus content search)
 
 All ported unless noted; the shared machinery carries verbatim: the
 manifest-worthy filter (`mimetype`, META-INF, `.opf`, pagemap, display-options
@@ -141,7 +141,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | TOC | `toc_hierarchical`, `toc_size` (< 3 navLabels; no-NCX flags), `toc_broken_links`, `guide_broken_links` | Carried. |
 | Cover | `replaceable_cover` (+ `no_`), `calibre_svg_cover` (+ `no_`) | Carried; DRM-encrypted-cover and non-raster-extension rules verbatim. |
 | Conversion | `conversion` (+ `not_converted`) | `calibre:timestamp` / `dc:contributor bkp` markers carried. |
-| Style | `html_size` (> 260 KB), `drm`, `drm_meta` (adept.resource), `address`, `embedded_fonts`, `font_faces`, `xpgt_margins`, `inline_xpgt_links`, `css_justify`, `css_margins` (vs calibre page_setup defaults, 5pt fallback; titlepage skipped), `css_no_margins`, `inline_margins`, `javascript`, `smarten_punctuation` | Carried; the defaults comparison reads the plugin's own margins config (the calibre prefs read is the recorded substitution). |
+| Style | `html_size` (> 260 KB), `drm`, `drm_meta` (adept.resource), `address`, `embedded_fonts`, `font_faces`, `xpgt_margins`, `inline_xpgt_links`, `css_justify`, `css_margins`, `css_no_margins`, `inline_margins`, `javascript`, `smarten_punctuation` | `css_margins` flags a margin declaration in a `body` or `@page` rule. It does not compare with Calibre defaults or read plugin margin settings. |
 | Declined | `check_epub_calibre_cover` | Deprecated upstream and unreachable from any menu key; dead code, not ported (recorded). |
 
 ### The saved-regex ePub content search
@@ -171,7 +171,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 
 | Surface | Disposition | Notes |
 |---|---|---|
-| `maxTags`, `maxTagExclusions`, `authorInitialsMode`, `searchScope`, `hiddenMenus`, `suppressFixDialog`, `searchHistoryLength` (`config.py:174-177`) | ported / declined | The first four port as plugin config/flags; `hiddenMenus` and `suppressFixDialog` are GUI idioms, declined (recorded). |
+| `maxTags`, `maxTagExclusions`, `authorInitialsMode`, `searchScope`, `hiddenMenus`, `suppressFixDialog`, `searchHistoryLength` (`config.py:174-177`) | ported / declined | `--max-tags`, `--initials-mode`, and `search-epub --scope` replace `maxTags`, `authorInitialsMode`, and `searchScope`. There is no `maxTagExclusions` setting; per-check exclusions are managed separately. History keeps ten distinct patterns with no length option. `hiddenMenus` and `suppressFixDialog` are declined GUI settings. |
 | Exclusion lists per check (`exclusionsByCheck`, library-DB namespaced `QualityCheckPlugin/settings`, schema 1.9 migration, dead-id pruning) | substituted | Host persistent config keyed by library UUID with legacy path fallback; the missing-data checks stay non-excludable (carried rule). |
 | Action Chains hook (`action_chains.py`) | substituted | The plugin's verb surface IS the headless entry shape (fix key + target ids); no separate hook needed. |
 

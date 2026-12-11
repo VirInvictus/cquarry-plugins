@@ -18,5 +18,10 @@ LCC. Use `--write-ddc` or `--all-codes` to record Dewey from the same response.
 surname-matched result as work-level. `--refresh` bypasses cached lookups
 and permits updating existing codes. Otherwise the plugin fills missing codes
 and preserves those already stored.
+
+Use `--sample N` to sample the selection and `--seed N` for repeatability.
+`--limit N` caps the number of selected books processed. `--delay SECONDS`
+(default 2) paces requests and `--timeout SECONDS` (default 25) limits each
+request. `--quiet` suppresses per-book output.
 `--cache`, `--no-cache`, and `--misses-file` control the report files. By
 default they use the plugin cache, with a separate misses worklist per library.

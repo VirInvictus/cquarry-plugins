@@ -115,7 +115,13 @@ the lock) before running plugins or `--against` cross-library scans.
 
 ## Layout
 
-- `extract_isbn/`, `find_duplicates/`, `quality_check/`: one plugin each.
+- Upstream ports: `extract_isbn/`, `find_duplicates/`, `quality_check/`,
+  `count_pages/`, `modify_epub/`, and `manage_series/`.
+- Read-only curation: `content_duplicates/`, `audit_isbns/`,
+  `audit_cover_aspect/`, `audit_truncation/`, `conversion_overrides/`,
+  `comments_census/`, and `spot_check/`.
+- Write-capable curation: `library_codes/` and `compress_pdf/`.
+- `tests/`: manifest contract, host integration, and plugin behavior tests.
 - `docs/crosswalk.md`: the parity ledger; every upstream check, matcher,
   option, and fix mapped to its CLI twin.
 - `docs/upstream-sync.md`: dated upstream windows against kiwidude68.

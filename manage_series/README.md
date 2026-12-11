@@ -1,6 +1,15 @@
 # Manage Series
 
-A GPL-3 port of kiwidude68's [Manage Series 1.5.5](https://github.com/kiwidude68/calibre_plugins/tree/e14a679/manage_series).
+Plan and apply ordered standard and custom series renumbering.
+
+## Upstream provenance (attribution)
+
+- Upstream repository: [kiwidude68/calibre_plugins](https://github.com/kiwidude68/calibre_plugins)
+- Upstream plugin folder: [`manage_series`](https://github.com/kiwidude68/calibre_plugins/tree/e14a679/manage_series), version tracked: **1.5.5**
+- Upstream license: GPL-3.0 (see the manifest's `[upstream]` section)
+- Derivation class: `port`
+
+Requires CalibreQuarry 3.103.0 and cquarry 1.33.0 or newer.
 
 ```text
 cquarry plugin run --library METADATA_DB manage_series renumber --ids 4,7,2 --series "The Cycle"

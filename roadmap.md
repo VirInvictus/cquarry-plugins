@@ -56,12 +56,13 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 - [x] **Modify EPUB (v0.11.0, issue #8)**: upstream EPUB transformations with
       staged archive validation and recoverable originals.
 
-- [x] **Quality Check path repair (v0.13.0, CalibreQuarry #113)**: apply
-  folder and format-name repairs through WriteGate and emit JSON without
-  redirecting stdout. Category-note normalization remains deferred.
-
 - [x] **Manage Series (v0.12.0, issue #8)**: standard and custom series planning,
       index conflict checks, metadata edits, and empty series entries.
+
+- [x] **Quality Check path repair (v0.13.0, CalibreQuarry #113)**: apply
+      folder and format-name repairs through `PlanGate.plan_update_path`
+      and WriteGate. Quiet action builders keep JSON reports on stdout.
+      Category-note normalization remains deferred.
 
 - [x] **Format safeguards and offline fixtures (v0.14.0, 2026-12-10)**:
       Compress PDF validates preview and export paths, three plugins require
@@ -77,7 +78,6 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
 ## Deferred & next lanes
 
-- [ ] **Remaining host/engine seams**: `PlanGate.plan_update_path` (for
-      `check_fix_book_paths --apply`), `quiet=True` propagation on action
-      builders, adoption of the host custom-series action in Quality Check, and a
-      `.calnotes/notes.db` write seam for `fix_normalize_notes`.
+- [ ] **Remaining host/engine seams**: adopt the host custom-series action in
+      Quality Check and add a `.calnotes/notes.db` write seam for
+      `fix_normalize_notes`.
