@@ -164,7 +164,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported | `quality_check` reports folder drift and applies the repair through `PlanGate.plan_update_path` and `WriteGate`. |
 | `cleanup_opf_files` (save-to-disk orphan cleanup) | declined | On upstream's own warning: never run against the calibre library itself. Recorded. |
 | `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Atomic stdlib MOBI EXTH updater in `quality_check/mobi_exth.py` (shifts PalmDB offsets, preserves existing EXTH/DRM/title, rolls back on apply failure) plus `plan_refresh_format_size`. |
-| `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | Exclusion list carried verbatim; writable fields apply through `PlanGate` (including `title` and writable text custom columns). Custom series report as deferred until the host can preserve their indices. |
+| `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | Exclusion list carried verbatim; writable fields apply through `PlanGate` (including `title` and writable text custom columns). Built-in tag and series renames respect `--ids` and `--search`. Custom series are deferred. |
 | `fix_normalize_notes` (NFC over category notes; calibre >= 7 notes API) | deferred | Needs a Calibre-compatible category-note writer (CalibreQuarry #113). |
 
 ### Config and exclusions

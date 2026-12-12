@@ -25,6 +25,8 @@ upstream's own warning (never run against the calibre library itself).
 
 ## Status
 
+Quality Check requires CalibreQuarry 4.1.8 and cquarry 2.0.0 or newer.
+
 Verbs:
 
 - `check [--family all|metadata|missing|covers|mobi|epub] [--ids ID,... | --search QUERY] [--max-tags N] [--initials-mode A.B.] [--cover-mode no-cover|size|dimensions|aspect] [--format text|json]`:
@@ -44,10 +46,11 @@ Verbs:
   `check_fix_book_size`, `fix_mobi_asin` (atomic stdlib EXTH 113/504/501
   updater plus stored-size refresh), `fix_normalize_fields` (NFC normalization
   across writable fields, including `title` and text custom columns.
-  Custom series are reported as deferred to preserve their index), and
+  With `--ids` or `--search`, built-in tag and series renames affect only
+  selected books. Without a selector, normalization covers the whole
+  library. Custom series are reported as deferred), and
   `check_fix_book_paths` (preview or apply folder and format-name repair
-  through WriteGate). Path repair requires CalibreQuarry 4.1.0 and cquarry
-  1.34.3 or newer. MOBI EXTH repair stages a copy and applies it through
+  through WriteGate). MOBI EXTH repair stages a copy and applies it through
   the same gate, which verifies the original and updates the stored size.
   `fix_normalize_notes` stays deferred awaiting a host notes writer;
   `cleanup_opf_files` stays declined per upstream's warning.

@@ -1,8 +1,4 @@
-"""The manifest lint: every plugin directory carries a valid cquarry-plugin.toml.
-
-Structure only, never values: the floors are re-pinned by the ports that use
-the newer surface (spec.md, the version-floors section).
-"""
+"""Check manifest structure and minimum versions needed by guarded writes."""
 
 import re
 import tomllib
@@ -103,6 +99,16 @@ class TestManifestContract(unittest.TestCase):
                 self.assertGreaterEqual(
                     tuple(map(int, floor[2:].split("."))), (1, 34, 3)
                 )
+
+    def test_quality_check_requires_scoped_rename_support(self) -> None:
+        requires = _load_manifest("quality_check")["requires"]
+        for dependency, minimum in (
+            ("cquarry", (2, 0, 0)),
+            ("calibrequarry", (4, 1, 8)),
+        ):
+            with self.subTest(dependency=dependency):
+                floor = requires[dependency].removeprefix(">=")
+                self.assertGreaterEqual(tuple(map(int, floor.split("."))), minimum)
 
     def test_version_floors_are_declared(self) -> None:
         for plugin_dir in PLUGIN_DIRS:

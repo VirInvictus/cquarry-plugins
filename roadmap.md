@@ -80,6 +80,10 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       the next boundary, preserve the first index by default, and separate
       Calibre title-sort results from console output (#18).
 
+- [x] **Selected-book NFC normalization (v0.14.4, 2026-12-12)**:
+      Quality Check 0.8.3 keeps built-in tag and series renames within the
+      selected books (#45).
+
 ## Deferred & next lanes
 
 - [ ] **Remaining host/engine seams**: adopt the host custom-series action in
