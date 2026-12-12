@@ -1,5 +1,14 @@
 # Patchnotes
 
+## v0.14.3 (2026-12-12): Fix Manage Series numbering and title sorting
+
+- Manage Series 0.1.1 advances outdented rows to the next whole number or
+  tenth and keeps zero or fractional first indices when no start or indent
+  override applies.
+- Calibre title sorting reads its order from a JSON file rather than console
+  output and includes stderr when the worker fails.
+- Thanks to @mikeyerke for all three fixes in #42, resolving #18.
+
 ## v0.14.2 (2026-12-10): Preserve curated codes and fix page-count writes
 
 - Library Codes keeps existing LCC and DDC unless refreshed. It quotes ISBN
