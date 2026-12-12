@@ -1,9 +1,13 @@
 """Series previews and writes through the host over scratch books."""
 
+import io
 import json
 import shutil
-from unittest import skipUnless
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import TestCase, mock, skipUnless
 
+from manage_series import plugin
 from tests._harness import PluginTestCase, verify
 
 
@@ -139,3 +143,62 @@ class TestManageSeries(PluginTestCase):
         )
         self.assertEqual(rc, 0, out + err)
         self.assertEqual([row["id"] for row in json.loads(out)["books"]], [1, 2])
+
+
+class TestSeriesPlanning(TestCase):
+    def test_outdent_advances_to_next_boundary(self):
+        for start, indent, expected in [
+            (2, 0, 3),
+            (4, 0, 5),
+            (2.3, 0, 3),
+            (1.2, 1, 1.3),
+            (1.25, 1, 1.3),
+        ]:
+            with self.subTest(start=start):
+                rows = [
+                    {"indent": indent + 1, "lock": start},
+                    {"indent": indent, "lock": None},
+                ]
+                plugin._assign(rows, 1)
+                self.assertEqual(rows[1]["index"], expected)
+                self.assertTrue(rows[1]["valid"])
+
+    def test_first_index(self):
+        for original, options, expected in [
+            (0, [], 0),
+            (1.5, [], 1.5),
+            (2.37, [], 2.37),
+            (1.5, ["--start", "3"], 3.1),
+        ]:
+            with self.subTest(original=original, options=options):
+                context = mock.Mock(dry_run=True)
+                context.db.get_all_books.return_value = [
+                    dict(id=1, title="First", series="Cycle", series_index=original)
+                ]
+                with redirect_stdout(io.StringIO()) as output:
+                    rc = plugin.renumber(
+                        context, ["--ids", "1", "--format", "json", *options]
+                    )
+                self.assertEqual(rc, 0)
+                self.assertEqual(
+                    json.loads(output.getvalue())["books"][0]["index"], expected
+                )
+
+    @mock.patch("shutil.which", return_value="calibre-debug")
+    def test_title_order_ignores_console_noise(self, which):
+        def worker(command, **kwargs):
+            Path(kwargs["env"]["CALIBRE_CONFIG_DIRECTORY"], "order.json").write_text(
+                "[1, 0]", encoding="utf-8"
+            )
+            return mock.Mock(returncode=0, stdout="startup warning")
+
+        rows = [{"title": "Z"}, {"title": "A"}]
+        with mock.patch("subprocess.run", side_effect=worker):
+            self.assertEqual(plugin._ordered(rows, "title"), rows[::-1])
+
+    @mock.patch("shutil.which", return_value="calibre-debug")
+    def test_title_order_reports_worker_failure(self, which):
+        result = mock.Mock(returncode=1, stderr="  ICU unavailable\n", stdout="")
+        with mock.patch("subprocess.run", return_value=result):
+            with self.assertRaisesRegex(ValueError, "ICU unavailable"):
+                plugin._ordered([{"title": "A"}], "title")
