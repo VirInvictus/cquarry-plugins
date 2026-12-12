@@ -83,7 +83,11 @@ Quality Check repairs drifted book folders through the host's planning
 and write gates. MOBI EXTH repairs use scratch copies and a guarded atomic
 replacement that refuses a stale source and updates the registered size.
 JSON apply keeps the report on stdout.
-Quality Check requires CalibreQuarry 4.1.0 and cquarry 1.34.3 or newer.
+For NFC normalization, `--ids` and `--search` limit built-in tag and series
+renames to the selected books through `PlanGate.plan_rename_entity`.
+Unselected books retain their entity links and series indices. Without a
+selector, normalization applies throughout the library.
+Quality Check requires CalibreQuarry 4.1.8 and cquarry 2.0.0 or newer.
 
 ### Upstream Calibre worker processes
 

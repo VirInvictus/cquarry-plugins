@@ -19,6 +19,7 @@ from tests._harness import (
     HOST_AVAILABLE,
     REPO,
     PluginTestCase,
+    clear_scratch,
     db_connect,
     load_plugin,
     run_plugin_verb,
@@ -1184,6 +1185,62 @@ class TestFixAndSearch(PluginTestCase):
         self.assertEqual(got_pub, nfc_pub)
         self.assertEqual(got_tag, nfc_tag)
         self.assertEqual(got_comment, nfc_comment)
+
+    def _shared_entity_rows(self) -> list[tuple]:
+        with db_connect(self.scratch) as conn:
+            return conn.execute(
+                "SELECT b.id, t.name, s.name, b.series_index, t.id, s.id "
+                "FROM books AS b "
+                "JOIN books_tags_link AS bt ON bt.book = b.id "
+                "JOIN tags AS t ON t.id = bt.tag "
+                "JOIN books_series_link AS bs ON bs.book = b.id "
+                "JOIN series AS s ON s.id = bs.series "
+                "ORDER BY b.id"
+            ).fetchall()
+
+    def _check_shared_entity_normalization(self, scope: list[str]) -> None:
+        nfc = "Café"
+        nfd = unicodedata.normalize("NFD", nfc)
+        clear_scratch(self.scratch)
+        with db_connect(self.scratch) as conn:
+            conn.executemany(
+                "INSERT INTO books (id, title, path, uuid, series_index) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(1, "Selected", "one", "u1", 2.5), (2, "Other", "two", "u2", 7.25)],
+            )
+            conn.execute("INSERT INTO tags (id, name) VALUES (1, ?)", (nfd,))
+            conn.execute("INSERT INTO series (id, name) VALUES (1, ?)", (nfd,))
+            conn.execute(
+                "INSERT INTO books_tags_link (book, tag) VALUES (1, 1), (2, 1)"
+            )
+            conn.execute(
+                "INSERT INTO books_series_link (book, series) VALUES (1, 1), (2, 1)"
+            )
+        before = self._shared_entity_rows()
+        argv = ["fix", "--key", "fix_normalize_fields", "--format", "json", *scope]
+        code, out, err = self.run_verb(argv)
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(json.loads(out)["action_count"], 2)
+        self.assertEqual(self._shared_entity_rows(), before)
+
+        code, out, err = self.run_verb(argv, apply=True)
+        self.assertEqual(code, 0, (out, err))
+        self.assertTrue(json.loads(out)["applied"])
+        selected, other = self._shared_entity_rows()
+        self.assertEqual(selected[:4], (1, nfc, nfc, 2.5))
+        if scope:
+            self.assertEqual(other, before[1])
+        else:
+            self.assertEqual(other[:4], (2, nfc, nfc, 7.25))
+
+    def test_normalization_limits_shared_entities_to_ids(self) -> None:
+        self._check_shared_entity_normalization(["--ids", "1"])
+
+    def test_normalization_limits_shared_entities_to_search_results(self) -> None:
+        self._check_shared_entity_normalization(["--search", "title:=Selected"])
+
+    def test_normalization_of_shared_entities_defaults_to_whole_library(self) -> None:
+        self._check_shared_entity_normalization([])
 
     def test_normalization_updates_custom_text_and_preserves_series_index(self) -> None:
         from cquarry.write import WritableCalibreDB

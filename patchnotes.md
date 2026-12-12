@@ -1,5 +1,14 @@
 # Patchnotes
 
+## v0.14.4 (2026-12-12): Keep Quality Check normalization within selected books
+
+- Quality Check 0.8.3 limits built-in tag and series normalization to the
+  books selected by `--ids` or `--search`. Other books keep their original
+  links, spellings, and series positions. Omitting a selector still
+  normalizes the whole library (#45).
+- Require CalibreQuarry 4.1.8 and cquarry 2.0.0 or newer for the guarded
+  selected-book rename.
+
 ## v0.14.3 (2026-12-12): Fix Manage Series numbering and title sorting
 
 - Manage Series 0.1.1 advances outdented rows to the next whole number or

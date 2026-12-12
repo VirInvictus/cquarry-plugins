@@ -844,6 +844,7 @@ def _plan_fix(context, args, ids, db, books_by_id):
     deferred: list[str] = []
     key = args.key
     quiet = args.format == "json"
+    rename_scope = ids if args.ids is not None or args.search is not None else None
     if key == "fix_author_initials":
         key = "fix_reformat_initials"
     elif key == "fix_author_ascii":
@@ -1029,7 +1030,11 @@ def _plan_fix(context, args, ids, db, books_by_id):
                     seen_entity_renames.add(rkey)
                     actions.append(
                         context.plan.plan_rename_entity(
-                            "series", series, norm_series, quiet=quiet
+                            "series",
+                            series,
+                            norm_series,
+                            restrict_to_book_ids=rename_scope,
+                            quiet=quiet,
                         )
                     )
                     lines.append(
@@ -1044,7 +1049,11 @@ def _plan_fix(context, args, ids, db, books_by_id):
                         seen_entity_renames.add(rkey)
                         actions.append(
                             context.plan.plan_rename_entity(
-                                "tags", tag, norm_tag, quiet=quiet
+                                "tags",
+                                tag,
+                                norm_tag,
+                                restrict_to_book_ids=rename_scope,
+                                quiet=quiet,
                             )
                         )
                         lines.append(f"  tag {tag!r}: NFC normalized -> {norm_tag!r}")
