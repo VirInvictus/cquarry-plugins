@@ -14,11 +14,13 @@ from tempfile import TemporaryDirectory
 
 _SORT_TITLES = """
 import json
+import os
 import sys
 from calibre.utils.icu import sort_key
 titles = json.load(sys.stdin)
 keys = list(map(sort_key, titles))
-print(json.dumps(sorted(range(len(titles)), key=keys.__getitem__)))
+with open(os.path.join(os.environ["CALIBRE_CONFIG_DIRECTORY"], "order.json"), "w", encoding="utf-8") as output:
+    json.dump(sorted(range(len(titles)), key=keys.__getitem__), output)
 """
 
 
@@ -37,10 +39,16 @@ def _ordered(rows, order):
                 text=True,
                 errors="replace",
                 timeout=60,
-                check=True,
+                check=False,
                 env={**os.environ, "CALIBRE_CONFIG_DIRECTORY": config},
             )
-        return [rows[index] for index in json.loads(result.stdout)]
+            if result.returncode:
+                raise ValueError(result.stderr.strip() or "Calibre title sort failed")
+            order_path = Path(config) / "order.json"
+            return [
+                rows[index]
+                for index in json.loads(order_path.read_text(encoding="utf-8"))
+            ]
     if order == "pubdate":
         return sorted(rows, key=lambda row: (row.get("pubdate") or "")[:10])
     if order == "series":
@@ -67,6 +75,10 @@ def _input_rows(context, args):
     if not args.search.strip():
         raise ValueError("--search must not be blank")
     return [{"id": book_id} for book_id in sorted(context.db.search(args.search))]
+
+
+def _index_indent(index):
+    return len(f"{index:.2f}".rstrip("0").split(".")[1])
 
 
 def _prepare(context, options):
@@ -134,11 +146,7 @@ def _prepare(context, options):
         )
         if original_index is not None and not math.isfinite(original_index):
             raise ValueError(f"book {book_id} has a non-finite original index")
-        inferred_indent = (
-            0
-            if original_index is None
-            else len(f"{original_index:.2f}".rstrip("0").split(".")[1])
-        )
+        inferred_indent = 0 if original_index is None else _index_indent(original_index)
         indent = selection.get("indent", inferred_indent)
         if type(indent) is not int or indent not in (0, 1, 2):
             raise ValueError("indent must be 0, 1, or 2")
@@ -176,18 +184,22 @@ def _prepare(context, options):
     return _ordered(rows, options.order), label
 
 
-def _assign(rows, start):
+def _assign(rows, start, *, keep_first=False):
     index = start
     last_indent = 0
     for number, row in enumerate(rows):
         indent = row["indent"]
         if row["lock"] is not None:
             index = row["lock"]
+        elif not number and keep_first:
+            index = row["original_index"]
         elif indent >= last_indent:
             if indent or number:
                 index += (1.0, 0.1, 0.01)[indent]
         else:
-            index = round(index + (0.5, 0.05)[indent], indent)
+            # Advance from the displayed hundredths to the next coarser boundary.
+            step = (100, 10)[indent]
+            index = (round(rows[number - 1]["index"] * 100) // step + 1) * step / 100
         row["index"] = round(index, 2)
         row["valid"] = not number or row["index"] > rows[number - 1]["index"]
         last_indent = indent
@@ -221,14 +233,18 @@ def renumber(context, argv):
         ).strip()
         if not series:
             raise ValueError("specify --series for books without an existing series")
-        start = (
-            args.start
-            if args.start is not None
-            else int(rows[0]["original_index"] or 1)
-        )
+        original = rows[0]["original_index"]
+        start = args.start
+        if start is None:
+            start = int(original) if original is not None else 1
         if not math.isfinite(start):
             raise ValueError("--start must be finite")
-        _assign(rows, start)
+        keep_first = (
+            args.start is None
+            and original is not None
+            and rows[0]["indent"] == _index_indent(original)
+        )
+        _assign(rows, start, keep_first=keep_first)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

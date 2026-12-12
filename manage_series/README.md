@@ -28,3 +28,7 @@ original index. Title order uses Calibre's ICU collation through
 `calibre-debug`. Preview flags non-increasing indices. An intentional
 conflict requires `--allow-conflicts`. To write, use the host's
 `--apply` and `--backup-dir` before the plugin name.
+
+Without `--start`, the first book keeps its original index, including
+zero or a fraction, unless the plan changes its indentation or locks it
+to another value. Outdenting advances to the next whole number or tenth.
