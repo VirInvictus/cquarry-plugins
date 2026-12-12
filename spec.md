@@ -100,7 +100,10 @@ archive checks before the format plan can reach the guarded write path.
 
 Manage Series applies explicit ordered rows through the series, custom
 series, and empty-book actions. Conflicting indices require an explicit
-override before apply.
+override before apply. Manage Series 0.1.1 preserves the first existing index
+when no start or indent override applies. Outdents advance to the next
+coarser boundary, and the Calibre title worker writes its sort order to a
+separate JSON file.
 
 These three ports require CalibreQuarry 3.103.0 or newer. Count Pages and
 Manage Series require cquarry 1.33.0 or newer. Modify EPUB requires cquarry

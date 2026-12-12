@@ -76,6 +76,10 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       preserve curated codes, handle fallback lookups, and apply counts as
       a batch only when all selected books succeed (#17, #19).
 
+- [x] **Manage Series fixes (v0.14.3, 2026-12-12)**: advance outdents to
+      the next boundary, preserve the first index by default, and separate
+      Calibre title-sort results from console output (#18).
+
 ## Deferred & next lanes
 
 - [ ] **Remaining host/engine seams**: adopt the host custom-series action in
