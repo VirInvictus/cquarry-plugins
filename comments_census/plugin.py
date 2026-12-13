@@ -46,7 +46,9 @@ _HTML_TAG = re.compile(
 )
 _PARAGRAPH_START = re.compile(r"<p(?=[\s>])", re.IGNORECASE)
 _ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\ufeff]")
-_SOFT_HYPHEN = "\u00ad"
+_SOFT_HYPHEN = re.compile("\u00ad")
+_TAG_DEBRIS = re.compile(r"<br\b[^>]*>|<div\b[^>]*>", re.IGNORECASE)
+_DOUBLE_HYPHEN = re.compile(r"--")
 
 
 def _samples(text: str, pattern: re.Pattern, limit: int = 2) -> list[str]:
@@ -67,14 +69,14 @@ def sweep_text(text: str) -> list[dict]:
         findings.append({"kind": kind, "count": count, "samples": samples or []})
 
     if "--" in text:
-        add("double_hyphen", text.count("--"), _samples(text, re.compile(r"--")))
+        add("double_hyphen", text.count("--"), _samples(text, _DOUBLE_HYPHEN))
     spaced = _SPACED_HYPHEN_DASH.findall(text)
     if spaced:
         add("spaced_hyphen_dash", len(spaced), spaced[:2])
     stars = text.count("**")
     if stars:
         add("markdown_bold", stars)
-    debris = re.findall(r"<br\b[^>]*>|<div\b[^>]*>", text, re.IGNORECASE)
+    debris = _TAG_DEBRIS.findall(text)
     if debris:
         add("tag_debris", len(debris), debris[:2])
     stripped = text.strip()
@@ -83,7 +85,7 @@ def sweep_text(text: str) -> list[dict]:
     ):
         add("body_shape", 1, [stripped[:60]])
     for kind, pattern in (
-        ("soft_hyphen", re.compile(_SOFT_HYPHEN)),
+        ("soft_hyphen", _SOFT_HYPHEN),
         ("zero_width", _ZERO_WIDTH),
         ("mojibake", _MOJIBAKE),
     ):

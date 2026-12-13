@@ -354,7 +354,11 @@ class TestVerbs(PluginTestCase):
                 d = self.scratch.parent / row[0]
                 d.mkdir(parents=True, exist_ok=True)
                 (d / "E.epub").write_bytes(data)
-        code, out = self._search(["search", "--type", "binary"])
+        with mock.patch(
+            "cquarry.db.CalibreDB.get_formats",
+            side_effect=AssertionError("per-book format query"),
+        ):
+            code, out = self._search(["search", "--type", "binary"])
         self.assertEqual(code, 0)
         self.assertIn("group 1 (2 book(s))", out)
         self.assertIn("Book One", out.split("group")[1])
@@ -587,17 +591,48 @@ class TestVerbs(PluginTestCase):
         self.assertEqual(code, 0)
         id_payload = json.loads(out)
         self.assertEqual(id_payload["count"], 1)
-        # binary cross-library skips running local BinaryCompareAlgorithm.run
-        with mock.patch.object(
-            plugin.BinaryCompareAlgorithm,
-            "run",
-            side_effect=AssertionError("local scan should not run for --against"),
+        # Each library resolves the same format content through its own paths.
+        for library in (self.scratch, other):
+            with db_connect(library) as conn:
+                book_id, relative = conn.execute(
+                    "SELECT id, path FROM books WHERE title = 'Shared Title'"
+                ).fetchone()
+                conn.execute(
+                    "INSERT INTO data(book, format, uncompressed_size, name) VALUES (?, 'EPUB', 7, 'E')",
+                    (book_id,),
+                )
+            book_dir = library.parent / relative
+            book_dir.mkdir(parents=True, exist_ok=True)
+            (book_dir / "E.epub").write_bytes(b"fixture")
+        # Binary cross-library does not run the local grouping algorithm.
+        with (
+            mock.patch.object(
+                plugin.BinaryCompareAlgorithm,
+                "run",
+                side_effect=AssertionError("local scan should not run for --against"),
+            ),
+            mock.patch(
+                "cquarry.db.CalibreDB.get_formats",
+                side_effect=AssertionError("per-book format query"),
+            ),
         ):
             code, out = self._search(
-                ["search", "--type", "binary", "--against", str(other)]
+                [
+                    "search",
+                    "--type",
+                    "binary",
+                    "--against",
+                    str(other),
+                    "--format",
+                    "json",
+                ]
             )
         self.assertEqual(code, 0)
-        self.assertIn("cross-library:", out)
+        matches = json.loads(out)["matches"]
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(
+            (matches[0]["local_format"], matches[0]["target_format"]), ("EPUB", "EPUB")
+        )
 
     def test_cross_library_reports_matches(self) -> None:
         self._seed([("The Same Book", ["Same Author"], "9780140445688")])

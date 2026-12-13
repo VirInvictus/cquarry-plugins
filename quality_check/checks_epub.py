@@ -746,7 +746,3 @@ def _resolve(base_file: str, href: str) -> str:
     base_dir = base_file.rsplit("/", 1)[0] if "/" in base_file else ""
     joined = f"{base_dir}/{target}" if base_dir else target
     return posixpath.normpath(joined)
-
-
-def _local_name(path: str) -> str:
-    return path.rsplit("/", 1)[-1]

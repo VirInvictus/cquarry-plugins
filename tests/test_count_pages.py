@@ -5,6 +5,8 @@ import io
 import json
 import shutil
 import zipfile
+from pathlib import Path
+from subprocess import CompletedProcess
 from unittest import mock, skipUnless
 
 from tests._harness import (
@@ -35,6 +37,10 @@ class TestCountPages(PluginTestCase):
             )
         with (
             offline_network(),
+            mock.patch(
+                "cquarry_cli.plugins.gates.PluginContext.format_paths",
+                side_effect=AssertionError("download-only format lookup"),
+            ),
             mock.patch(
                 "urllib.request.OpenerDirector.open",
                 side_effect=lambda *a, **kw: io.BytesIO(b'{"numPages":144}'),
@@ -110,7 +116,9 @@ class TestCountPages(PluginTestCase):
             book = writer.add_book("Fixture", ["Example"], formats=[source])
         with (
             self.make_context(apply=True) as context,
-            mock.patch.object(plugin, "_local_statistics", return_value={"ease": 0.0}),
+            mock.patch.object(
+                plugin, "_local_statistics", return_value=[{"metrics": {"ease": 0.0}}]
+            ),
             contextlib.redirect_stdout(io.StringIO()) as stdout,
         ):
             code = plugin.estimate(
@@ -150,7 +158,9 @@ class TestCountPages(PluginTestCase):
                 self.subTest(options=options),
                 self.make_context(apply=True) as context,
                 mock.patch.object(
-                    plugin, "_local_statistics", return_value={"words": 4}
+                    plugin,
+                    "_local_statistics",
+                    return_value=[{"metrics": {"words": 4}}],
                 ),
                 contextlib.redirect_stdout(io.StringIO()) as stdout,
             ):
@@ -196,6 +206,63 @@ class TestCountPages(PluginTestCase):
         self.assertIn("babelio.com", error)
         self.assertIn("fixture timeout", error)
 
+    def test_estimate_batches_one_worker_and_isolates_a_book_error(self):
+        from cquarry.write import WritableCalibreDB
+
+        ids = []
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            for i in range(3):
+                source = self.tmp / f"fixture-{i}.cbz"
+                with zipfile.ZipFile(source, "w") as archive:
+                    archive.writestr("0001.png", f"page {i}".encode())
+                ids.append(
+                    writer.add_book(f"Volume {i}", ["Example"], formats=[source])
+                )
+
+        def worker(argv, **kwargs):
+            request = json.loads(Path(argv[-2]).read_text())
+            self.assertEqual(len(request["jobs"]), 3)
+            self.assertTrue(
+                all(
+                    job["format"] == "CBZ" and job["metrics"] == ["pages"]
+                    for job in request["jobs"]
+                )
+            )
+            Path(argv[-1]).write_text(
+                json.dumps(
+                    [
+                        {"metrics": {"pages": 1}},
+                        {"error": "bad comic"},
+                        {"metrics": {"pages": 3}},
+                    ]
+                )
+            )
+            return CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run", side_effect=worker) as run,
+        ):
+            code, out, err = self.run_verb(
+                [
+                    "estimate",
+                    "--ids",
+                    ",".join(map(str, ids)),
+                    "--native-pages",
+                    "--format",
+                    "json",
+                ],
+                apply=True,
+            )
+        run.assert_called_once()
+        self.assertEqual(code, 1, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["planned_actions"], 0)
+        self.assertEqual(payload["books"][0]["metrics"], {"pages": 1})
+        self.assertEqual(payload["books"][1]["error"], "bad comic")
+        self.assertEqual(payload["books"][2]["metrics"], {"pages": 3})
+        self.assertFalse(list(self.backup_dir.rglob("*.db")))
+
     @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
     def test_real_calibre_worker_reads_comic_pages(self):
         from cquarry.write import WritableCalibreDB
@@ -205,10 +272,14 @@ class TestCountPages(PluginTestCase):
             archive.writestr("0001.png", b"page")
             archive.writestr("0002.jpg", b"page")
             archive.writestr("__MACOSX/icon.png", b"metadata")
+        broken = self.tmp / "broken.cbz"
+        broken.write_text("not a comic archive", encoding="utf-8")
         with WritableCalibreDB(str(self.scratch)) as writer:
             book = writer.add_book("Scratch comic", ["Example"], formats=[source])
+            damaged = writer.add_book("Broken comic", ["Example"], formats=[broken])
         rc, output, err = self.run_verb(
-            ["estimate", "--ids", str(book), "--format", "json"]
+            ["estimate", "--ids", f"{book},{damaged}", "--format", "json"]
         )
-        self.assertEqual(rc, 0, output + err)
+        self.assertEqual(rc, 1, output + err)
+        self.assertIn("error", json.loads(output)["books"][1])
         self.assertEqual(json.loads(output)["books"][0]["metrics"], {"pages": 2})

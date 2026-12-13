@@ -63,13 +63,6 @@ from urllib.parse import unquote
 
 from vir_tui import core as ui
 
-FMT_EXT = {
-    "EPUB": ".epub",
-    "PDF": ".pdf",
-    "DJVU": ".djvu",
-    "MOBI": ".mobi",
-    "AZW3": ".azw3",
-}
 
 # Sequences that appear when UTF-8 is decoded as latin-1/cp1252 somewhere upstream.
 # "Ã" or "Â" followed by anything in the latin-1 supplement punctuation/accent band
@@ -341,8 +334,7 @@ def check_djvu(path: Path) -> list[str]:
 
 
 def check_file(fmt: str, path: Path) -> list[str]:
-    ext = FMT_EXT.get(fmt)
-    if ext is None:
+    if fmt not in ("EPUB", "PDF", "DJVU", "MOBI", "AZW3"):
         return []
     if not path.is_file():
         return [f"FILE_MISSING:{fmt}"]
@@ -760,8 +752,7 @@ def _scan(context, argv: list[str]) -> int:
         for p in written:
             print(f"  {p}  (+ {p.with_suffix('.ids').name})")
         if not written:
-            # An empty sample (--n 0, or a --limit that selects nothing) wrote
-            # no chunks, and the instructions below name the first one.
+            # An empty sample has no chunk to name in the instructions.
             print("nothing to review: the sample selected no books.")
         else:
             print(

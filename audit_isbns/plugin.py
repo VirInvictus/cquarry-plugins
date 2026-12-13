@@ -21,7 +21,7 @@ ebooks, print-on-demand reprints) the publisher's own copyright page is the
 best authority there is, and it is sitting on disk. This script reads it.
 
 CIRCULARITY, the one trap that would make this whole tool a lie: it reads
-BODY TEXT only, never a file's embedded metadata. reconcile_file_metadata.py
+BODY TEXT only, never a file's embedded metadata. Metadata reconciliation
 exists to write the database's values INTO those metadata blocks, so comparing
 against them would be comparing the database with itself and would confirm
 every error it was built to find. Rendered page text is the publisher's.
@@ -80,7 +80,7 @@ a book whose window yields nothing self-identified is rescanned whole before
 the verdict, because the copyright page can sort mid-book and a false
 NO_ISBN_PRINTED is a lost confirmation (issue #43).
 
-Run from the library directory:
+Examples:
     cquarry plugin run --library METADATA_DB audit_isbns scan                        # every book with an ISBN
     cquarry plugin run --library METADATA_DB audit_isbns scan --tag NonFic.Tech      # one branch of the taxonomy
     cquarry plugin run --library METADATA_DB audit_isbns scan --id 1969,3189         # specific books
@@ -92,7 +92,7 @@ Machine formats (--format tsv, --format json) keep stdout to the payload
 alone: the banner and setup prose ride stderr, so json.load on captured
 output works without offset hacks and a tsv redirect is a clean table.
 --json FILE writes the same payload --format json prints, beside any
-format's output (the check_pdf.py --json FILE shape). Text mode output is
+format's output. Text mode output is
 unchanged.
 
 Exit codes:
@@ -728,8 +728,7 @@ def scan(context, argv: list[str]) -> int:
             printed = []
             years: list[int] = []
         else:
-            printed = printed_isbns(text)
-            claimed = self_identified_isbns(text)
+            printed, claimed = map(sorted, _scan(text))
             if not claimed and fmt in PARTIAL_WINDOW_FORMATS:
                 # A window that produced no self-identified ISBN is the one
                 # verdict the whole-file rescan can fix (issue #43): the
@@ -742,8 +741,7 @@ def scan(context, argv: list[str]) -> int:
                 )
                 if full_text:
                     text = full_text
-                    printed = printed_isbns(text)
-                    claimed = self_identified_isbns(text)
+                    printed, claimed = map(sorted, _scan(text))
             verdict = classify(target["isbn"], printed, args.max_printed, claimed)
             years = _copyright_years(text)
         pub_year = None

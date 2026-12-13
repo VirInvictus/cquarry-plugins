@@ -1,5 +1,17 @@
 # Patchnotes
 
+## v0.16.1 (2026-12-13): Batch plugin scans and remove unused code
+
+- Run one Calibre worker for a Count Pages selection and keep errors
+  attached to individual books. Download-only page counts skip local
+  format lookups (#28).
+- Use the engine's bulk path index for binary duplicate scans, scan each
+  ISBN audit text window once, and avoid extra cover and custom metadata
+  lookups when a Modify EPUB operation does not use them (#28).
+- Remove unused helpers and stale script guidance. Warn when original
+  preservation flags are used with a standalone EPUB. Library Codes still
+  accepts `--write-ddc` as an alias for `--all-codes` (#35).
+
 ## v0.16.0 (2026-12-13): Add curation JSON and suggest duplicate keepers
 
 - Emit JSON on stdout for Library Codes, Compress PDF, Comments Census,

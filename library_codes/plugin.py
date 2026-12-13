@@ -35,8 +35,6 @@ ABORT_AFTER_CONSECUTIVE_FAILURES = 8
 # answer and far below anything that hurts.
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
-# Seconds the "is Calibre running" probe gets before it is treated as hung.
-
 
 # --------------------------------------------------------------------------
 # classification guards (issue #10)
@@ -558,10 +556,8 @@ def _scan(context, argv: list[str]) -> int:
         epilog="Default is a dry run; nothing is written to the database without --apply. (The misses worklist file is a report artifact and is written in dry runs too; runs append timestamped sections and the file keeps the most recent ones.)",
     )
     ap.add_argument(
-        "--write-ddc", action="store_true", help="also store the ddc identifier"
-    )
-    ap.add_argument(
         "--all-codes",
+        "--write-ddc",
         dest="all_codes",
         action="store_true",
         help="one pass storing both lcc and ddc (they arrive in the same "
@@ -694,7 +690,7 @@ def _scan(context, argv: list[str]) -> int:
         say("nothing to do: no book with an ISBN matched the selection")
         return finish(0)
     selected = len(targets)
-    want_ddc = args.write_ddc or args.all_codes
+    want_ddc = args.all_codes
     if not args.refresh:
         targets = [t for t in targets if _needs_query(t, want_ddc)]
     if args.sample and args.sample < len(targets):

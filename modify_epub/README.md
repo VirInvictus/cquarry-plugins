@@ -32,4 +32,6 @@ library and uses an empty selection, so it does not need Calibre.
 For a standalone EPUB outside the library, use `--file INPUT` and optionally
 `--output NEW_FILE`. Applying without `--output` atomically replaces the
 standalone input. These edits can use `--cover IMAGE` for cover replacement.
-Metadata and jacket updates use catalogued books.
+Metadata and jacket updates use catalogued books. The original-preservation
+flags apply only in library mode. Standalone use prints a warning when
+either flag is passed.

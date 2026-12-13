@@ -16,9 +16,19 @@ def main():
     from calibre_plugins.count_pages import statistics
 
     request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    path = request["path"]
-    fmt = request["format"]
-    metrics = request["metrics"]
+    results = []
+    for job in request["jobs"]:
+        try:
+            results.append({"metrics": measure(statistics, request, job)})
+        except Exception as exc:
+            results.append({"error": str(exc) or type(exc).__name__})
+    Path(sys.argv[2]).write_text(json.dumps(results), encoding="utf-8")
+
+
+def measure(statistics, request, job):
+    path = job["path"]
+    fmt = job["format"]
+    metrics = job["metrics"]
     result = {}
     iterator = None
     try:
@@ -75,7 +85,7 @@ def main():
     finally:
         if iterator is not None:
             iterator.__exit__()
-    Path(sys.argv[2]).write_text(json.dumps(result), encoding="utf-8")
+    return result
 
 
 if __name__ == "__main__":

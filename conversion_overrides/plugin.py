@@ -34,10 +34,6 @@ except ImportError:  # standalone fallback without vir-tui
     ui = _FallbackUI()
 
 
-def _paint(text: str, code: str) -> str:
-    return ui.color(text, code)
-
-
 def scan(context, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="cquarry plugin run conversion_overrides scan",
@@ -96,7 +92,7 @@ def scan(context, argv: list[str]) -> int:
     titles = {book["id"]: book["title"] for book in context.db.get_all_books()}
 
     print(
-        _paint(
+        ui.color(
             f"Manual conversion overrides ({len(book_ids)} book(s), {len(profiles)} override row(s))",
             ui.BOLD + ui.YELLOW,
         )

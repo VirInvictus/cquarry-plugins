@@ -105,8 +105,8 @@ Quality Check requires CalibreQuarry 4.1.8 and cquarry 2.0.0 or newer.
 ### Upstream Calibre worker processes
 
 Count Pages keeps its handler stdlib-only and calls the installed Calibre
-CLI for the upstream calculation algorithms. The helper processes operate on
-files and explicit requests. Plugins acquire library metadata through the
+CLI for the upstream calculation algorithms. One worker handles the local
+measurements for a selection and returns a result or error for each input. Plugins acquire library metadata through the
 host and route all catalog changes through its normal write gates. Count
 Pages validates writable metric columns before measuring, and a row error
 cancels all writes in the selection. Downloaded native counts record an

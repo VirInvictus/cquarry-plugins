@@ -1,6 +1,8 @@
 """Modify EPUB calls the pinned transform worker only on scratch copies."""
 
+import contextlib
 import errno
+import io
 import json
 import shutil
 import zipfile
@@ -131,6 +133,47 @@ class TestModifyEPUB(PluginTestCase):
         )
         apply.assert_not_called()
 
+    def test_bookmark_preview_does_not_load_cover_or_custom_metadata(self):
+        book_id = self._catalogued_epub()
+        plugin = load_plugin("modify_epub")
+
+        def worker(argv, **kwargs):
+            request = json.loads(Path(argv[-2]).read_text())
+            self.assertIsNone(request["cover"])
+            self.assertEqual(request["custom"], {})
+            Path(argv[-1]).write_text('{"changed": false}')
+            return CompletedProcess(argv, 0)
+
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run", side_effect=worker),
+            mock.patch(
+                "cquarry.db.CalibreDB.get_cover_path",
+                side_effect=AssertionError("unused cover lookup"),
+            ),
+            mock.patch.object(
+                plugin,
+                "_custom_metadata",
+                side_effect=AssertionError("unused custom metadata lookup"),
+            ),
+            self.make_context() as context,
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            rc = plugin.modify(
+                context,
+                [
+                    "--ids",
+                    str(book_id),
+                    "--remove-calibre-bookmarks",
+                    "--format",
+                    "json",
+                ],
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            json.loads(stdout.getvalue())["books"], [{"id": book_id, "changed": False}]
+        )
+
     def test_nonfinite_margins_are_usage_errors(self):
         for flag, value in (("--margin-top", "nan"), ("--margin-right", "inf")):
             with self.subTest(flag=flag):
@@ -210,7 +253,10 @@ class TestModifyEPUB(PluginTestCase):
             "--format",
             "json",
         ]
-        rc, out, err = self.run_verb([*args, "--save-preset", str(preset)])
+        rc, out, err = self.run_verb(
+            [*args, "--no-save-original", "--save-preset", str(preset)]
+        )
+        self.assertIn("only to catalogued books", err)
         self.assertEqual(
             json.loads(preset.read_text()),
             {
