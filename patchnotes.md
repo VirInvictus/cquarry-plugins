@@ -1,5 +1,15 @@
 # Patchnotes
 
+## v0.14.5 (2026-12-13): Fix plugin fixtures and verify search compatibility
+
+- Skip host-dependent fixtures when CalibreQuarry or cquarry is absent.
+  Accept both old and new scratch-library custom column schemas (#26).
+- Cover invalid EPUB archives, saved presets, Library Codes cache behavior,
+  PDF exports, series plans, and ISBN audit verdicts (#26).
+- Verify exact language and identifier searches through Find Duplicates
+  and Quality Check with CalibreQuarry 4.4.0, cquarry 2.1.0, and vir-tui 2.6.0
+  (#44).
+
 ## v0.14.4 (2026-12-12): Keep Quality Check normalization within selected books
 
 - Quality Check 0.8.3 limits built-in tag and series normalization to the

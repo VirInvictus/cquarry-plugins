@@ -16,11 +16,13 @@ from pathlib import Path
 from unittest import mock
 
 from tests._harness import (
+    ENGINE_AVAILABLE,
     HOST_AVAILABLE,
     REPO,
     PluginTestCase,
     clear_scratch,
     db_connect,
+    ensure_custom_column_schema,
     load_plugin,
     run_plugin_verb,
     verify,
@@ -115,6 +117,30 @@ class TestCheckVerb(PluginTestCase):
         code, out = self._check(["check", "--family", "missing"])
         self.assertEqual(code, 1)
         self.assertIn("check_missing_isbn", out)
+
+    def test_exact_identifier_search_treats_true_as_literal(self):
+        selected = self._seed("Selected")
+        other = self._seed("Other")
+        with db_connect(self.scratch) as conn:
+            conn.executemany(
+                "INSERT INTO identifiers(book, type, val) VALUES (?, 'vendor', ?)",
+                [(selected, "true"), (other, "other")],
+            )
+        code, out = self._check(
+            [
+                "check",
+                "--family",
+                "missing",
+                "--search",
+                "identifiers:vendor:=true",
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(code, 1, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["scope"], 1)
+        self.assertEqual(payload["results"]["check_missing_isbn"], [selected])
 
     def test_metadata_title_case_flags(self) -> None:
         self._seed("the design of design")
@@ -356,6 +382,7 @@ class TestQualityCheckUnits(unittest.TestCase):
             with self.assertRaises(NotMobiError):
                 read_exth(corrupt)
 
+    @unittest.skipUnless(ENGINE_AVAILABLE, "the cquarry engine is not installed")
     def test_image_dimensions_handles_large_exif_and_fill_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             jpg = Path(tmp) / "cover.jpg"
@@ -1248,10 +1275,7 @@ class TestFixAndSearch(PluginTestCase):
         bid = self._seed_author("Author")
         nfc = "Café"
         nfd = unicodedata.normalize("NFD", nfc)
-        with db_connect(self.scratch) as conn:
-            conn.execute("ALTER TABLE custom_columns ADD COLUMN editable BOOL")
-            conn.execute("ALTER TABLE custom_columns ADD COLUMN display TEXT")
-            conn.execute("ALTER TABLE custom_columns ADD COLUMN normalized BOOL")
+        ensure_custom_column_schema(self.scratch)
         with contextlib.closing(WritableCalibreDB(str(self.scratch))) as db:
             db.create_custom_column("subtitle", "Subtitle", "text")
             db.create_custom_column("cycle", "Cycle", "series")

@@ -5,7 +5,7 @@ import zipfile
 from subprocess import CompletedProcess
 from unittest import mock
 
-from tests._harness import PluginTestCase, db_connect
+from tests._harness import PluginTestCase, db_connect, load_plugin
 
 
 class TestCurationPlugins(PluginTestCase):
@@ -103,6 +103,18 @@ class TestCurationPlugins(PluginTestCase):
         rc, out, err = self.run_scan("audit_isbns", "--id", "1", "--format", "json")
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)[0]["verdict"], "CONFIRMED")
+
+    def test_isbn_audit_distinguishes_claims_from_citations(self):
+        classify = load_plugin("audit_isbns").classify
+        stored, other, third = "9780140445688", "9780195019193", "9780804429573"
+        for printed, claimed, expected in (
+            ([stored], [], "CONFIRMED"),
+            ([other], [], "NO_ISBN_PRINTED"),
+            ([other], [other], "MISMATCH"),
+            ([other, third], [other, third], "AMBIGUOUS"),
+        ):
+            with self.subTest(printed=printed, claimed=claimed):
+                self.assertEqual(classify(stored, printed, 2, claimed), expected)
 
     def test_truncation_without_a_page_row_is_clean(self):
         rc, out, err = self.run_scan("audit_truncation", "--format", "json")

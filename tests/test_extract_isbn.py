@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests._harness import (
+    ENGINE_AVAILABLE,
     HOST_AVAILABLE,
     REPO,
     PluginTestCase,
@@ -107,6 +108,16 @@ GOOD_13 = "9780140445688"
 OTHER_13 = "9780195019193"
 
 
+class TestSource(unittest.TestCase):
+    def test_plugin_source_emits_no_syntax_warning(self) -> None:
+        source = (PLUGIN_DIR / "plugin.py").read_text(encoding="utf-8")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", SyntaxWarning)
+            compile(source, str(PLUGIN_DIR / "plugin.py"), "exec")
+        self.assertEqual(caught, [])
+
+
+@unittest.skipUnless(ENGINE_AVAILABLE, "the cquarry engine is not installed")
 class TestScanner(unittest.TestCase):
     def test_labelled_dashed_13_found(self) -> None:
         isbn = plugin.scan_texts(
@@ -129,13 +140,6 @@ class TestScanner(unittest.TestCase):
     def test_unicode_dash_separators_matched(self) -> None:
         isbn = plugin.scan_texts(["ISBN 978\u20130\u201314\u2013044568\u20138"])
         self.assertEqual(isbn, GOOD_13)
-
-    def test_plugin_source_emits_no_syntax_warning(self) -> None:
-        source = (PLUGIN_DIR / "plugin.py").read_text(encoding="utf-8")
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always", SyntaxWarning)
-            compile(source, str(PLUGIN_DIR / "plugin.py"), "exec")
-        self.assertEqual(caught, [])
 
     def test_10_form_of_the_13_found(self) -> None:
         isbn = plugin.scan_texts(["ISBN 0-14-044568-4"])
@@ -179,6 +183,7 @@ class TestScanner(unittest.TestCase):
         self.assertIsNone(plugin.scan_texts([text]))
 
 
+@unittest.skipUnless(ENGINE_AVAILABLE, "the cquarry engine is not installed")
 class TestEpubSpine(unittest.TestCase):
     def test_three_doc_spine_finds_rear(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -264,6 +269,7 @@ class TestEpubSpine(unittest.TestCase):
             self.assertIn("OEBPS/Text/doc2.xhtml", detail)
 
 
+@unittest.skipUnless(ENGINE_AVAILABLE, "the cquarry engine is not installed")
 class TestPdfWindows(unittest.TestCase):
     def test_whole_pass_at_15_pages(self) -> None:
         calls = []
@@ -368,6 +374,7 @@ class TestPdfWindows(unittest.TestCase):
 
 
 @unittest.skipUnless(PDF_TOOLS, "poppler not installed")
+@unittest.skipUnless(ENGINE_AVAILABLE, "the cquarry engine is not installed")
 class TestPdfLive(unittest.TestCase):
     def test_rear_window_finds_page_18_of_20(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
