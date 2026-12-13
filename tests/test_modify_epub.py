@@ -5,10 +5,11 @@ import json
 import shutil
 import zipfile
 from pathlib import Path
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock, skipUnless
 
-from tests._harness import PluginTestCase, load_plugin
+from tests._harness import PluginTestCase, load_plugin, verify
 from tests.test_extract_isbn import _make_epub
 
 
@@ -35,13 +36,120 @@ class TestArchiveValidation(TestCase):
                     with self.assertRaisesRegex(ValueError, message):
                         plugin._safe_zip(path)
 
+    def test_allows_font_obfuscation_metadata(self):
+        plugin = load_plugin("modify_epub")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "font.epub"
+            _make_epub(path, ["<p>Fixture.</p>"])
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr(
+                    "META-INF/encryption.xml",
+                    '<encryption><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/></encryption>',
+                )
+            plugin._safe_zip(path)
+
 
 class TestModifyEPUB(PluginTestCase):
     PLUGIN_NAME = "modify_epub"
 
+    def _catalogued_epub(self, *, encryption_algorithm=None):
+        from cquarry.write import WritableCalibreDB
+
+        source = self.tmp / "fixture.epub"
+        _make_epub(source, ["<p>Fixture.</p>"])
+        if encryption_algorithm is not None:
+            with zipfile.ZipFile(source, "a") as archive:
+                archive.writestr(
+                    "META-INF/encryption.xml",
+                    f'<encryption><EncryptionMethod Algorithm="{encryption_algorithm}"/></encryption>',
+                )
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            return writer.add_book("Catalogued EPUB", ["Example"], formats=[source])
+
+    def test_verify_probe_runs_without_an_external_worker(self):
+        with mock.patch("shutil.which", return_value=None):
+            report, _, _ = verify(self.plugin_dir(), scratch_root=self.tmp / "verify")
+        self.assertTrue(report.ok, report.lines)
+        self.assertTrue(
+            any("probe 'modify --search id:0" in line for line in report.lines)
+        )
+
+    def test_missing_cover_and_drm_report_per_book_failures(self):
+        book_id = self._catalogued_epub(encryption_algorithm="urn:example:drm")
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run") as worker,
+        ):
+            for operation, expected in (
+                ("--insert-replace-cover", "no cover"),
+                ("--remove-calibre-bookmarks", "DRM encrypted"),
+            ):
+                rc, out, err = self.run_verb(
+                    ["modify", "--ids", str(book_id), operation, "--format", "json"]
+                )
+                self.assertEqual(rc, 1, out + err)
+                payload = json.loads(out)
+                self.assertTrue(payload["aborted"])
+                self.assertEqual(payload["planned_actions"], 0)
+                self.assertIn(expected, payload["books"][0]["error"])
+            worker.assert_not_called()
+
+    def test_mixed_batch_discards_replacement_plans(self):
+        from cquarry_cli.plugins.gates import WriteGate
+
+        book_id = self._catalogued_epub()
+        args = [
+            "modify",
+            "--ids",
+            f"{book_id},9999",
+            "--remove-calibre-bookmarks",
+            "--format",
+            "json",
+        ]
+
+        def worker(argv, **kwargs):
+            Path(argv[-1]).write_text('{"changed": true}')
+            return CompletedProcess(argv, 0)
+
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run", side_effect=worker),
+            mock.patch.object(WriteGate, "apply") as apply,
+        ):
+            rc, out, err = self.run_verb(args, apply=True)
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual(
+            json.loads(out),
+            {
+                "books": [
+                    {"id": book_id, "changed": True},
+                    {"id": 9999, "error": "no catalogued EPUB"},
+                ],
+                "planned_actions": 0,
+                "aborted": True,
+            },
+        )
+        apply.assert_not_called()
+
+    def test_nonfinite_margins_are_usage_errors(self):
+        for flag, value in (("--margin-top", "nan"), ("--margin-right", "inf")):
+            with self.subTest(flag=flag):
+                rc, out, err = self.run_verb(
+                    ["modify", "--ids", "1", "--rewrite-css-margins", flag, value]
+                )
+                self.assertEqual((rc, out), (2, ""), err)
+                self.assertIn(flag, err)
+
     @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
     def test_preview_and_apply_bookmark_removal(self):
         from cquarry.write import WritableCalibreDB
+        from cquarry_cli.plugins.gates import WriteGate
+
+        write = WriteGate.apply
+
+        def noisy_apply(gate, *args, **kwargs):
+            print("WriteGate status")
+            return write(gate, *args, **kwargs)
 
         source = self.tmp / "source.epub"
         _make_epub(
@@ -64,9 +172,14 @@ class TestModifyEPUB(PluginTestCase):
             "json",
         ]
         for apply in (False, True):
-            with mock.patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "link")):
+            with (
+                mock.patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "link")),
+                mock.patch.object(WriteGate, "apply", noisy_apply),
+            ):
                 rc, out, err = self.run_verb(args, apply=apply)
             self.assertEqual(rc, 0, out + err)
+            if apply:
+                self.assertIn("WriteGate status", err)
             self.assertEqual(json.loads(out)["planned_actions"], 1)
             with zipfile.ZipFile(target) as archive:
                 self.assertEqual(artifact in archive.namelist(), not apply)

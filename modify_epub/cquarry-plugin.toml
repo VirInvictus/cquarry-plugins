@@ -1,6 +1,6 @@
 schema = 1
 name = "modify_epub"
-version = "0.1.1"
+version = "0.1.2"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -17,3 +17,6 @@ plugin = "modify_epub"
 version = "1.8.14"
 license = "GPL-3.0"
 derivation = "port"
+
+[verify]
+probes = ["modify --search id:0 --remove-calibre-bookmarks --format json"]

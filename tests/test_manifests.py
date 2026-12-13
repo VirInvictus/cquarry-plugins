@@ -155,6 +155,12 @@ class TestManifestContract(unittest.TestCase):
 
         self.assertEqual(find_syntax_warnings(REPO), [])
 
+    def test_modify_epub_declares_a_dry_run_probe(self) -> None:
+        self.assertEqual(
+            _load_manifest("modify_epub")["verify"]["probes"],
+            ["modify --search id:0 --remove-calibre-bookmarks --format json"],
+        )
+
     def test_patchnotes_has_single_top_heading(self) -> None:
         lines = (REPO / "patchnotes.md").read_text(encoding="utf-8").splitlines()
         h1_lines = [line for line in lines if line.strip() == "# Patchnotes"]

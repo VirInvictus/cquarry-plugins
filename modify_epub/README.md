@@ -23,6 +23,12 @@ for conversion overrides, and `--output-profile` for cover/jacket rendering.
 The original EPUB stays in place during preview. Apply keeps the first
 `ORIGINAL_EPUB` by default. Use `--no-save-original` to opt out.
 
+With `--format json`, apply status goes to stderr and stdout carries the
+report. DRM-encrypted books, missing required covers, and malformed archives
+produce per-book errors. A book error cancels the batch before apply.
+Margin values must be finite. The install probe checks the CLI in a scratch
+library and uses an empty selection, so it does not need Calibre.
+
 For a standalone EPUB outside the library, use `--file INPUT` and optionally
 `--output NEW_FILE`. Applying without `--output` atomically replaces the
 standalone input. These edits can use `--cover IMAGE` for cover replacement.

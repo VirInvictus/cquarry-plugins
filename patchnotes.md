@@ -1,5 +1,12 @@
 # Patchnotes
 
+## v0.14.8 (2026-12-13): Report Modify EPUB failures and keep JSON clean
+
+- Keep Modify EPUB apply messages off JSON stdout. Report a cancelled
+  batch when a book fails, with zero planned replacements (#22).
+- Report DRM and missing cover failures, reject non-finite margins, and
+  add a safe dry-run verification probe (#22).
+
 ## v0.14.7 (2026-12-13): Correct author and curation audit reports
 
 - Interpret Calibre's stored author commas in Quality Check and the
