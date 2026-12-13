@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.14.8.
+What is done, what is next. Updated as of v0.15.0.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.14.8)
+## Completed phases (v0.1.0 - v0.15.0)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -97,8 +97,10 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 - [x] **Report Modify EPUB failures and keep JSON clean (v0.14.8, 2026-12-13)**:
       Refuse unreadable transforms, retain JSON through apply, and verify the plugin with a dry-run probe (#22).
 
+- [x] **Normalize custom series and recognize equivalent ISBNs (v0.15.0, 2026-12-13)**:
+      Apply editable custom series normalization and offer an opt-in ISBN-10 upgrade (#27, #33).
+
 ## Deferred & next lanes
 
-- [ ] **Remaining host/engine seams**: adopt the host custom-series action in
-      Quality Check and add a `.calnotes/notes.db` write seam for
-      `fix_normalize_notes`.
+- [ ] **Category note normalization**: add a `.calnotes/notes.db` write seam
+      for `fix_normalize_notes`.

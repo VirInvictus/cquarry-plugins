@@ -1,5 +1,15 @@
 # Patchnotes
 
+## v0.15.0 (2026-12-13): Normalize custom series and recognize equivalent ISBNs
+
+- Normalize editable custom series names through WriteGate while preserving
+  their exact indices, including zero. Report read-only columns as deferred
+  (#27).
+- Treat equivalent ISBN-10 and ISBN-13 values as the same identifier.
+  Use `--upgrade-isbn10` to plan a guarded write when the found ISBN-13
+  matches the stored ISBN-10. Ignore the dummy ISBN `0123456789` and accept
+  additional typographic dashes (#33).
+
 ## v0.14.8 (2026-12-13): Report Modify EPUB failures and keep JSON clean
 
 - Keep Modify EPUB apply messages off JSON stdout. Report a cancelled

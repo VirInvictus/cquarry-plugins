@@ -37,6 +37,10 @@ cites are upstream files. A check lands in code only after it has a row here.
 
 ## extract_isbn 1.6.7 (upstream `extract_isbn/`)
 
+This port compares valid ISBNs canonically and offers an opt-in upgrade of
+an equivalent stored ISBN-10. The scanner ignores the dummy `0123456789` and
+accepts common OCR dash variants.
+
 | Upstream surface | Disposition | CLI twin / notes |
 |---|---|---|
 | Scan driver: in-process thread (<= `workerThreshold` books) vs queued out-of-process batches (`jobs.py:30-203`) | substituted (partial) | One sequential foreground verb over the target set. `workerThreshold`/`batchSize` are GUI job-queue cancel-safety and are **declined** (recorded). |
@@ -168,7 +172,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported | `quality_check` reports folder drift and applies the repair through `PlanGate.plan_update_path` and `WriteGate`. |
 | `cleanup_opf_files` (save-to-disk orphan cleanup) | declined | On upstream's own warning: never run against the calibre library itself. Recorded. |
 | `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Atomic stdlib MOBI EXTH updater in `quality_check/mobi_exth.py` (shifts PalmDB offsets, preserves existing EXTH/DRM/title, rolls back on apply failure) plus `plan_refresh_format_size`. |
-| `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | Exclusion list carried verbatim; writable fields apply through `PlanGate` (including `title` and writable text custom columns). Built-in tag and series renames respect `--ids` and `--search`. Custom series are deferred. |
+| `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | Exclusion list carried verbatim; writable fields apply through `PlanGate` (including `title` and writable text custom columns). Built-in tag and series renames respect `--ids` and `--search`. Editable custom series are normalized with their existing indices. Read-only columns are deferred. |
 | `fix_normalize_notes` (NFC over category notes; calibre >= 7 notes API) | deferred | Needs a Calibre-compatible category-note writer (CalibreQuarry #113). |
 
 ### Config and exclusions
