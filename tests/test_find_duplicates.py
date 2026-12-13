@@ -210,6 +210,41 @@ class TestVerbs(PluginTestCase):
         self.assertEqual(code, 0)
         self.assertIn("group 1 (2 book(s))", out)
 
+    def test_exact_language_scope_distinguishes_english_and_middle_english(self):
+        self._seed(
+            [
+                ("English first", ["Author A"], "9780140445688"),
+                ("English second", ["Author B"], "9780140445688"),
+                ("Middle English", ["Author C"], "9780140445688"),
+            ]
+        )
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO languages(id, lang_code) VALUES (1, 'eng'), (2, 'enm')"
+            )
+            book_ids = [
+                row[0] for row in conn.execute("SELECT id FROM books ORDER BY id")
+            ]
+            conn.executemany(
+                "INSERT INTO books_languages_link(book, lang_code, item_order) VALUES (?, ?, 0)",
+                zip(book_ids, (1, 1, 2), strict=True),
+            )
+        code, out = self._search(
+            [
+                "search",
+                "--type",
+                "identifier",
+                "--search",
+                "languages:=en",
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(
+            list(json.loads(out)["books_for_group"].values()), [book_ids[:2]]
+        )
+
     def test_identifier_exact_equality_only(self) -> None:
         self._seed(
             [

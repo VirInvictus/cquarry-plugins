@@ -122,6 +122,45 @@ class TestLibraryCodes(PluginTestCase):
             plugin.parse_mods_for_author(response, "Smith| John")["lcc"], "PR6023.A93"
         )
 
+    def test_cache_reuses_valid_lookup_and_does_not_cache_invalid_responses(self):
+        from io import BytesIO
+
+        cache = self.tmp / "lookup.json"
+        args = ["scan", "--id", "1", "--cache", str(cache), "--delay", "0"]
+        diagnostic = (
+            b'<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">'
+            b"<diagnostics>"
+            b'<diagnostic xmlns="http://www.loc.gov/zing/srw/diagnostic/">'
+            b"<message>refused</message></diagnostic>"
+            b"</diagnostics></searchRetrieveResponse>"
+        )
+        with (
+            offline_network(),
+            mock.patch("time.sleep"),
+            mock.patch("urllib.request.OpenerDirector.open") as request,
+        ):
+            for bad in (b"<html>Unavailable</html>", diagnostic):
+                request.side_effect = lambda *a, **kw: BytesIO(bad)
+                self.run_verb(args, capabilities=("read", "write", "network"))
+                self.assertEqual(json.loads(cache.read_text()), {})
+            request.reset_mock()
+            request.side_effect = lambda *a, **kw: BytesIO(SRU_RESPONSE)
+            for _ in range(2):
+                code, _, err = self.run_verb(
+                    args, capabilities=("read", "write", "network")
+                )
+                self.assertEqual(code, 0, err)
+            request.assert_called_once()
+            self.assertEqual(
+                json.loads(cache.read_text())["9780140445688"]["lcc"], "PR6023.A93"
+            )
+            self.assertEqual(
+                load_plugin("library_codes").sanitize_codes(
+                    {"lcc": "IN PROCESS", "ddc": "[Fic]"}
+                ),
+                {},
+            )
+
     def test_corrupt_cache_recovers_on_scan(self):
         cache = self.tmp / "cache.json"
         cache.write_bytes(b"\xff")
@@ -292,6 +331,8 @@ class TestCompressPDF(PluginTestCase):
         with self.make_context() as context:
             pdf = context.format_paths(book_id)["PDF"]
 
+        replacement = new_pdf
+
         def run_ghostscript(argv, **kwargs):
             from subprocess import CompletedProcess
 
@@ -301,7 +342,7 @@ class TestCompressPDF(PluginTestCase):
             destination = next(
                 arg[13:] for arg in argv if arg.startswith("-sOutputFile=")
             )
-            Path(destination).write_bytes(new_pdf)
+            Path(destination).write_bytes(replacement)
             return CompletedProcess(argv, 0)
 
         with (
@@ -313,6 +354,20 @@ class TestCompressPDF(PluginTestCase):
             self.assertEqual(pdf.read_bytes(), source.read_bytes())
             with self.make_context() as context:
                 self.assertEqual(set(context.format_paths(book_id)), {"PDF"})
+            export_dir = self.tmp / "exports"
+            export_args = ["compress", str(pdf), "--out-dir", str(export_dir)]
+            exported = export_dir / pdf.name
+            replacement = pdf.read_bytes()
+            rc, out, err = self.run_verb(export_args, apply=True)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("No size reduction", out)
+            self.assertFalse(exported.exists())
+            replacement = new_pdf
+            rc, out, err = self.run_verb(export_args, apply=True)
+            self.assertEqual(rc, 0, out + err)
+            self.assertEqual(exported.read_bytes(), new_pdf)
+            self.assertEqual(pdf.read_bytes(), source.read_bytes())
+
             with mock.patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "link")):
                 rc, _, err = self.run_verb(["compress", str(pdf)], apply=True)
             self.assertEqual(rc, 0, err)

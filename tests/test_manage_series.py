@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import TestCase, mock, skipUnless
 
 from manage_series import plugin
-from tests._harness import PluginTestCase, verify
+from tests._harness import PluginTestCase, ensure_custom_column_schema, verify
 
 
 class TestManageSeries(PluginTestCase):
@@ -58,6 +58,36 @@ class TestManageSeries(PluginTestCase):
             self.assertEqual(books["Empty slot"]["formats"], [])
             self.assertEqual(books["Scratch One"]["series_index"], 4)
 
+    def test_search_orders_only_selected_books(self):
+        rc, out, err = self.run_verb(
+            [
+                "renumber",
+                "--search",
+                'title:"=Scratch Two"',
+                "--series",
+                "New cycle",
+                "--order",
+                "pubdate",
+                "--start",
+                "5",
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(
+            [(row["id"], row["index"]) for row in json.loads(out)["books"]], [(2, 5)]
+        )
+
+    def test_invalid_plan_row_is_a_usage_error(self):
+        plan = self.tmp / "bad-plan.json"
+        plan.write_text('[{"id": 1, "typo": 2}]', encoding="utf-8")
+        rc, _, err = self.run_verb(
+            ["renumber", "--plan", str(plan), "--series", "Cycle"]
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("invalid plan row", err)
+
     def test_conflict_is_reported_without_apply(self):
         plan = self.tmp / "plan.json"
         plan.write_text(
@@ -82,16 +112,7 @@ class TestManageSeries(PluginTestCase):
     def test_custom_series_uses_its_own_name_and_index(self):
         from cquarry.write import WritableCalibreDB
 
-        from tests._harness import db_connect
-
-        with db_connect(self.scratch) as connection:
-            connection.execute("ALTER TABLE custom_columns ADD editable BOOL DEFAULT 1")
-            connection.execute(
-                "ALTER TABLE custom_columns ADD display TEXT DEFAULT '{}'"
-            )
-            connection.execute(
-                "ALTER TABLE custom_columns ADD normalized BOOL DEFAULT 0"
-            )
+        ensure_custom_column_schema(self.scratch)
         with WritableCalibreDB(str(self.scratch)) as writer:
             writer.create_custom_column(
                 "cycle", "Cycle", "series", is_multiple=False, editable=True

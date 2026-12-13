@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
+ENGINE_AVAILABLE = importlib.util.find_spec("cquarry") is not None
 
 try:
     from cquarry_cli.plugins.gates import PluginContext
@@ -81,6 +82,21 @@ def db_connect(db_path: Path):
         conn.close()
 
 
+def ensure_custom_column_schema(db_path: Path) -> None:
+    """Fill in columns omitted by older host scratch builders."""
+    with db_connect(db_path) as conn:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(custom_columns)")}
+        for column, declaration in (
+            ("editable", "BOOL DEFAULT 1"),
+            ("display", "TEXT DEFAULT '{}'"),
+            ("normalized", "BOOL DEFAULT 0"),
+        ):
+            if column not in existing:
+                conn.execute(
+                    f"ALTER TABLE custom_columns ADD COLUMN {column} {declaration}"
+                )
+
+
 def clear_scratch(db_path: Path) -> None:
     """Empty the standard Calibre seed tables in a scratch metadata.db."""
     with db_connect(db_path) as conn:
@@ -128,7 +144,10 @@ class PluginTestCase(unittest.TestCase):
     CLEAR_SCRATCH: bool = False
 
     def setUp(self) -> None:
+        if not HOST_AVAILABLE:
+            self.skipTest("the calibrequarry host is not installed")
         self.tmp = Path(tempfile.mkdtemp(prefix=f"cq-{self.PLUGIN_NAME or 'test'}-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.backup_dir = self.tmp / "backups"
         self.backup_dir.mkdir()
         patcher = mock.patch.dict(
@@ -143,9 +162,6 @@ class PluginTestCase(unittest.TestCase):
         self.scratch = build_scratch(self.tmp / "lib")
         if self.CLEAR_SCRATCH:
             clear_scratch(self.scratch)
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def plugin_dir(self, plugin_name: str | None = None) -> Path:
         return REPO / (plugin_name or self.PLUGIN_NAME)

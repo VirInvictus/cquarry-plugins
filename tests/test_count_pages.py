@@ -7,7 +7,13 @@ import shutil
 import zipfile
 from unittest import mock, skipUnless
 
-from tests._harness import PluginTestCase, db_connect, load_plugin, offline_network
+from tests._harness import (
+    PluginTestCase,
+    db_connect,
+    ensure_custom_column_schema,
+    load_plugin,
+    offline_network,
+)
 
 
 class TestCountPages(PluginTestCase):
@@ -15,14 +21,7 @@ class TestCountPages(PluginTestCase):
 
     def setUp(self):
         super().setUp()
-        with db_connect(self.scratch) as db:
-            db.execute("ALTER TABLE custom_columns ADD COLUMN editable BOOL DEFAULT 1")
-            db.execute(
-                "ALTER TABLE custom_columns ADD COLUMN display TEXT DEFAULT '{}'"
-            )
-            db.execute(
-                "ALTER TABLE custom_columns ADD COLUMN normalized BOOL DEFAULT 0"
-            )
+        ensure_custom_column_schema(self.scratch)
 
     def test_download_can_apply_to_native_pages(self):
         with db_connect(self.scratch) as db:
