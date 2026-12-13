@@ -11,10 +11,12 @@ import os
 import shutil
 import socket
 import sqlite3
+import struct
 import sys
 import tempfile
 import unittest
 import warnings
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -50,6 +52,32 @@ def offline_network():
         mock.patch.object(socket.socket, "connect_ex", side_effect=error),
     ):
         yield
+
+
+def write_epub_fixture(path: Path, text: str, *, damaged: bool = False) -> None:
+    """Write an EPUB with a relative, encoded spine path and optional bad DEFLATE."""
+    suffix = ".xhtml" if damaged else ""
+    member = f"Text/front matter{suffix}"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "META-INF/container.xml",
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            "<rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>",
+        )
+        archive.writestr(
+            "OPS/book.opf",
+            '<package xmlns="http://www.idpf.org/2007/opf"><manifest>'
+            f"<item id='chapter' href='../Text/front%20matter{suffix}#front' "
+            "media-type='application/xhtml+xml'/></manifest>"
+            "<spine><itemref idref='chapter'/></spine></package>",
+        )
+        archive.writestr(member, f"<p>{text}</p>", compress_type=zipfile.ZIP_DEFLATED)
+        offset = archive.getinfo(member).header_offset
+    if damaged:
+        raw = bytearray(path.read_bytes())
+        name_len, extra_len = struct.unpack_from("<HH", raw, offset + 26)
+        raw[offset + 30 + name_len + extra_len] = 0x07
+        path.write_bytes(raw)
 
 
 def load_plugin(plugin_name: str, alias: str | None = None):

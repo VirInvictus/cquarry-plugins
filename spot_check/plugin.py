@@ -50,13 +50,14 @@ import sys
 from pathlib import Path
 
 import html
-import os
+import posixpath
 import random
 import re
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from urllib.parse import unquote
 
 
@@ -236,10 +237,13 @@ def check_epub(path: Path) -> list[str]:
     flags: list[str] = []
     try:
         z = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, OSError) as e:
+    except (zipfile.BadZipFile, OSError, EOFError) as e:
         return [f"EPUB_BADZIP:{e.__class__.__name__}"]
     with z:
-        bad = z.testzip()
+        try:
+            bad = z.testzip()
+        except (zlib.error, EOFError, RuntimeError, OSError) as exc:
+            return [f"EPUB_BADZIP:{type(exc).__name__}"]
         if bad is not None:
             flags.append(f"EPUB_CRC:{bad}")
         names = set(z.namelist())
@@ -256,13 +260,13 @@ def check_epub(path: Path) -> list[str]:
             opf = ET.fromstring(z.read(opf_path))
         except Exception as e:
             return flags + [f"EPUB_OPF_UNREADABLE:{e.__class__.__name__}"]
-        base = os.path.dirname(opf_path)
+        base = posixpath.dirname(opf_path)
         # OPF hrefs are URL-encoded per spec, so a filename with a space arrives as
         # "%20" and would never match the zip namelist: that reads as a missing
         # spine item, which is a HARD failure. Decode before resolving.
         manifest = {
-            i.get("id"): os.path.normpath(
-                os.path.join(base, unquote(i.get("href", "").split("#", 1)[0]))
+            i.get("id"): posixpath.normpath(
+                posixpath.join(base, unquote(i.get("href", "").split("#", 1)[0]))
             )
             for i in _by_local_name(opf, "item")
         }
@@ -282,12 +286,15 @@ def check_epub(path: Path) -> list[str]:
 
 def check_pdf(path: Path) -> list[str]:
     flags = []
-    with open(path, "rb") as f:
-        if f.read(5) != b"%PDF-":
-            flags.append("PDF_BAD_HEADER")
-        f.seek(max(0, path.stat().st_size - 2048))
-        if b"%%EOF" not in f.read():
-            flags.append("PDF_NO_EOF")
+    try:
+        with open(path, "rb") as f:
+            if f.read(5) != b"%PDF-":
+                flags.append("PDF_BAD_HEADER")
+            f.seek(max(0, path.stat().st_size - 2048))
+            if b"%%EOF" not in f.read():
+                flags.append("PDF_NO_EOF")
+    except OSError as exc:
+        return [f"PDF_UNREADABLE:{type(exc).__name__}"]
     if shutil.which("exiftool"):
         try:
             r = subprocess.run(
@@ -302,6 +309,8 @@ def check_pdf(path: Path) -> list[str]:
             # file stalls a whole-library sample with no output at all; a flag
             # says which book to look at and the run continues.
             return flags + ["PDF_TOOL_TIMEOUT"]
+        except OSError as exc:
+            return flags + [f"PDF_TOOL_ERROR:{type(exc).__name__}"]
         pages = r.stdout.strip()
         if not pages.isdigit():
             flags.append("PDF_UNREADABLE_PAGECOUNT")
@@ -323,6 +332,8 @@ def check_djvu(path: Path) -> list[str]:
         )
     except subprocess.TimeoutExpired:
         return ["DJVU_TOOL_TIMEOUT"]
+    except OSError as exc:
+        return [f"DJVU_TOOL_ERROR:{type(exc).__name__}"]
     pages = r.stdout.strip()
     if not pages.isdigit() or int(pages) < 2:
         return [f"DJVU_SUSPECT_PAGES:{pages or 'unreadable'}"]
@@ -353,6 +364,7 @@ HARD = (
     "EPUB_SPINE_MISSING",
     "FILE_MISSING",
     "PDF_BAD_HEADER",
+    "PDF_UNREADABLE",
 )
 
 
@@ -395,7 +407,7 @@ def load_ledger(path: Path) -> dict[int, dict[str, str]]:
         for i, line in enumerate(fh):
             if i == 0 and line.startswith("id\t"):
                 continue
-            parts = line.rstrip("\n").split("\t")
+            parts = line.rstrip("\r\n").split("\t")
             if len(parts) < 4 or not parts[0].strip().isdigit():
                 continue
             out[int(parts[0])] = {
@@ -510,6 +522,10 @@ def format_review_block(row: dict[str, str]) -> str:
     )
 
 
+def review_chunk_path(prefix: Path, number: int) -> Path:
+    return prefix.with_name(f"{prefix.name}.{number:03d}.txt")
+
+
 def write_review_chunks(
     context, rows: list[dict[str, str]], prefix: Path, batch: int
 ) -> list[Path]:
@@ -523,7 +539,7 @@ def write_review_chunks(
     for i in range(0, len(rows), batch):
         chunk = rows[i : i + batch]
         num = i // batch + 1
-        path = prefix.with_name(f"{prefix.name}.{num:03d}.txt")
+        path = review_chunk_path(prefix, num)
         with (
             open_report(context, path) as (fh, _),
             open_report(context, path.with_suffix(".ids")) as (id_file, _),
@@ -560,9 +576,18 @@ def emit_worklist(ledger_path: Path) -> int:
     return 0
 
 
-def open_report(context, path: Path):
-    if path.expanduser().resolve().is_relative_to(context.library_dir):
+def _validate_report_path(context, path: Path) -> Path:
+    path = path.expanduser()
+    resolved = path.resolve()
+    if resolved.is_relative_to(context.library_dir.resolve()):
         raise ValueError(f"report destination is inside the library: {path}")
+    if path.is_symlink() and not path.exists():
+        raise ValueError(f"report destination is a broken symlink: {path}")
+    return resolved
+
+
+def open_report(context, path: Path):
+    _validate_report_path(context, path)
     return context.open_output(path)
 
 
@@ -663,9 +688,17 @@ def _scan(context, argv: list[str]) -> int:
     review_rows: list[dict[str, str]] = []
     report_path = Path(args.report).expanduser()
     bundle_path = Path(args.bundle).expanduser()
-    if len({path.resolve() for path in (report_path, bundle_path, ledger_path)}) != 3:
+    destinations = [report_path, bundle_path]
+    review_prefix = Path(args.review_prefix).expanduser()
+    if args.review:
+        _validate_report_path(context, review_prefix)
+        for num in range(1, (n + args.batch - 1) // args.batch + 1):
+            chunk = review_chunk_path(review_prefix, num)
+            destinations.extend((chunk, chunk.with_suffix(".ids")))
+    paths = {_validate_report_path(context, path) for path in destinations}
+    if len(paths) != len(destinations) or ledger_path.resolve() in paths:
         raise ValueError(
-            "the report, bundle, and verdict ledger must have different paths"
+            "the report, bundle, review chunks, and verdict ledger must have different paths"
         )
     with (
         open_report(context, report_path) as (rep, _),
@@ -691,7 +724,11 @@ def _scan(context, argv: list[str]) -> int:
                 hard_failures += 1
             if flags:
                 flagged += 1
-                rep.write(f"{bid}\t{';'.join(flags)}\t{title[:60]}\n")
+                fields = (str(bid), ";".join(flags), title[:60])
+                rep.write(
+                    "\t".join(re.sub(r"[\r\n\t]", " ", field) for field in fields)
+                    + "\n"
+                )
 
             blurb = plain_text(comment).replace("\n", " ")[:220]
             ser = f" [{series}]" if series else ""
@@ -718,9 +755,7 @@ def _scan(context, argv: list[str]) -> int:
                 )
 
     if args.review:
-        written = write_review_chunks(
-            context, review_rows, Path(args.review_prefix).expanduser(), args.batch
-        )
+        written = write_review_chunks(context, review_rows, review_prefix, args.batch)
         print(f"\nreview: {len(review_rows)} book(s) in {len(written)} chunk(s)")
         for p in written:
             print(f"  {p}  (+ {p.with_suffix('.ids').name})")

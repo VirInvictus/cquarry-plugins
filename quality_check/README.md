@@ -23,6 +23,11 @@ results display becomes the audit report; the fixes become verbs behind the
 host's write gates. The save-to-disk orphan cleanup stays declined on
 upstream's own warning (never run against the calibre library itself).
 
+Use either `--ids` or `--search` to select books. The EPUB family flags
+damaged archives and reports unexpected check errors. EPUB search continues
+past unreadable members and searches both representations with
+`--scope html,plaintext`.
+
 ## Status
 
 Quality Check requires CalibreQuarry 4.1.8 and cquarry 2.0.0 or newer.

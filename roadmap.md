@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.14.5.
+What is done, what is next. Updated as of v0.14.6.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.14.5)
+## Completed phases (v0.1.0 - v0.14.6)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -87,6 +87,9 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 - [x] **Plugin fixtures and search compatibility (v0.14.5, 2026-12-13)**:
       hostless discovery skips integration fixtures, and the suite covers
       exact language and identifier searches (#26, #44).
+
+- [x] **Keep EPUB scans running through damaged files (v0.14.6, 2026-12-13)**:
+      Report damaged archives per book and validate scan scope and output paths (#14, #15, #21, #25).
 
 ## Deferred & next lanes
 

@@ -5,7 +5,7 @@ import zipfile
 from subprocess import CompletedProcess
 from unittest import mock
 
-from tests._harness import PluginTestCase, db_connect, load_plugin
+from tests._harness import PluginTestCase, db_connect, load_plugin, write_epub_fixture
 
 
 class TestCurationPlugins(PluginTestCase):
@@ -142,6 +142,90 @@ class TestCurationPlugins(PluginTestCase):
             [finding["class"] for finding in json.loads(out)["findings"]],
             ["page_count_mismatch", "stale_plugin_data"],
         )
+
+    def test_audit_isbn_flags_damaged_epub_and_checks_report_path_first(self):
+        self.put_format(
+            1, "epub", lambda p: write_epub_fixture(p, "damaged", damaged=True)
+        )
+        self.put_format(
+            2,
+            "epub",
+            lambda p: write_epub_fixture(p, "Copyright 1996. ISBN 9780140445688"),
+        )
+        with db_connect(self.scratch) as con:
+            con.execute("UPDATE books SET pubdate = '0101-01-01' WHERE id = 2")
+            con.execute(
+                "UPDATE identifiers SET val = 'invalid' WHERE book = 1 AND type = 'isbn'"
+            )
+            con.execute(
+                "INSERT OR REPLACE INTO identifiers(book, type, val) VALUES (2, 'isbn', '9780140445688')"
+            )
+        rc, out, err = self.run_scan("audit_isbns", "--format", "json")
+        self.assertEqual(rc, 1, out + err)
+        rows = {row["id"]: row for row in json.loads(out)}
+        self.assertEqual(rows[1]["verdict"], "UNREADABLE")
+        self.assertEqual(rows[2]["verdict"], "CONFIRMED")
+        self.assertIsNone(rows[2]["pub_year"])
+        self.assertFalse(rows[2]["year_mismatch"])
+        rc, out, err = self.run_scan(
+            "audit_isbns", "--json", self.scratch.parent / "report.json"
+        )
+        self.assertEqual(rc, 2, err)
+        self.assertEqual(out, "")
+        plugin = load_plugin("audit_isbns")
+        self.assertEqual(plugin.classify(None, ["9780140445688"], 2), "MISMATCH")
+        self.assertEqual(plugin._copyright_years("Some text Copyright"), [])
+
+    def test_content_duplicates_resolves_encoded_extensionless_spine_and_skips_damage(
+        self,
+    ):
+        self.put_format(
+            1, "epub", lambda p: write_epub_fixture(p, "damaged", damaged=True)
+        )
+        body = " ".join(f"word{i} separator" for i in range(300))
+        self.put_format(2, "epub", lambda p: write_epub_fixture(p, body))
+        rc, out, err = self.run_scan("content_duplicates", "--format", "json")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(json.loads(out), {"clusters": [], "scanned": 1, "skipped": 1})
+        rc, out, err = self.run_scan("content_duplicates", "--quiet")
+        self.assertEqual((rc, out), (0, ""), err)
+
+    def test_spot_check_preflights_outputs_and_continues_after_file_errors(self):
+        self.put_format(
+            1, "epub", lambda p: write_epub_fixture(p, "damaged", damaged=True)
+        )
+        with db_connect(self.scratch) as con:
+            con.execute(
+                "UPDATE books SET title = ? WHERE id = 1", ("Broken\tTitle\nline",)
+            )
+        report = self.tmp / "report.tsv"
+        bundle = self.tmp / "bundle.txt"
+        args = ["--report", report, "--bundle", bundle]
+        rc, _, err = self.run_scan(
+            "spot_check",
+            *args,
+            "--review",
+            "--review-prefix",
+            self.scratch.parent / "review",
+        )
+        self.assertEqual(rc, 2, err)
+        self.assertFalse(report.exists())
+        self.assertFalse(bundle.exists())
+        rc, out, err = self.run_scan("spot_check", *args)
+        self.assertEqual(rc, 1, out + err)
+        bid, flags, title = report.read_text().splitlines()[1].split("\t")
+        self.assertEqual((bid, title), ("1", "Broken Title line"))
+        self.assertIn("EPUB_BADZIP:error", flags.split(";"))
+        self.assertIn("Scratch Two", bundle.read_text())
+        plugin = load_plugin("spot_check")
+        with mock.patch("builtins.open", side_effect=PermissionError):
+            self.assertEqual(
+                plugin.check_pdf(self.tmp / "private.pdf"),
+                ["PDF_UNREADABLE:PermissionError"],
+            )
+        ledger = self.tmp / "ledger.tsv"
+        ledger.write_bytes(b"1\tBAD\tOK\tOK\tnote\t2026-12-13\r\n")
+        self.assertEqual(plugin.load_ledger(ledger)[1]["reviewed"], "2026-12-13")
 
     def test_spot_check_writes_reports_and_review_ids(self):
         report = self.tmp / "report.tsv"

@@ -51,6 +51,7 @@ import hashlib
 import io
 import json
 import re
+import sqlite3
 import shutil
 import sys
 import tempfile
@@ -776,6 +777,8 @@ def _describe_book(context, book_id, books_by_id=None) -> str:
 def search(context, argv: list[str]) -> int:
     """The duplicate search: groups rendered as the report (the recorded
     CLI twin of upstream's marked-book highlighting)."""
+    from cquarry.search import ParseException
+
     args, parse_code = _parse_search_args(argv)
     if parse_code is not None:
         return parse_code
@@ -787,8 +790,9 @@ def search(context, argv: list[str]) -> int:
         return 2
     try:
         targets = _targets(context, args, db)
-    except ValueError as exc:
-        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+    except (ValueError, ParseException) as exc:
+        selector = "--search" if args.search is not None else "--ids"
+        print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
     if args.against:
         return _cross_library(context, args, db, targets=targets)
@@ -871,12 +875,20 @@ def _cross_library(context, args, db, *, targets=None):
     local_targets = targets if targets is not None else _targets(context, args, db)
     matches: list[dict] = []
     lines: list[str] = [f"cross-library: local vs {args.against}"]
-    against = CalibreDB(args.against)
+    try:
+        against = CalibreDB(args.against)
+        try:
+            target_books = {b["id"]: b for b in against.get_all_books()}
+        except BaseException:
+            against.close()
+            raise
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        print(f"ERROR: cannot read --against {args.against}: {exc}", file=sys.stderr)
+        return 2
     try:
         local_books = {
             b["id"]: b for b in db.get_all_books() if b["id"] in local_targets
         }
-        target_books = {b["id"]: b for b in against.get_all_books()}
         if args.type == "identifier":
             target_by_val: dict[str, list[int]] = defaultdict(list)
             for target_id in sorted(target_books):
@@ -1053,8 +1065,9 @@ def _parse_search_args(argv):
     parser.add_argument("--soundex-title", type=int, default=DEFAULT_TITLE_SOUNDEX)
     parser.add_argument("--soundex-author", type=int, default=DEFAULT_AUTHOR_SOUNDEX)
     parser.add_argument("--include-languages", action="store_true")
-    parser.add_argument("--ids", default=None)
-    parser.add_argument("--search", default=None)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--ids", default=None)
+    scope.add_argument("--search", default=None)
     parser.add_argument("--sort", default="title", choices=("title", "count"))
     parser.add_argument("--format", default="text", choices=("text", "json"))
     parser.add_argument("--against", default=None)
@@ -1167,7 +1180,8 @@ def exempt(context, argv: list[str]) -> int:
                 removed = True
                 removed_from = key
                 break
-        context.save_config(config)
+        if removed:
+            context.save_config(config)
         if args.format == "json":
             print(
                 json.dumps(
@@ -1567,9 +1581,12 @@ def merge(context, argv: list[str]) -> int:
 def remove_duplicate_formats(context, argv: list[str]) -> int:
     """Upstream's binary auto-removal: within the id set, keep the
     earliest-mtime copy of each byte-identical format, remove the rest."""
+    from cquarry.search import ParseException
+
     parser = argparse.ArgumentParser(prog="find_duplicates remove-duplicate-formats")
-    parser.add_argument("--ids", default=None)
-    parser.add_argument("--search", default=None)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--ids", default=None)
+    scope.add_argument("--search", default=None)
     parser.add_argument(
         "--format", default=None, help="restrict to one ebook format (e.g. EPUB)"
     )
@@ -1589,8 +1606,9 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
             if args.ids
             else sorted(set(context.db.search(args.search)))
         )
-    except ValueError as exc:
-        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+    except (ValueError, ParseException) as exc:
+        selector = "--search" if args.search is not None else "--ids"
+        print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
     entries: list[tuple[int, str, Path, float]] = []
     for book_id in ids:
@@ -1685,9 +1703,12 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
 
 def delete_books(context, argv: list[str]) -> int:
     """Upstream's Delete key behind the gates: remove the named rows."""
+    from cquarry.search import ParseException
+
     parser = argparse.ArgumentParser(prog="find_duplicates delete")
-    parser.add_argument("--ids", default=None)
-    parser.add_argument("--search", default=None)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--ids", default=None)
+    scope.add_argument("--search", default=None)
     parser.add_argument(
         "--trash",
         action="store_true",
@@ -1704,8 +1725,9 @@ def delete_books(context, argv: list[str]) -> int:
     db = context.db
     try:
         ids = _parse_ids(args.ids) if args.ids else sorted(set(db.search(args.search)))
-    except ValueError as exc:
-        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+    except (ValueError, ParseException) as exc:
+        selector = "--search" if args.search is not None else "--ids"
+        print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
     if not ids:
         print("ERROR: delete needs at least one target book id", file=sys.stderr)

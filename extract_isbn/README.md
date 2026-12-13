@@ -19,6 +19,9 @@ library metadata. Upstream's GUI idioms map to CLI twins: the prompt-to-apply
 flow becomes the host's dry-run/apply rails; the failure dialog becomes the
 per-book report (identical stored / missing stored / none found).
 
+Choose one selector, `--ids` or `--search`. An unreadable EPUB or text file
+is reported for its book, and the scan continues through the selection.
+
 ## Status
 
 Implemented (Phase 1, updated in v0.7.0). One verb:

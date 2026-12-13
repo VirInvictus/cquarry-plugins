@@ -1,5 +1,21 @@
 # Patchnotes
 
+## v0.14.6 (2026-12-13): Keep EPUB scans running through damaged files
+
+- Flag damaged EPUBs in Quality Check. Continue content searches and ISBN
+  extraction after per-book read failures. Report exceptions raised by the
+  EPUB checks (#14).
+- Keep ISBN audits running through malformed stored identifiers, trailing
+  copyright markers, and unreadable EPUBs. Ignore unset publication dates
+  and validate JSON destinations before scanning (#15).
+- Search HTML and plaintext independently. Refuse conflicting selectors,
+  report malformed search expressions and cross-library database errors,
+  and leave exemption config alone after a failed removal (#21).
+- Resolve encoded EPUB spine paths, keep quiet output to ID pairs, and
+  validate Spot Check destinations before starting reports. Continue after
+  file errors and keep tabs and line breaks inside report fields from
+  disrupting TSV rows (#25).
+
 ## v0.14.5 (2026-12-13): Fix plugin fixtures and verify search compatibility
 
 - Skip host-dependent fixtures when CalibreQuarry or cquarry is absent.

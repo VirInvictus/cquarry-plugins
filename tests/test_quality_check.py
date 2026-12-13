@@ -26,6 +26,7 @@ from tests._harness import (
     load_plugin,
     run_plugin_verb,
     verify,
+    write_epub_fixture,
 )
 
 PLUGIN_DIR = REPO / "quality_check"
@@ -280,6 +281,41 @@ class TestCheckVerb(PluginTestCase):
         code, out = self._check(["check", "--family", "epub"])
         self.assertEqual(code, 1)
         self.assertIn("check_epub_toc_size", out)  # no NCX in the crafted book
+
+    def test_damaged_epub_and_unexpected_check_error_are_reported(self):
+        bid = self._seed("Damaged EPUB")
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, 'EPUB', 100, 'E')",
+                (bid,),
+            )
+        with self.make_context() as context:
+            path = context.format_paths(bid)["EPUB"]
+        path.parent.mkdir(parents=True)
+        write_epub_fixture(path, "Damaged member", damaged=True)
+        argv = ["check", "--family", "epub"]
+        code, out, err = self.run_verb([*argv, "--format", "json"])
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(json.loads(out)["results"]["check_epub_corrupt_zip"], [bid])
+
+        failure = mock.Mock(side_effect=ValueError("unexpected check failure"))
+        ctx = self.make_context()
+        with mock.patch.dict(plugin.EPUB_CHECKS, {"test_raising_check": failure}):
+            for fmt in ("text", "json"):
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    plugin.check(ctx, [*argv[1:], "--format", fmt])
+                out = stdout.getvalue()
+                if fmt == "json":
+                    self.assertTrue(
+                        any(
+                            "test_raising_check" in row
+                            for row in json.loads(out)["errors"]
+                        )
+                    )
+                else:
+                    self.assertIn("check errors", out)
+                    self.assertIn("unexpected check failure", out)
 
 
 def _make_mobi(
@@ -735,6 +771,56 @@ class TestFixAndSearch(PluginTestCase):
             )
         self.assertEqual(code, 0)
         self.assertIn("1 book(s) flagged", buffer.getvalue())
+
+    def test_combined_search_views_and_corrupt_member_continuation(self):
+        damaged = self._seed_author("First")
+        with db_connect(self.scratch) as conn:
+            # The helper seeds one book with a fixed path, so make its sibling
+            # explicit and leave the first book at that path.
+            good = conn.execute(
+                "INSERT INTO books(title, sort, author_sort, path, uuid) "
+                "VALUES ('Healthy', 'Healthy', 'Healthy', 'healthy', 'healthy') RETURNING id"
+            ).fetchone()[0]
+            conn.executemany(
+                "INSERT INTO data(book, format, uncompressed_size, name) VALUES (?, 'EPUB', 100, 'E')",
+                [(damaged,), (good,)],
+            )
+        with self.make_context() as context:
+            first = context.format_paths(damaged)["EPUB"]
+            second = context.format_paths(good)["EPUB"]
+        for path in (first, second):
+            path.parent.mkdir(parents=True)
+        write_epub_fixture(first, "Damaged member", damaged=True)
+        _make_epub(second, {"ch1": "<p>hel<em>lo</em></p>"})
+        for pattern in ("<p>", "hello"):
+            with self.subTest(pattern=pattern):
+                rc, out, err = self.run_verb(
+                    [
+                        "search-epub",
+                        "--pattern",
+                        pattern,
+                        "--scope",
+                        "html,plaintext",
+                        "--format",
+                        "json",
+                    ]
+                )
+                self.assertEqual(rc, 0, out + err)
+                self.assertEqual(json.loads(out)["flagged"], [good])
+                self.assertIn(f"#{damaged}", err)
+        rc, _, err = self.run_verb(
+            [
+                "search-epub",
+                "--pattern",
+                "hello",
+                "--ids",
+                str(good),
+                "--search",
+                "id:1",
+            ]
+        )
+        self.assertEqual(rc, 2, err)
+        self.assertIn("not allowed", err)
 
     def test_host_verify_passes(self) -> None:
         report, manifest, _digest = verify(PLUGIN_DIR)

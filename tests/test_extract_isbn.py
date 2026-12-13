@@ -29,6 +29,7 @@ from tests._harness import (
     load_plugin,
     run_plugin_verb,
     verify,
+    write_epub_fixture,
 )
 
 PLUGIN_DIR = REPO / "extract_isbn"
@@ -427,6 +428,29 @@ class TestVerbEndToEnd(PluginTestCase):
 
     def _manifest(self):
         return self.manifest()
+
+    def test_corrupt_deflate_does_not_cancel_the_rest_of_the_scan(self):
+        damaged = self.tmp / "damaged.epub"
+        healthy = self.tmp / "healthy.epub"
+        write_epub_fixture(damaged, f"ISBN {OTHER_13}", damaged=True)
+        write_epub_fixture(healthy, f"ISBN {GOOD_13}")
+        self._install_format(1, "EPUB", damaged)
+        self._install_format(2, "EPUB", healthy)
+        code, out, err = self.run_verb(["scan", "--format", "json"])
+        self.assertEqual(code, 0, out + err)
+        first, second = json.loads(out)["results"]
+        self.assertIn("unreadable EPUB", first["detail"])
+        self.assertEqual(second["found"], GOOD_13)
+
+    def test_selectors_conflict_and_search_errors_are_named(self):
+        for selectors, message in (
+            (["--ids", "1", "--search", "id:1"], "not allowed"),
+            (["--search", "("], "--search"),
+        ):
+            with self.subTest(selectors=selectors):
+                code, _, err = self.run_verb(["scan", *selectors])
+                self.assertEqual(code, 2, err)
+                self.assertIn(message, err)
 
     def test_conflict_same_and_write_classes(self) -> None:
         # First-hit-stops means one book yields one class, so the three

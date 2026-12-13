@@ -45,6 +45,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -194,6 +195,9 @@ def scan_texts(
 # ------------------------------------------------------------------- EPUB
 
 
+EPUB_READ_ERRORS = (zipfile.BadZipFile, EOFError, RuntimeError, OSError, zlib.error)
+
+
 def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
@@ -233,7 +237,7 @@ def scan_epub(epub_path: Path, prefixes: tuple[str, ...]) -> tuple[str | None, s
     """Scan one EPUB under the upstream windows; (isbn|None, detail)."""
     try:
         names = _spine_paths(epub_path)
-    except (zipfile.BadZipFile, KeyError, ET.ParseError, ValueError) as e:
+    except (*EPUB_READ_ERRORS, KeyError, ET.ParseError, ValueError) as e:
         return None, f"unreadable EPUB: {e}"
     if not names:
         return None, "empty spine"
@@ -288,7 +292,7 @@ def scan_epub(epub_path: Path, prefixes: tuple[str, ...]) -> tuple[str | None, s
                     if isbn:
                         hit = (isbn, f"middle file {name}")
                         break
-    except zipfile.BadZipFile as e:
+    except EPUB_READ_ERRORS as e:
         return None, f"unreadable EPUB: {e}"
     if hit is not None:
         return hit
@@ -377,7 +381,10 @@ def scan_pdf(path: Path, prefixes: tuple[str, ...]) -> tuple[str | None, str]:
 
 
 def scan_text_file(path: Path, prefixes: tuple[str, ...]) -> tuple[str | None, str]:
-    text = path.read_bytes().decode("utf-8", "replace")
+    try:
+        text = path.read_bytes().decode("utf-8", "replace")
+    except OSError as exc:
+        return None, f"unreadable text: {exc}"
     isbn = scan_texts([text], forward=True, prefixes=prefixes)
     return (isbn, "whole file") if isbn else (None, "no isbn in the whole file")
 
@@ -416,14 +423,17 @@ def _apply_identifiers(context, rows, *, quiet: bool) -> int:
 
 def scan(context, argv: list[str]) -> int:
     """The scan verb: report found ISBNs; --apply (host flag) writes them."""
+    from cquarry.search import ParseException
+
     parser = argparse.ArgumentParser(prog="extract_isbn scan")
     parser.add_argument(
         "--prefixes",
         default=",".join(DEFAULT_ISBN13_PREFIXES),
         help="comma-separated valid ISBN-13 prefixes (default: 977,978,979)",
     )
-    parser.add_argument("--ids", default=None, help="comma-separated book ids")
-    parser.add_argument("--search", default=None, help="Calibre search expression")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--ids", default=None, help="comma-separated book ids")
+    scope.add_argument("--search", default=None, help="Calibre search expression")
     parser.add_argument(
         "--format",
         default="text",
@@ -468,7 +478,11 @@ def scan(context, argv: list[str]) -> int:
     db = context.db
     books_by_id = {b["id"]: b for b in db.get_all_books()}
     if search is not None:
-        targets = set(db.search(search))
+        try:
+            targets = set(db.search(search))
+        except (ValueError, ParseException) as exc:
+            print(f"ERROR: invalid --search: {exc}", file=sys.stderr)
+            return 2
     elif ids is not None:
         targets = ids
     else:

@@ -150,6 +150,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 |---|---|---|
 | Regex search with scopes (html / plaintext / css / opf / ncx / zip), `ignore_case` default True, show-all-matches with 25-char context, first-match-stop | ported | A plugin verb; scope semantics carried (`check_epub.py:256-293`). |
 | "Does not contain" (`exclude_matches`; flags books the expression matched NOTHING in; disables show-all) | ported | Carried (the 1.15.0 feature; negative lookahead does not work, this does). |
+| EPUB search representation and file errors | ported | HTML and plaintext are searched separately when both are selected. Unreadable members are reported on stderr and the scan continues. |
 | History: gprefs `previous_finds`, deduped newest-first, `searchHistoryLength` default 10 | substituted | Host cache storage, newest distinct patterns first, capped at ten. View with `search-epub --history`. |
 
 ### Fix actions (11)

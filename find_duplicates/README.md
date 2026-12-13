@@ -23,6 +23,9 @@ directly behind the host's write gates (the recorded parity extension);
 exemptions persist in the host's config keyed per library, where upstream
 uses the library database's namespaced preferences.
 
+Choose one selector, `--ids` or `--search`. Cross-library search reports an
+unreadable `--against` database as a usage error.
+
 ## Status
 
 Implemented (Phase 2 complete, updated in v0.7.0). Read verbs: `search` (the

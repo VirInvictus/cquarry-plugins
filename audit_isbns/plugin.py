@@ -116,6 +116,7 @@ from cquarry.helpers import isbn_check_digit_is_valid, to_isbn13
 import subprocess
 import unicodedata
 import zipfile
+import zlib
 
 
 from pathlib import Path
@@ -195,10 +196,7 @@ def _opf_declared_docs(zf) -> set[str]:
     if not opf_names:
         return set()
     opf_dir = posixpath.dirname(opf_names[0])
-    try:
-        text = zf.read(opf_names[0]).decode("utf-8", "replace")
-    except OSError, KeyError:
-        return set()
+    text = zf.read(opf_names[0]).decode("utf-8", "replace")
     declared: set[str] = set()
     for tag in re.findall(r"<item\b[^>]*>", text):
         mhref = re.search(r'href\s*=\s*["\']([^"\']+)["\']', tag)
@@ -210,7 +208,7 @@ def _opf_declared_docs(zf) -> set[str]:
             "text/html",
         ):
             continue
-        href = unquote(mhref.group(1))
+        href = unquote(mhref.group(1).split("#", 1)[0])
         full = posixpath.normpath(posixpath.join(opf_dir, href) if opf_dir else href)
         declared.add(full)
     return declared
@@ -287,9 +285,9 @@ def checksum_ok(raw: str) -> bool:
     return isbn_check_digit_is_valid(raw)
 
 
-def same_registrant(a: str, b: str) -> bool:
+def same_registrant(a: str | None, b: str | None) -> bool:
     """Do two ISBN-13s come from the same publisher's number block?"""
-    if len(a) != 13 or len(b) != 13:
+    if not a or not b or len(a) != 13 or len(b) != 13:
         return False
     return a[:REGISTRANT_PREFIX_LEN] == b[:REGISTRANT_PREFIX_LEN]
 
@@ -374,17 +372,14 @@ def epub_text(path: str, full: bool = False) -> str | None:
             out: list[str] = []
             size = 0
             for name in dict.fromkeys(chosen):
-                try:
-                    raw = z.read(name)
-                except KeyError, RuntimeError, zipfile.BadZipFile:
-                    continue
+                raw = z.read(name)
                 chunk = TAG_RE.sub(" ", raw.decode("utf-8", "replace"))
                 out.append(chunk)
                 size += len(chunk)
                 if size > MAX_TEXT_BYTES:
                     break
             return "\n".join(out) if out else None
-    except zipfile.BadZipFile, OSError:
+    except zipfile.BadZipFile, OSError, KeyError, RuntimeError, EOFError, zlib.error:
         return None
 
 
@@ -503,7 +498,10 @@ def _copyright_years(text: str) -> list[int]:
     """
     years: set[int] = set()
     for m in COPYRIGHT_MARKER_RE.finditer(text or ""):
-        window = (text or "")[m.end() : m.end() + 60].splitlines()[0]
+        lines = text[m.end() : m.end() + 60].splitlines()
+        if not lines:
+            continue
+        window = lines[0]
         for ym in _YEAR_RE.finditer(window):
             # A year the word "Act" immediately precedes names the
             # legislation, never a claim (#105): the UK statutory
@@ -676,6 +674,11 @@ def scan(context, argv: list[str]) -> int:
     )
     ap.add_argument("--quiet", action="store_true", help="suppress per-book lines")
     args = ap.parse_args(argv)
+    if args.json and Path(args.json).expanduser().resolve().is_relative_to(
+        context.library_dir.resolve()
+    ):
+        print("ERROR: report destination is inside the library", file=sys.stderr)
+        return 2
     # Machine formats keep stdout to the payload alone (issue #27): the
     # banner rides stderr there, so json.load on captured output works
     # without offset hacks; text mode keeps it on stdout as before.
@@ -744,7 +747,7 @@ def scan(context, argv: list[str]) -> int:
             years = _copyright_years(text)
         pub_year = None
         pubdate = target.get("pubdate") or ""
-        if pubdate[:4].isdigit():
+        if pubdate[:4].isdigit() and pubdate[:4] != "0101":
             pub_year = int(pubdate[:4])
         results.append(
             {
@@ -770,13 +773,6 @@ def scan(context, argv: list[str]) -> int:
         # output (the check_pdf.py --json FILE shape; the exit contract is
         # unchanged either way).
         try:
-            if (
-                Path(args.json)
-                .expanduser()
-                .resolve()
-                .is_relative_to(context.library_dir)
-            ):
-                raise ValueError("report destination is inside the library")
             with context.open_output(args.json) as (f, _):
                 json.dump(results, f, indent=2, ensure_ascii=False)
                 f.write("\n")
