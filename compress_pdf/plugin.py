@@ -1,7 +1,9 @@
 """Inspect or compress PDF formats with Ghostscript."""
 
 import argparse
+import contextlib
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -234,15 +236,17 @@ def inspect_one(path: Path, brief: bool = False) -> dict:
     return f
 
 
-def inspect_path(target: Path, min_size_mb: int) -> None:
+def inspect_path(target: Path, min_size_mb: int, *, machine: bool = False):
     """Inspect a single PDF or every PDF in a directory tree above the size threshold."""
     if target.is_file():
-        inspect_one(target)
-        return
+        features = inspect_one(target, brief=machine)
+        return [{"path": str(target), **features}] if machine else None
     min_bytes = min_size_mb * (1 << 20)
     pdfs: list[tuple[int, Path]] = []
     candidates = list(target.rglob("*.pdf", case_sensitive=False))
-    for p in ui.tqdm(candidates, desc=ui.info("Finding PDFs")):
+    if not machine:
+        candidates = ui.tqdm(candidates, desc=ui.info("Finding PDFs"))
+    for p in candidates:
         if not p.is_file():
             continue
         try:
@@ -252,6 +256,10 @@ def inspect_path(target: Path, min_size_mb: int) -> None:
         if sz >= min_bytes:
             pdfs.append((sz, p))
     pdfs.sort(reverse=True)
+    if machine:
+        return [
+            {"path": str(path), **inspect_one(path, brief=True)} for _, path in pdfs
+        ]
 
     ui.tqdm.write(
         f"{ui.BOLD}Inspecting {len(pdfs)} PDF(s) over {min_size_mb} MB under {target}{ui.RESET}\n"
@@ -309,13 +317,16 @@ def inspect(context, argv: list[str]) -> int:
     )
     parser.add_argument("path", type=Path, nargs="?", default=context.library_dir)
     parser.add_argument("--min-size-mb", type=int, default=50)
+    parser.add_argument("--format", choices=("text", "json"), default="text")
     args = parser.parse_args(argv)
     target = args.path.expanduser().resolve()
     if not target.exists() or args.min_size_mb < 0:
         parser.error(
             "inspection needs an existing path and a nonnegative size threshold"
         )
-    inspect_path(target, args.min_size_mb)
+    files = inspect_path(target, args.min_size_mb, machine=args.format == "json")
+    if args.format == "json":
+        print(json.dumps({"files": files}, indent=2))
     return 0
 
 
@@ -338,15 +349,26 @@ def compress(context, argv: list[str]) -> int:
     parser.add_argument(
         "--out-dir", type=Path, help="export a compressed copy outside the library"
     )
+    parser.add_argument("--format", choices=("text", "json"), default="text")
     args = parser.parse_args(argv)
-    try:
-        return _compress(context, args)
-    except OSError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
+    result = {"path": str(args.path.expanduser().resolve()), "status": "error"}
+    machine = args.format == "json"
+    output = (
+        contextlib.redirect_stdout(sys.stderr) if machine else contextlib.nullcontext()
+    )
+    with output:
+        try:
+            code = _compress(context, args, result)
+        except OSError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            result["error"] = str(exc)
+            code = 1
+    if machine:
+        print(json.dumps(result, indent=2))
+    return code
 
 
-def _compress(context, args) -> int:
+def _compress(context, args, report) -> int:
     original = args.path.expanduser().resolve()
     if not original.is_file() or original.suffix.lower() != ".pdf":
         print(f"ERROR: expected a readable PDF: {original}", file=sys.stderr)
@@ -383,6 +405,7 @@ def _compress(context, args) -> int:
         return 2
 
     original_size = original.stat().st_size
+    report["original_size"] = original_size
     with original.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     original_pages = page_count(original)
@@ -406,6 +429,7 @@ def _compress(context, args) -> int:
                 str(original),
             ],
             check=False,
+            stdout=subprocess.PIPE if args.format == "json" else None,
         )
         if result.returncode or not updated.is_file():
             print("ERROR: Ghostscript failed to produce a PDF.", file=sys.stderr)
@@ -418,6 +442,7 @@ def _compress(context, args) -> int:
                 )
                 return 1
         size = updated.stat().st_size
+        report["compressed_size"] = size
         if original_pages is not None and page_count(updated) != original_pages:
             print(
                 "ERROR: the converted PDF did not preserve the page count.",
@@ -425,24 +450,32 @@ def _compress(context, args) -> int:
             )
             return 1
         if size >= original_size:
+            report["status"] = "no_reduction"
             print("No size reduction. Original preserved.")
             return 1
 
         print(f"{original.name}: {fmt_size(original_size)} → {fmt_size(size)}")
         if context.dry_run:
+            report["status"] = "preview"
+            if export is not None:
+                report["output"] = str(export)
             print("Dry run. Use host --apply to write the result.")
             return 0
         if export is not None:
             _export_file(updated, export)
+            report.update(status="exported", output=str(export))
             print(f"Exported to {export}")
             return 0
 
         action = context.plan.plan_replace_format(
             book_id, "PDF", updated, expected_digest=digest, preserve_original=True
         )
-        return context.write.apply(
+        code = context.write.apply(
             context.db_path, [action], backup_dir=context.backup_dir
         )
+        if code == 0:
+            report.update(status="applied", book_id=book_id)
+        return code
 
 
 def register(context):

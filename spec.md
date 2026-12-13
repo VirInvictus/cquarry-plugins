@@ -65,11 +65,13 @@ written to stdout. Interactive progress stays out of JSON reports.
 Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
 requires the host's usual apply and backup rails. Duplicate merges copy
 formats and register them only after WriteGate has checked that Calibre is
-closed and taken the backup. The original read-only
+closed and taken the backup. In-library `search --prefer` ranks the report
+and suggests a keeper. Merge requires an explicit keeper ID. The original read-only
 curation tools acquire their library data from the host context. Their
 explicitly requested reports and Spot Check ledger writes use guarded paths
 outside the library. Quiet text output from the cover, truncation, and
-conversion audits carries distinct book IDs. Library Codes uses the bounded
+conversion audits carries distinct book IDs. Library Codes, Compress PDF,
+Comments Census, and Conversion Overrides can emit JSON on stdout. Library Codes uses the bounded
 network gate and plans identifier changes before apply. Existing
 classification codes are preserved
 unless the operator requests a refresh. Compress PDF stages and verifies each

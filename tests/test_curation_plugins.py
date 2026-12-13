@@ -91,6 +91,52 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual(out, "")
         self.assertEqual(self.scratch.read_bytes(), before)
 
+    def test_curation_machine_output_accepts_compatible_selectors(self):
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO comments(book, text) VALUES (1, '<p>**bad**</p>'), (2, '<p>Good.</p>')"
+            )
+            conn.execute(
+                "CREATE TABLE conversion_options (book INTEGER, format TEXT, data BLOB)"
+            )
+            conn.executemany(
+                "INSERT INTO conversion_options VALUES (?, 'PIPE', ?)",
+                [(1, b"one"), (2, b"two")],
+            )
+        file = self.tmp / "report.json"
+        code, out, err = self.run_scan(
+            "comments_census",
+            "--search",
+            "id:1",
+            "--quiet",
+            "--format",
+            "json",
+            "--json",
+            file,
+        )
+        self.assertEqual(code, 1, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["scanned"], 1)
+        self.assertEqual(payload["books"][0]["id"], 1)
+        self.assertEqual(payload, json.loads(file.read_text()))
+        code, out, err = self.run_scan(
+            "comments_census", "--ids", "2", "--format", "json"
+        )
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(json.loads(out)["scanned"], 1)
+        code, out, err = self.run_scan(
+            "conversion_overrides", "--search", "id:2", "--format", "json"
+        )
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(
+            json.loads(out)["overrides"],
+            [{"book": 2, "format": "PIPE", "data_size": 3}],
+        )
+        self.assertEqual(json.loads(out)["book_count"], 1)
+        code, out, err = self.run_scan("audit_isbns", "--ids", "1", "--format", "json")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual([row["id"] for row in json.loads(out)], [1])
+
     def test_census_distinguishes_prose_from_html_attributes(self):
         sweep_text = load_plugin("comments_census").sweep_text
         for text in (

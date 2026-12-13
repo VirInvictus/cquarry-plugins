@@ -1,5 +1,15 @@
 # Patchnotes
 
+## v0.16.0 (2026-12-13): Add curation JSON and suggest duplicate keepers
+
+- Emit JSON on stdout for Library Codes, Compress PDF, Comments Census,
+  and Conversion Overrides. Add compatible ID aliases and search selectors
+  to the curation scans that need them. Library Codes quiet mode suppresses
+  the banner and progress and waits only between requests (#29).
+- Suggest a keeper per in-library duplicate group with `search --prefer`.
+  Rank by preferred format, metadata completeness, cover, or book ID.
+  Merge still requires an explicit `--keeper` (#32).
+
 ## v0.15.0 (2026-12-13): Normalize custom series and recognize equivalent ISBNs
 
 - Normalize editable custom series names through WriteGate while preserving
