@@ -41,6 +41,17 @@ class TestCurationPlugins(PluginTestCase):
         )
         self.assertEqual(rc, 1, err)
         self.assertEqual(json.loads(out)["findings"][0]["class"], "cover_aspect_wide")
+        rc, out, err = self.run_scan("audit_cover_aspect", "--ids", "1", "--quiet")
+        self.assertEqual((rc, out), (1, "1\n"), err)
+
+        cover.write_bytes(b"\x89PNG\r\n\x1a\n" + pack(">I4sII", 13, b"IHDR", 0, 100))
+        rc, out, err = self.run_scan(
+            "audit_cover_aspect", "--ids", "1", "--format", "json"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out), {"findings": [], "checked": 0, "skipped": 1})
+        rc, out, err = self.run_scan("audit_cover_aspect", "--ids", "1", "--quiet")
+        self.assertEqual((rc, out), (0, ""), err)
 
     def test_cover_empty_selection_emits_json(self):
         rc, out, err = self.run_scan(
@@ -54,29 +65,57 @@ class TestCurationPlugins(PluginTestCase):
             con.execute(
                 "CREATE TABLE conversion_options (book INTEGER, format TEXT, data BLOB)"
             )
-            con.execute(
-                "INSERT INTO conversion_options(format, book, data) VALUES ('PIPE', 1, ?)",
-                (b"recipe",),
+            con.executemany(
+                "INSERT INTO conversion_options(format, book, data) VALUES (?, ?, ?)",
+                [("PIPE", 2, b"recipe"), ("PIPE", 1, b"recipe"), ("PDF", 1, b"recipe")],
             )
         rc, out, err = self.run_scan("conversion_overrides", "--quiet")
         self.assertEqual(rc, 1, err)
-        self.assertEqual(out.strip(), "1")
+        self.assertEqual(out, "1\n2\n")
         rc, out, err = self.run_scan("conversion_overrides")
         self.assertEqual(rc, 1, err)
         self.assertIn("6 bytes", out)
+        self.assertIn("2 book(s), 3 override row(s)", out)
 
     def test_comments_census_detects_defects_and_guards_report_path(self):
         with db_connect(self.scratch) as con:
             con.execute("INSERT INTO comments(book, text) VALUES (1, '<p>**bad**</p>')")
         report = self.tmp / "comments.json"
-        rc, out, err = self.run_scan("comments_census", "--id", "1", "--json", report)
+        rc, out, err = self.run_scan("comments_census", "--id", "1,", "--json", report)
         self.assertEqual(rc, 1, err)
         self.assertIn("markdown_bold", out)
         self.assertEqual(json.loads(report.read_text())["books_with_findings"], 1)
         before = self.scratch.read_bytes()
-        rc, _, err = self.run_scan("comments_census", "--json", self.scratch)
+        rc, out, err = self.run_scan("comments_census", "--json", self.scratch)
         self.assertEqual(rc, 2, err)
+        self.assertEqual(out, "")
         self.assertEqual(self.scratch.read_bytes(), before)
+
+    def test_census_distinguishes_prose_from_html_attributes(self):
+        sweep_text = load_plugin("comments_census").sweep_text
+        for text in (
+            "<p>Published in SÃO PAULO.</p>",
+            '<p class="desc">Clean.</p>',
+            '<p><a href="https://example.com/a?b=1">Link</a></p>',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(sweep_text(text), [])
+        for text in ("Ã©", "â€™", "Â©", "�"):
+            with self.subTest(text=text):
+                self.assertEqual(sweep_text(f"<p>{text}</p>")[0]["kind"], "mojibake")
+        self.assertEqual(sweep_text("<p>pro?le</p>")[0]["kind"], "lost_ligature")
+
+    def test_audits_reject_invalid_thresholds(self):
+        for name, args in (
+            ("audit_cover_aspect", ("--low", "nan")),
+            ("audit_cover_aspect", ("--low", "1", "--high", "0.5")),
+            ("audit_cover_aspect", ("--high", "inf")),
+            ("audit_truncation", ("--tolerance", "-0.1")),
+            ("audit_truncation", ("--tolerance", "nan")),
+        ):
+            with self.subTest(name=name, args=args):
+                rc, out, err = self.run_scan(name, *args)
+                self.assertEqual((rc, out), (2, ""), err)
 
     def test_content_duplicates_fingerprints_claimed_formats(self):
         text = " ".join(f"word{number}" for number in range(600))
@@ -141,6 +180,24 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual(
             [finding["class"] for finding in json.loads(out)["findings"]],
             ["page_count_mismatch", "stale_plugin_data"],
+        )
+        with mock.patch("subprocess.run", return_value=result):
+            rc, out, err = self.run_scan("audit_truncation", "--quiet")
+        self.assertEqual((rc, out), (1, "1\n"), err)
+
+        failure = CompletedProcess(["pdfinfo"], 1, stdout="")
+        with mock.patch("subprocess.run", return_value=failure):
+            rc, out, err = self.run_scan("audit_truncation", "--format", "json")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out), {"findings": [], "checked": 0, "skipped": 1})
+
+        with db_connect(self.scratch) as con:
+            con.execute("UPDATE books_pages_link SET pages = 0, format_size = 0")
+        with mock.patch("subprocess.run", return_value=result):
+            rc, out, err = self.run_scan("audit_truncation", "--format", "json")
+        self.assertEqual(rc, 1, err)
+        self.assertTrue(
+            any("format_size 0" in row["detail"] for row in json.loads(out)["findings"])
         )
 
     def test_audit_isbn_flags_damaged_epub_and_checks_report_path_first(self):

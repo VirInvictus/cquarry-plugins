@@ -12,7 +12,7 @@ everything a reader would have passed):
   spaced_hyphen_dash a spaced hyphen used as a dash (`a - b`, `a -b`, `a- b`)
   markdown_bold      stray `**` from a markdown-sourced description
   tag_debris         `<br>` or `<div>` debris inside the field
-  body_shape         the field does not start `<p>` and end `</p>`
+  body_shape         the field is not wrapped in a paragraph
   soft_hyphen        U+00AD soft hyphens from bad copy sources
   zero_width         zero-width spaces/joiners and BOM characters
   mojibake           high-confidence UTF-8-read-as-Latin1 telltales
@@ -36,11 +36,15 @@ from pathlib import Path
 
 # The classic UTF-8-read-as-Latin1/CP1252 double-encode fragments. Only the
 # high-confidence lead-ins are flagged (an accented character alone is
-# legitimate text; `Ã`, `â€`, and a bare `Â` before another byte are not).
-_MOJIBAKE = re.compile(r"Ã.|â€.|Â[^\sa-zA-Z0-9]|�")
+# legitimate text, including the Ã in JOÃO).
+_MOJIBAKE = re.compile(r"[ÃÂ][\x80-\xbf]|â€.|�")
 
 _SPACED_HYPHEN_DASH = re.compile(r"\w - \w|\w -\w|\w- \w")
 _LOST_LIGATURE = re.compile(r"\w\?\w|\s\?\w")
+_HTML_TAG = re.compile(
+    r"""</?[a-z][\w:-]*(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>""", re.IGNORECASE
+)
+_PARAGRAPH_START = re.compile(r"<p(?=[\s>])", re.IGNORECASE)
 _ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\ufeff]")
 _SOFT_HYPHEN = "\u00ad"
 
@@ -74,17 +78,22 @@ def sweep_text(text: str) -> list[dict]:
     if debris:
         add("tag_debris", len(debris), debris[:2])
     stripped = text.strip()
-    if stripped and not (stripped.startswith("<p>") and stripped.endswith("</p>")):
+    if stripped and not (
+        _PARAGRAPH_START.match(stripped) and stripped.lower().endswith("</p>")
+    ):
         add("body_shape", 1, [stripped[:60]])
     for kind, pattern in (
         ("soft_hyphen", re.compile(_SOFT_HYPHEN)),
         ("zero_width", _ZERO_WIDTH),
         ("mojibake", _MOJIBAKE),
-        ("lost_ligature", _LOST_LIGATURE),
     ):
         hits = pattern.findall(text)
         if hits:
             add(kind, len(hits), _samples(text, pattern))
+    prose = _HTML_TAG.sub(" ", text)
+    lost_ligatures = _LOST_LIGATURE.findall(prose)
+    if lost_ligatures:
+        add("lost_ligature", len(lost_ligatures), _samples(prose, _LOST_LIGATURE))
     return findings
 
 
@@ -116,13 +125,21 @@ def scan(context, argv: list[str]) -> int:
         "--quiet", action="store_true", help="summary only, no per-book lines"
     )
     args = ap.parse_args(argv)
+    if args.json and Path(args.json).expanduser().resolve().is_relative_to(
+        context.library_dir.resolve()
+    ):
+        print("ERROR: report destination is inside the library", file=sys.stderr)
+        return 2
 
     try:
-        ids = [int(x.strip()) for x in args.id.split(",")] if args.id else None
+        wanted = (
+            {int(x) for x in args.id.split(",") if x.strip()}
+            if args.id is not None
+            else None
+        )
     except ValueError:
         print(f"ERROR: --id must be integers: {args.id!r}", file=sys.stderr)
         return 2
-    wanted = set(ids) if ids else None
     bodies = {
         book_id: body
         for book_id, body in sorted(context.db.get_comments().items())
@@ -152,20 +169,13 @@ def scan(context, argv: list[str]) -> int:
             print(f"duplicate_body: identical description on {ids_str}")
 
     print(
-        f"\n{len(bodies)} description(s) scanned: "
+        f"{len(bodies)} description(s) scanned: "
         f"{books_with_findings} with mechanical defects, "
         f"{len(groups)} exact-duplicate group(s)."
     )
     if args.json:
         report["books_with_findings"] = books_with_findings
         try:
-            if (
-                Path(args.json)
-                .expanduser()
-                .resolve()
-                .is_relative_to(context.library_dir)
-            ):
-                raise ValueError("report destination is inside the library")
             with context.open_output(args.json) as (f, _):
                 json.dump(report, f, indent=1)
                 f.write("\n")

@@ -223,7 +223,7 @@ class TestActions(PluginTestCase):
                 # the keeper carries NO publisher: the merge's fill-blank
                 # adopts the source's (a keeper value would win)
                 ("Keeper Book", ["Keeper Author"], None),
-                ("Dup Book", ["Dup Author"], "Dup Press"),
+                ("Dup Book", ["Smith| John"], "Dup Press"),
             ],
         )
         conn = self._db()
@@ -284,7 +284,7 @@ class TestActions(PluginTestCase):
                 (keeper,),
             ).fetchall()
         ]
-        self.assertEqual(sorted(authors), ["Dup Author", "Keeper Author"])
+        self.assertEqual(sorted(authors), ["Keeper Author", "Smith| John"])
         conn.close()
 
     def test_merge_conflicting_isbn_never_overwrites(self) -> None:

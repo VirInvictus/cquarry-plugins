@@ -31,6 +31,7 @@ Usage:
 
 import argparse
 import json
+import math
 import sys
 
 
@@ -71,6 +72,16 @@ def scan(context, argv: list[str]) -> int:
         "--format", choices=("text", "json"), default="text", dest="fmt"
     )
     args = parser.parse_args(argv)
+    if not (
+        math.isfinite(args.low)
+        and math.isfinite(args.high)
+        and 0 <= args.low <= args.high
+    ):
+        print(
+            "ERROR: --low and --high must be finite nonnegative ratios with --low <= --high",
+            file=sys.stderr,
+        )
+        return 2
 
     id_filter: set[int] | None = None
     if args.ids:
@@ -110,7 +121,7 @@ def scan(context, argv: list[str]) -> int:
             skipped += 1
             continue
         size = get_image_size(cover)
-        if not size or not size[1]:
+        if not size or min(size) <= 0:
             skipped += 1
             continue
         width, height = size
@@ -141,6 +152,11 @@ def scan(context, argv: list[str]) -> int:
         )
         return 1 if findings else 0
 
+    if args.quiet:
+        for book_id in sorted({row["book"] for row in findings}):
+            print(book_id)
+        return int(bool(findings))
+
     if not findings:
         print(
             f"All {checked} catalogued cover(s) sit inside the "
@@ -154,18 +170,14 @@ def scan(context, argv: list[str]) -> int:
         f"({checked} checked, {skipped} skipped):\n"
     )
     for f in findings:
-        if args.quiet:
-            print(f["book"])
-            continue
         print(
             f"  #{f['book']} {f['title']}  {f['width']}x{f['height']}  "
             f"ratio {f['ratio']}  [{f['class']}]"
         )
-    if not args.quiet:
-        print(
-            "\nAdvisory: legitimate landscape and square art exists; "
-            "narrow hits are usually spine scans or bad crops."
-        )
+    print(
+        "\nAdvisory: legitimate landscape and square art exists; "
+        "narrow hits are usually spine scans or bad crops."
+    )
     return 1
 
 

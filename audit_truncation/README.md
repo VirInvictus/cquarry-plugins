@@ -8,6 +8,8 @@ cquarry plugin run --library METADATA_DB audit_truncation scan [--search EXPR | 
 
 Requires Poppler’s `pdfinfo` for PDF measurement. Missing or unreadable PDFs are reported as skips. Exit 1 indicates page-count or stale-data findings.
 
+Quiet text output contains distinct book IDs. PDFs count as checked after a successful page probe. Tolerance must be finite and nonnegative.
+
 This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's audit_truncation.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/audit_truncation.py).
 The source is MIT-licensed. See [LICENSE.source](LICENSE.source).

@@ -1,5 +1,16 @@
 # Patchnotes
 
+## v0.14.7 (2026-12-13): Correct author and curation audit reports
+
+- Interpret Calibre's stored author commas in Quality Check and the
+  Find Duplicates similar, Soundex, and fuzzy matchers (#13).
+- Accept paragraph attributes and legitimate accented text in Comments
+  Census. Check lost ligatures in prose, accept trailing commas in ID
+  lists, and validate JSON destinations first (#23).
+- Keep quiet cover, truncation, and conversion audits to distinct book
+  IDs. Reject invalid thresholds, skip zero-size covers, and count only
+  readable PDFs as checked (#24).
+
 ## v0.14.6 (2026-12-13): Keep EPUB scans running through damaged files
 
 - Flag damaged EPUBs in Quality Check. Continue content searches and ISBN

@@ -68,8 +68,10 @@ formats and register them only after WriteGate has checked that Calibre is
 closed and taken the backup. The original read-only
 curation tools acquire their library data from the host context. Their
 explicitly requested reports and Spot Check ledger writes use guarded paths
-outside the library. Library Codes uses the bounded network gate and plans
-identifier changes before apply. Existing classification codes are preserved
+outside the library. Quiet text output from the cover, truncation, and
+conversion audits carries distinct book IDs. Library Codes uses the bounded
+network gate and plans identifier changes before apply. Existing
+classification codes are preserved
 unless the operator requests a refresh. Compress PDF stages and verifies each
 replacement before handing it to the host. The host preserves the first
 original, synchronizes format and matching page-cache sizes, and refuses
