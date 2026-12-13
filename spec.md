@@ -33,7 +33,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `description` | One human line. |
 | `[requires]` | Minimum host and engine versions. See the version floors below. |
 | `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. |
-| `[verify]` | Optional `probes` list of plugin verb and argument strings. The host runs each as a dry run against a fresh scratch library, never against the live library. |
+| `[verify]` | Optional `probes` list of plugin verb and argument strings. The host runs each as a dry run against a fresh scratch library, never against the live library. Modify EPUB uses an empty selection so the probe can run without Calibre. |
 
 ### The version floors (fail-closed)
 
@@ -108,7 +108,9 @@ cancels all writes in the selection. Downloaded native counts record an
 external algorithm marker and an empty source format.
 
 Modify EPUB uses the same subprocess boundary. The candidate must pass
-archive checks before the format plan can reach the guarded write path.
+archive checks before the format plan can reach the guarded write path. A
+book failure cancels a catalogued batch. JSON output stays on stdout, with
+write status on stderr.
 
 Manage Series applies explicit ordered rows through the series, custom
 series, and empty-book actions. Conflicting indices require an explicit

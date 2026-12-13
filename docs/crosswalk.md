@@ -202,6 +202,9 @@ and word-breaking semantics.
 
 ## modify_epub 1.8.14 (upstream `modify_epub/`)
 
+The worker refuses encrypted EPUBs and an unavailable cover for cover
+replacement. A per-book failure cancels the batch.
+
 Shipped in v0.11.0. Run the pinned transform engine under Calibre on a scratch copy. Only a
 verified candidate reaches the host's guarded format replacement. The option
 spelling follows `dialogs.py` and the order follows `modify.py`.

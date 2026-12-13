@@ -1,13 +1,17 @@
 """Modify EPUB CLI with upstream transforms on scratch copies and guarded apply."""
 
 import argparse
+import contextlib
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
@@ -64,6 +68,21 @@ METADATA_FIELDS = (
 )
 
 
+_FONT_OBFUSCATION = {
+    "http://ns.adobe.com/pdf/enc#RC",
+    "http://www.idpf.org/2008/embedding",
+}
+_EPUB_ERRORS = (
+    OSError,
+    ValueError,
+    subprocess.SubprocessError,
+    zipfile.BadZipFile,
+    EOFError,
+    RuntimeError,
+    zlib.error,
+)
+
+
 def _safe_zip(path):
     with zipfile.ZipFile(path) as archive:
         names = set()
@@ -78,12 +97,29 @@ def _safe_zip(path):
                 or entry.external_attr >> 28 == 10
             ):
                 raise ValueError(f"unsafe EPUB archive member: {entry.filename!r}")
+            if entry.flag_bits & 1:
+                raise ValueError("EPUB archive contains encrypted members")
             names.add(name)
         if "META-INF/container.xml" not in archive.namelist():
             raise ValueError("the EPUB has no META-INF/container.xml")
+        for member in archive.namelist():
+            if member.lower() != "meta-inf/encryption.xml":
+                continue
+            try:
+                encryption = ET.fromstring(archive.read(member))
+            except ET.ParseError as exc:
+                raise ValueError("the EPUB encryption descriptor is malformed") from exc
+            if any(
+                el.tag.rsplit("}", 1)[-1] == "EncryptionMethod"
+                and el.get("Algorithm") not in _FONT_OBFUSCATION
+                for el in encryption.iter()
+            ):
+                raise ValueError("the EPUB is DRM encrypted")
 
 
 def _prepare(executable, temp, original, book, cover, options, conversion):
+    if options["insert_replace_cover"] and (cover is None or not cover.is_file()):
+        raise ValueError("no cover image is available for this book")
     temp.mkdir()
     candidate = temp / "book.epub"
     with original.open("rb") as stream:
@@ -239,7 +275,7 @@ def _standalone(context, args, parser, executable, options, conversion):
                     os.link(staged, destination)
                 else:
                     os.replace(staged, original)
-    except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+    except _EPUB_ERRORS as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -282,6 +318,13 @@ def modify(context, argv):
             default=None,
         )
     args = parser.parse_args(argv)
+    for margin in ("margin_top", "margin_right", "margin_bottom", "margin_left"):
+        value = getattr(args, margin)
+        if value is not None and not math.isfinite(value):
+            print(
+                f"ERROR: --{margin.replace('_', '-')} must be finite", file=sys.stderr
+            )
+            return 2
     try:
         if args.file is None and (args.output or args.cover):
             parser.error("--output and --cover require a standalone --file")
@@ -336,7 +379,7 @@ def modify(context, argv):
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
     executable = shutil.which("calibre-debug")
-    if executable is None:
+    if executable is None and (args.file is not None or selected):
         print("ERROR: calibre-debug is required for Modify EPUB.", file=sys.stderr)
         return 2
 
@@ -377,17 +420,19 @@ def modify(context, argv):
                             preserve_original=args.save_original,
                         )
                     )
-            except (
-                OSError,
-                ValueError,
-                subprocess.SubprocessError,
-                zipfile.BadZipFile,
-            ) as exc:
+            except _EPUB_ERRORS as exc:
                 outcome["error"] = str(exc)
+        aborted = any("error" in row for row in results)
         if args.format == "json":
+            payload = {
+                "books": results,
+                "planned_actions": 0 if aborted else len(actions),
+            }
+            if aborted:
+                payload["aborted"] = True
             print(
                 json.dumps(
-                    {"books": results, "planned_actions": len(actions)},
+                    payload,
                     ensure_ascii=False,
                 )
             )
@@ -397,16 +442,25 @@ def modify(context, argv):
                     "changed" if row["changed"] else "unchanged"
                 )
                 print(f"#{row['id']}: {detail}")
-            print(f"{len(actions)} planned replacement(s)")
-        if any("error" in row for row in results):
+            if aborted:
+                print("Batch cancelled because one or more EPUBs failed.")
+            else:
+                print(f"{len(actions)} planned replacement(s)")
+        if aborted:
             return 1
         if actions and not context.dry_run:
-            return context.write.apply(
-                context.db_path,
-                actions,
-                backup_dir=context.backup_dir,
-                quiet=args.format == "json",
+            output = (
+                contextlib.redirect_stdout(sys.stderr)
+                if args.format == "json"
+                else contextlib.nullcontext()
             )
+            with output:
+                return context.write.apply(
+                    context.db_path,
+                    actions,
+                    backup_dir=context.backup_dir,
+                    quiet=args.format == "json",
+                )
     return 0
 
 
