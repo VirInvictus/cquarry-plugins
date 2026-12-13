@@ -149,6 +149,15 @@ class TestCheckVerb(PluginTestCase):
         self.assertEqual(code, 1)
         self.assertIn("check_title_case", out)
 
+    def test_stored_author_commas_do_not_count_as_non_alphabetic(self):
+        piped = self._seed("Piped", authors=("Smith| John",))
+        digits = self._seed("Digits", authors=("John2 Smith",))
+        code, out = self._check(["check", "--family", "metadata", "--format", "json"])
+        self.assertEqual(code, 1, out)
+        results = json.loads(out)["results"]
+        self.assertEqual(results["check_authors_non_alphabetic"], [digits])
+        self.assertNotIn(piped, results.get("check_authors_initials", []))
+
     def test_metadata_bad_isbn_checksum_flags(self) -> None:
         self._seed("Book", isbn="9780140445687")
         code, out = self._check(["check", "--family", "metadata"])

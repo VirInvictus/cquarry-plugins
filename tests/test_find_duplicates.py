@@ -197,6 +197,21 @@ class TestVerbs(PluginTestCase):
         self.assertEqual(code, 0)
         self.assertIn("group 1 (2 book(s))", out)
 
+    def test_piped_author_matches_display_comma_across_matchers(self):
+        self._seed([("Piped", ["Smith| John"], None), ("Plain", ["John Smith"], None)])
+        for mode, match in (
+            ("similar", plugin.similar_authors_match),
+            ("soundex", plugin.soundex_authors_match),
+            ("fuzzy", plugin.fuzzy_authors_match),
+        ):
+            with self.subTest(mode=mode):
+                self.assertEqual(match("Smith| John"), match("Smith, John"))
+                code, out = self._search(
+                    ["search", "--title-match", "ignore", "--author-match", mode]
+                )
+                self.assertEqual(code, 0, out)
+                self.assertIn("group 1 (2 book(s))", out)
+
     def test_fuzzy_author_initial_rule_groups(self) -> None:
         self._seed(
             [

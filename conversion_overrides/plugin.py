@@ -46,22 +46,24 @@ def scan(context, argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     profiles = context.db.get_conversion_profiles()
-    titles = {book["id"]: book["title"] for book in context.db.get_all_books()}
 
     if not profiles:
         if not args.quiet:
             print("No manual conversion overrides found.")
         return 0
 
-    rc = 1
+    book_ids = sorted({row["book"] for row in profiles})
     if args.quiet:
-        for row in profiles:
-            print(row["book"])
-        return rc
+        for book_id in book_ids:
+            print(book_id)
+        return 1
+
+    titles = {book["id"]: book["title"] for book in context.db.get_all_books()}
 
     print(
         _paint(
-            f"Manual conversion overrides ({len(profiles)} books)", ui.BOLD + ui.YELLOW
+            f"Manual conversion overrides ({len(book_ids)} book(s), {len(profiles)} override row(s))",
+            ui.BOLD + ui.YELLOW,
         )
         + "\n"
     )
@@ -75,7 +77,7 @@ def scan(context, argv: list[str]) -> int:
         "\nThe recipe blobs are Calibre pickles; open the book's conversion"
         " dialog in Calibre to inspect or clear them."
     )
-    return rc
+    return 1
 
 
 def register(context):

@@ -8,6 +8,8 @@ cquarry plugin run --library METADATA_DB audit_cover_aspect scan [--search EXPR 
 
 Exit 1 indicates a cover outside the ratio bands. Missing or unreadable covers are skipped.
 
+Quiet text output contains one book ID per finding. Ratio thresholds must be finite, nonnegative, and ordered.
+
 This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's audit_cover_aspect.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/audit_cover_aspect.py).
 The source is MIT-licensed. See [LICENSE.source](LICENSE.source).

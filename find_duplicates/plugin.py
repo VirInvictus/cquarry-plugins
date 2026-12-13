@@ -186,6 +186,10 @@ def _get_author_tokens(author: str, strip_initials: bool = False):
     dropped, apostrophes kept for Irish names (upstream verbatim)."""
     if not author:
         return
+    if "|" in author:
+        from cquarry.helpers import unpipe_author
+
+        author = unpipe_author(author)
     author = re.sub(r",([^\s])", ", \\1", author)
     au = re.sub(r"[-+.:;]", " ", author)
     au = _decode_ascii(au)

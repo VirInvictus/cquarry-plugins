@@ -38,6 +38,7 @@ Usage:
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -88,13 +89,17 @@ def stale_reasons(meta: dict, fpath: Path) -> list[str]:
     reasons = []
     if meta.get("needs_scan"):
         reasons.append("needs_scan flagged by the plugin")
-    actual_size = fpath.stat().st_size if fpath.exists() else None
+    try:
+        stat = fpath.stat()
+    except OSError:
+        return reasons
+    actual_size = stat.st_size
     claimed_size = meta.get("format_size")
-    if actual_size is not None and claimed_size and actual_size != claimed_size:
+    if claimed_size is not None and actual_size != claimed_size:
         reasons.append(f"format_size {claimed_size} != file {actual_size}")
     ts = _parse_ts(meta.get("timestamp") or "")
-    if ts is not None and fpath.exists():
-        mtime = datetime.fromtimestamp(fpath.stat().st_mtime, tz=timezone.utc)
+    if ts is not None:
+        mtime = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
         if mtime > ts:
             reasons.append("file modified after the scan")
     return reasons
@@ -127,6 +132,9 @@ def scan(context, argv: list[str]) -> int:
         "--format", choices=("text", "json"), default="text", dest="fmt"
     )
     args = parser.parse_args(argv)
+    if not math.isfinite(args.tolerance) or args.tolerance < 0:
+        print("ERROR: --tolerance must be a finite nonnegative number", file=sys.stderr)
+        return 2
 
     id_filter: set[int] | None = None
     if args.ids:
@@ -176,18 +184,16 @@ def scan(context, argv: list[str]) -> int:
         if id_filter is not None and bid not in id_filter:
             continue
         pages_claimed = meta.get("pages")
-        if not pages_claimed:
-            continue
         fpath = pdf_paths[bid]
         if not fpath.exists():
             skipped += 1
             continue
-        checked += 1
         real = real_pdf_pages(fpath)
         if real is None:
             skipped += 1
             continue
-        drift = abs(real - pages_claimed) / max(real, 1)
+        checked += 1
+        drift = abs(real - pages_claimed) / max(real, 1) if pages_claimed else 0
         if drift > args.tolerance:
             findings.append(
                 {
@@ -214,6 +220,11 @@ def scan(context, argv: list[str]) -> int:
         )
         return 1 if findings else 0
 
+    if args.quiet:
+        for book_id in sorted({row["book"] for row in findings}):
+            print(book_id)
+        return int(bool(findings))
+
     if not findings:
         print(
             f"Count Pages data matches the real PDFs ({checked} checked, "
@@ -229,18 +240,13 @@ def scan(context, argv: list[str]) -> int:
     for f in findings:
         if f["book"] != last_book:
             title, author = titles.get(f["book"], ("?", ""))
-            if not args.quiet:
-                print(f"  #{f['book']} {title} | {author}")
+            print(f"  #{f['book']} {title} | {author}")
             last_book = f["book"]
-        if args.quiet:
-            print(f["book"])
-        else:
-            print(f"    [{f['class']}] {f['detail']}")
-    if not args.quiet:
-        print(
-            "\nA mismatch means the file changed after the Count Pages "
-            "scan: re-run the plugin, or treat the book as truncated."
-        )
+        print(f"    [{f['class']}] {f['detail']}")
+    print(
+        "\nA mismatch means the file changed after the Count Pages "
+        "scan: re-run the plugin, or treat the book as truncated."
+    )
     return 1
 
 

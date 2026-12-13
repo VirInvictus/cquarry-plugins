@@ -83,6 +83,9 @@ cites are upstream files. A check lands in code only after it has a row here.
 
 ## quality_check 1.15.0 (upstream `quality_check/`)
 
+Quality Check author format checks and Find Duplicates inexact author
+matchers use Calibre's display comma for pipe-encoded separators.
+
 Framework: `BaseCheck.check_all_files` iterates books, drops per-check
 exclusions, collects verdicts, surfaces via marked ids (`check_base.py:41-84`).
 The ported framework is the same loop with the report as the surface.

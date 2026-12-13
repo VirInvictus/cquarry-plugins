@@ -430,8 +430,10 @@ def check_authors_case(db, book_id, *, book: dict | None = None) -> bool:
 
 
 def check_authors_non_alpha(db, book_id, *, book: dict | None = None) -> bool:
+    from cquarry.helpers import unpipe_author
+
     for author in _book_authors(db, book_id, book):
-        decoded = _decode_ascii(author)
+        decoded = _decode_ascii(unpipe_author(author))
         if re.search(r"[^A-Za-z'\.,\- ]", decoded):
             return True
     return False
@@ -444,7 +446,10 @@ def check_authors_non_ascii(db, book_id, *, book: dict | None = None) -> bool:
 def check_authors_initials(
     db, book_id, mode="A.B.", *, book: dict | None = None
 ) -> bool:
-    return any(_initials_format(a, mode) != a for a in _book_authors(db, book_id, book))
+    from cquarry.helpers import unpipe_author
+
+    names = map(unpipe_author, _book_authors(db, book_id, book))
+    return any(_initials_format(name, mode) != name for name in names)
 
 
 def check_titles_with_series_info(db, book_id, *, book: dict | None = None) -> bool:
