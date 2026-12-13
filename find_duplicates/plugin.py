@@ -778,6 +778,48 @@ def _describe_book(context, book_id, books_by_id=None) -> str:
     return " | ".join(bits)
 
 
+KEEPER_CRITERIA = ("format", "completeness", "cover", "oldest", "newest")
+KEEPER_FIELDS = (
+    "title",
+    "authors",
+    "identifiers",
+    "publisher",
+    "pubdate",
+    "series",
+    "tags",
+    "languages",
+    "rating",
+)
+
+
+def _rank_group(book_ids, books_by_id, criteria):
+    def rank(book_id):
+        book = books_by_id.get(book_id, {})
+        formats = set(book.get("formats") or ())
+        format_score = next(
+            (
+                len(FORMAT_PREFERENCE) - i
+                for i, fmt in enumerate(FORMAT_PREFERENCE)
+                if fmt in formats
+            ),
+            0,
+        )
+        scores = {
+            "format": format_score,
+            "completeness": sum(
+                bool(book.get(field))
+                and (field != "pubdate" or not str(book[field]).startswith("0101-"))
+                for field in KEEPER_FIELDS
+            ),
+            "cover": bool(book.get("has_cover")),
+            "oldest": -book_id,
+            "newest": book_id,
+        }
+        return (*(scores[criterion] for criterion in criteria), -book_id)
+
+    return sorted(book_ids, key=rank, reverse=True)
+
+
 def search(context, argv: list[str]) -> int:
     """The duplicate search: groups rendered as the report (the recorded
     CLI twin of upstream's marked-book highlighting)."""
@@ -823,6 +865,14 @@ def search(context, argv: list[str]) -> int:
         quiet=args.format == "json",
     )
 
+    suggested = {}
+    if args.prefer:
+        books_for_group = {
+            gid: _rank_group(ids, books_by_id, args.prefer)
+            for gid, ids in books_for_group.items()
+        }
+        suggested = {str(gid): ids[0] for gid, ids in books_for_group.items()}
+
     if args.format == "json":
         get_uuid = getattr(db, "get_library_uuid", None)
         payload = {
@@ -834,6 +884,8 @@ def search(context, argv: list[str]) -> int:
             "library_path": str(Path(context.db_path).resolve()),
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
+        if args.prefer:
+            payload["suggested_keeper"] = suggested
         return _emit_search_report(
             context, args, json.dumps(payload, indent=1, sort_keys=True)
         )
@@ -851,7 +903,8 @@ def search(context, argv: list[str]) -> int:
     for gid, ids in books_for_group.items():
         lines.append(f"group {gid} ({len(ids)} book(s)):")
         for book_id in ids:
-            lines.append(f"  {_describe_book(context, book_id, books_by_id)}")
+            suffix = " [suggested keeper]" if suggested.get(str(gid)) == book_id else ""
+            lines.append(f"  {_describe_book(context, book_id, books_by_id)}{suffix}")
     entangled = sorted(b for b, g in groups_for_book.items() if len(g) > 1)
     if entangled:
         lines.append(
@@ -1073,6 +1126,11 @@ def _parse_search_args(argv):
     scope.add_argument("--ids", default=None)
     scope.add_argument("--search", default=None)
     parser.add_argument("--sort", default="title", choices=("title", "count"))
+    parser.add_argument(
+        "--prefer",
+        metavar="CRITERIA",
+        help=f"suggest a keeper using comma-separated criteria: {', '.join(KEEPER_CRITERIA)}",
+    )
     parser.add_argument("--format", default="text", choices=("text", "json"))
     parser.add_argument("--against", default=None)
     destination = parser.add_mutually_exclusive_group()
@@ -1088,6 +1146,17 @@ def _parse_search_args(argv):
     if args.page and args.format != "text":
         print("ERROR: --page requires text output", file=sys.stderr)
         return None, 2
+    if args.prefer is not None:
+        criteria = tuple(part.strip() for part in args.prefer.split(","))
+        if any(part not in KEEPER_CRITERIA for part in criteria):
+            print(
+                f"ERROR: --prefer expects {', '.join(KEEPER_CRITERIA)}", file=sys.stderr
+            )
+            return None, 2
+        if args.against:
+            print("ERROR: --prefer requires an in-library search", file=sys.stderr)
+            return None, 2
+        args.prefer = criteria
     if args.type == "isbn":
         args.type = "identifier"
     return args, None

@@ -1,6 +1,7 @@
 """Look up Library of Congress classifications using the host's network gate."""
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -575,11 +576,15 @@ def _scan(context, argv: list[str]) -> int:
     ap.add_argument(
         "--seed", type=int, default=None, help="seed for --sample (reproducible)"
     )
-    ap.add_argument(
+    scope = ap.add_mutually_exclusive_group()
+    scope.add_argument(
         "--id",
+        "--ids",
         action="append",
         help="comma-separated book ids to restrict to (repeatable)",
     )
+    scope.add_argument("--search", help="Calibre search expression")
+    ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument(
         "--tag",
         metavar="PREFIX",
@@ -625,29 +630,69 @@ def _scan(context, argv: list[str]) -> int:
         )
     if any(n is not None and n < 1 for n in (args.sample, args.limit)):
         ap.error("--sample and --limit must be positive")
+    from cquarry.search import ParseException
+
     applying = not context.dry_run
-    ui.print_header("Library Codes")
+    machine = args.format == "json"
+    quiet = args.quiet or machine
+    results: list[dict] = []
+    writes: list[tuple[int, str, str]] = []
+    failed_ids: list[int] = []
+    aborted = False
+    misses = 0
+
+    def finish(code, *, applied=False):
+        if machine:
+            print(
+                json.dumps(
+                    {
+                        "books": results,
+                        "writes": [
+                            {"book": bid, "type": kind, "value": value}
+                            for bid, kind, value in writes
+                        ],
+                        "failed_ids": failed_ids,
+                        "misses_written": misses,
+                        "dry_run": not applying,
+                        "aborted": aborted,
+                        "applied": applied,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        return code
+
+    def say(message=""):
+        if not machine:
+            print(message)
+
+    if not quiet:
+        ui.print_header("Library Codes")
 
     if args.delay < 1.0:
         print(
             "warning: a delay below 1.0s gets you rate-limited by LoC", file=sys.stderr
         )
 
-    ids = None
-    if args.id:
-        try:
-            ids = ids_from_flags(args.id)
-        except ValueError:
-            print("setup error: --id takes comma-separated integers", file=sys.stderr)
-            return 2
+    try:
+        ids = (
+            context.db.search(args.search)
+            if args.search is not None
+            else ids_from_flags(args.id)
+        )
+    except (ValueError, ParseException) as exc:
+        selector = "--search" if args.search is not None else "--id"
+        print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
+        return finish(2)
 
     prefixes = (
         [p.strip() for p in args.tag.split(",") if p.strip()] if args.tag else None
     )
     targets = load_targets(context.db, ids, prefixes)
     if not targets:
-        print("nothing to do: no book with an ISBN matched --id/--tag")
-        return 0
+        say("nothing to do: no book with an ISBN matched the selection")
+        return finish(0)
     selected = len(targets)
     want_ddc = args.write_ddc or args.all_codes
     if not args.refresh:
@@ -659,11 +704,11 @@ def _scan(context, argv: list[str]) -> int:
         targets = targets[: args.limit]
 
     if not targets:
-        print(
+        say(
             f"nothing to do: all {selected} selected book(s) already have the "
             f"requested code(s) ({'lcc+ddc' if want_ddc else 'lcc'})"
         )
-        return 0
+        return finish(0)
 
     cache_path = (
         (args.cache or context.cache_dir() / "responses.json").expanduser().resolve()
@@ -692,25 +737,27 @@ def _scan(context, argv: list[str]) -> int:
     # this run's entries.
     read_cache = {} if args.refresh else cache
     mode = "APPLY" if applying else "DRY RUN"
-    print(
-        f"{mode}: {len(targets)} book(s) selected for "
-        f"{'LCC/DDC' if want_ddc else 'LCC'} lookup"
-    )
-    if args.refresh:
-        print(
-            f"pacing {args.delay}s between requests; response cache bypassed (--refresh)"
+    if not quiet:
+        say(
+            f"{mode}: {len(targets)} book(s) selected for {'LCC/DDC' if want_ddc else 'LCC'} lookup"
         )
-    else:
-        print(f"pacing {args.delay}s between requests; cached results reused")
-    if not applying:
-        print("(nothing will be written; re-run with --apply to store)")
-    print()
+        if args.refresh:
+            say(
+                f"pacing {args.delay}s between requests; response cache bypassed (--refresh)"
+            )
+        else:
+            say(f"pacing {args.delay}s between requests; cached results reused")
+        if not applying:
+            say("(nothing will be written; re-run with --apply to store)")
+        say()
 
-    results: list[dict] = []
-    writes: list[tuple[int, str, str]] = []
     consecutive_failures = 0
     queried = 0
-    aborted = False
+
+    def lookup(cql, **options):
+        if queried:
+            time.sleep(args.delay)
+        return fetch_codes(network, cql, args.timeout, **options)
 
     def record_lookup(key, codes):
         nonlocal queried
@@ -723,7 +770,8 @@ def _scan(context, argv: list[str]) -> int:
             save_cache(context, cache_path, cache)
 
     try:
-        for i, t in enumerate(ui.tqdm(targets, desc=ui.info("Fetching codes")), 1):
+        rows = targets if quiet else ui.tqdm(targets, desc=ui.info("Fetching codes"))
+        for i, t in enumerate(rows, 1):
             isbn = t["isbn"]
             cached = read_cache.get(isbn)
             if cached is not None:
@@ -731,9 +779,7 @@ def _scan(context, argv: list[str]) -> int:
                 src = "cache"
             else:
                 try:
-                    codes = fetch_codes(
-                        network, isbn_query(isbn), args.timeout, strict=(queried == 0)
-                    )
+                    codes = lookup(isbn_query(isbn), strict=(queried == 0))
                 except SRUDiagnostic as e:
                     ui.tqdm.write(
                         ui.error(
@@ -742,11 +788,14 @@ def _scan(context, argv: list[str]) -> int:
                         ),
                         file=sys.stderr,
                     )
-                    return 1
+                    failed_ids.append(t["id"])
+                    aborted = True
+                    return finish(1)
                 record_lookup(isbn, codes)
                 if codes is None:
+                    failed_ids.append(t["id"])
                     consecutive_failures += 1
-                    if not args.quiet:
+                    if not quiet:
                         ui.tqdm.write(
                             ui.error(
                                 f"  [{i}/{len(targets)}] ERR  #{t['id']} {t['title'][:44]}"
@@ -765,7 +814,6 @@ def _scan(context, argv: list[str]) -> int:
                         )
                         aborted = True
                         break
-                    time.sleep(args.delay)
                     continue
                 consecutive_failures = 0
                 src = "loc"
@@ -790,11 +838,8 @@ def _scan(context, argv: list[str]) -> int:
                         codes = sanitize_codes(wcached)
                         src = "cache-work"
                 elif surname:
-                    time.sleep(args.delay)
-                    wcodes = fetch_codes(
-                        network,
+                    wcodes = lookup(
                         work_query(frag),
-                        args.timeout,
                         max_records=20,
                         author=t["authors"][0],
                     )
@@ -836,7 +881,7 @@ def _scan(context, argv: list[str]) -> int:
 
             shown = lcc or (ddc if want_ddc else None)
             if shown:
-                if not args.quiet:
+                if not quiet:
                     marker = " (work-level)" if via == "work" else ""
                     ui.tqdm.write(
                         ui.success(
@@ -844,15 +889,13 @@ def _scan(context, argv: list[str]) -> int:
                             f"#{t['id']} {t['title'][:40]}"
                         )
                     )
-            elif not args.quiet:
+            elif not quiet:
                 ui.tqdm.write(
                     ui.info(
                         f"  [{i}/{len(targets)}] --   {'':<24} #{t['id']} {t['title'][:40]}"
                     )
                 )
 
-            if src in ("loc", "loc-work"):
-                time.sleep(args.delay)
     except KeyboardInterrupt:
         ui.tqdm.write(
             ui.warn("\ninterrupted; progress cached, re-run to resume"), file=sys.stderr
@@ -861,33 +904,38 @@ def _scan(context, argv: list[str]) -> int:
         if not args.no_cache:
             save_cache(context, cache_path, cache)
 
-    report(results, args.quiet, want_ddc=want_ddc)
+    if not machine:
+        report(results, quiet, want_ddc=want_ddc)
     misses = write_misses_worklist(
         context, results, misses_path, mode, refresh=args.refresh
     )
     if misses:
-        print(f"appended {misses} miss(es) to {misses_path} for the manual pass")
+        say(f"appended {misses} miss(es) to {misses_path} for the manual pass")
 
     if not writes:
-        print("\nno codes found; nothing to write")
-        return int(aborted)
+        say("\nno codes found; nothing to write")
+        return finish(int(aborted))
     plan = [
         context.plan.plan_identifier(book_id, kind, value, quiet=True)
         for book_id, kind, value in writes
     ]
     if not applying:
-        print(
+        say(
             f"dry run: {len(plan)} identifier(s) would be written. Re-run with host --apply."
         )
-        return int(aborted)
+        return finish(int(aborted))
 
-    rc = context.write.apply(context.db_path, plan, backup_dir=context.backup_dir)
+    output = (
+        contextlib.redirect_stdout(sys.stderr) if machine else contextlib.nullcontext()
+    )
+    with output:
+        rc = context.write.apply(context.db_path, plan, backup_dir=context.backup_dir)
     if rc:
-        return rc
-    print(f"applied the plan for {len(plan)} identifier(s).")
+        return finish(rc)
+    say(f"applied the plan for {len(plan)} identifier(s).")
     if aborted:
-        print("The pass stopped early. Re-run to cover the remaining books.")
-    return int(aborted)
+        say("The pass stopped early. Re-run to cover the remaining books.")
+    return finish(int(aborted), applied=True)
 
 
 def register(context):

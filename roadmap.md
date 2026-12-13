@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.15.0.
+What is done, what is next. Updated as of v0.16.0.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.15.0)
+## Completed phases (v0.1.0 - v0.16.0)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -99,6 +99,9 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
 - [x] **Normalize custom series and recognize equivalent ISBNs (v0.15.0, 2026-12-13)**:
       Apply editable custom series normalization and offer an opt-in ISBN-10 upgrade (#27, #33).
+
+- [x] **Add curation JSON and suggest duplicate keepers (v0.16.0, 2026-12-13)**:
+      Add compatible curation report flags and opt-in keeper suggestions for duplicate groups (#29, #32).
 
 ## Deferred & next lanes
 

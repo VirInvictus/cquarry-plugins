@@ -277,6 +277,56 @@ class TestVerbs(PluginTestCase):
         self.assertIn("Book Three", out.split("group")[1])
         self.assertNotIn("Book One", out.split("group")[1])
 
+    def test_keeper_suggestion_is_opt_in_and_advisory(self):
+        self._seed(
+            [
+                ("First", ["Author"], "9780140445688"),
+                ("Second", ["Author"], "9780140445688"),
+            ]
+        )
+        with db_connect(self.scratch) as conn:
+            first, second = [
+                r[0] for r in conn.execute("SELECT id FROM books ORDER BY id")
+            ]
+            conn.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, 'EPUB', 100, 'E')",
+                (second,),
+            )
+        base = ["search", "--type", "identifier"]
+        code, out = self._search([*base, "--format", "json"])
+        self.assertEqual(code, 0, out)
+        data = json.loads(out)
+        self.assertNotIn("suggested_keeper", data)
+        self.assertEqual(list(data["books_for_group"].values()), [[first, second]])
+
+        code, out = self._search(
+            [*base, "--prefer", "format,oldest", "--format", "json"]
+        )
+        self.assertEqual(code, 0, out)
+        data = json.loads(out)
+        self.assertEqual(list(data["suggested_keeper"].values()), [second])
+        self.assertEqual(list(data["books_for_group"].values()), [[second, first]])
+        code, out = self._search([*base, "--prefer", "newest"])
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, rf"#{second} .*\[suggested keeper\]")
+        code, _, err = self.run_verb(
+            ["merge", "--ids", str(first), "--prefer", "newest"]
+        )
+        self.assertEqual(code, 2, err)
+
+    def test_rank_group_has_a_deterministic_fallback_and_uses_available_metadata(self):
+        books = {
+            1: {"title": "One"},
+            2: {"title": "Two", "has_cover": 1},
+            3: {"title": "Three", "tags": ["tag"]},
+        }
+        self.assertEqual(
+            plugin._rank_group([3, 1, 2], books, ("completeness",)), [3, 1, 2]
+        )
+        self.assertEqual(
+            plugin._rank_group([3, 1, 2], books, ("cover", "newest")), [2, 3, 1]
+        )
+
     def test_binary_groups_byte_identical_formats(self) -> None:
         self._seed(
             [

@@ -649,6 +649,7 @@ def scan(context, argv: list[str]) -> int:
     )
     ap.add_argument(
         "--id",
+        "--ids",
         action="append",
         help="comma-separated book ids to restrict to (repeatable)",
     )

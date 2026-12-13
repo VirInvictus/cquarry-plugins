@@ -2,6 +2,8 @@
 
 Compress and verify PDF formats with Ghostscript.
 
+Pass `--format json` to `inspect` for file statistics and to `compress` for the result, including the original size and any candidate size or export path.
+
 This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's compress_pdf.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/compress_pdf.py).
 The source is MIT-licensed. See [LICENSE.source](LICENSE.source).

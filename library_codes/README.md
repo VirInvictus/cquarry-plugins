@@ -2,6 +2,8 @@
 
 Look up Library of Congress classifications and optionally store LCC or DDC.
 
+Use `--ids` (also accepted as `--id`) or `--search EXPR` for book selection. `--format json` reports lookups and planned writes on stdout. `--quiet` suppresses the banner and progress display.
+
 This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's fetch_library_codes.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/fetch_library_codes.py).
 The source is MIT-licensed. See [LICENSE.source](LICENSE.source).

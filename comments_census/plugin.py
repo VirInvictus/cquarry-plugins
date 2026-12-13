@@ -119,7 +119,12 @@ def scan(context, argv: list[str]) -> int:
         description="Mechanical defect census over Calibre description "
         "(comments) fields: the phase-3 sweep as a standing tool. Read-only.",
     )
-    ap.add_argument("--id", help="comma-separated book ids to restrict the census to")
+    from cquarry.search import ParseException
+
+    scope = ap.add_mutually_exclusive_group()
+    scope.add_argument("--id", "--ids", help="comma-separated book IDs")
+    scope.add_argument("--search", help="Calibre search expression")
+    ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--json", metavar="FILE", help="also write the machine report")
     ap.add_argument(
         "--quiet", action="store_true", help="summary only, no per-book lines"
@@ -132,14 +137,17 @@ def scan(context, argv: list[str]) -> int:
         return 2
 
     try:
-        wanted = (
-            {int(x) for x in args.id.split(",") if x.strip()}
-            if args.id is not None
-            else None
-        )
-    except ValueError:
-        print(f"ERROR: --id must be integers: {args.id!r}", file=sys.stderr)
+        if args.search is not None:
+            wanted = context.db.search(args.search)
+        elif args.id is not None:
+            wanted = {int(x) for x in args.id.split(",") if x.strip()}
+        else:
+            wanted = None
+    except (ValueError, ParseException) as exc:
+        selector = "--search" if args.search is not None else "--id"
+        print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
+    verbose = not args.quiet and args.format == "text"
     bodies = {
         book_id: body
         for book_id, body in sorted(context.db.get_comments().items())
@@ -153,7 +161,7 @@ def scan(context, argv: list[str]) -> int:
         if findings:
             books_with_findings += 1
             report["books"].append({"id": book_id, "findings": findings})
-            if not args.quiet:
+            if verbose:
                 for f in findings:
                     detail = ""
                     if f["samples"]:
@@ -164,17 +172,20 @@ def scan(context, argv: list[str]) -> int:
     groups = find_duplicates(bodies)
     for group in groups:
         report["duplicate_groups"].append(group)
-        if not args.quiet:
+        if verbose:
             ids_str = ", ".join(f"#{i}" for i in group)
             print(f"duplicate_body: identical description on {ids_str}")
 
-    print(
-        f"{len(bodies)} description(s) scanned: "
-        f"{books_with_findings} with mechanical defects, "
-        f"{len(groups)} exact-duplicate group(s)."
-    )
+    report["books_with_findings"] = books_with_findings
+    if args.format == "json":
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        print(
+            f"{len(bodies)} description(s) scanned: "
+            f"{books_with_findings} with mechanical defects, "
+            f"{len(groups)} exact-duplicate group(s)."
+        )
     if args.json:
-        report["books_with_findings"] = books_with_findings
         try:
             with context.open_output(args.json) as (f, _):
                 json.dump(report, f, indent=1)

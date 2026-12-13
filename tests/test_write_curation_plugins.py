@@ -52,6 +52,48 @@ class TestLibraryCodes(PluginTestCase):
         self.assertEqual(request.call_count, 2)
         self.assertTrue(list(self.backup_dir.rglob("*.db")))
 
+    def test_json_search_and_quiet_do_not_start_progress_or_sleep_after_final_lookup(
+        self,
+    ):
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=lambda *a, **kw: io.BytesIO(SRU_RESPONSE),
+            ) as request,
+            mock.patch("time.sleep") as sleep,
+            mock.patch("vir_tui.core.print_header") as banner,
+            mock.patch("vir_tui.core.tqdm") as progress,
+        ):
+            for selector in ("--ids", "--search"):
+                with self.subTest(selector=selector):
+                    value = "1" if selector == "--ids" else "id:1"
+                    code, out, err = self.run_verb(
+                        [
+                            "scan",
+                            selector,
+                            value,
+                            "--quiet",
+                            "--no-cache",
+                            "--format",
+                            "json",
+                        ],
+                        capabilities=("read", "write", "network"),
+                    )
+                    self.assertEqual(code, 0, out + err)
+                    result = json.loads(out)
+                    self.assertEqual([row["id"] for row in result["books"]], [1])
+                    self.assertEqual(
+                        result["writes"],
+                        [{"book": 1, "type": "lcc", "value": "PR6023.A93"}],
+                    )
+                    self.assertTrue(result["dry_run"])
+                    self.assertFalse(result["applied"])
+            banner.assert_not_called()
+            progress.assert_not_called()
+            sleep.assert_not_called()
+            self.assertEqual(request.call_count, 2)
+
     def test_ddc_scan_keeps_curated_lcc_and_skips_its_worklist_entry(self):
         for response in (
             SRU_RESPONSE,
@@ -317,6 +359,14 @@ class TestCompressPDF(PluginTestCase):
             rc, out, err = self.run_verb(["inspect", str(folder), "--min-size-mb", "0"])
         self.assertEqual(rc, 0, err)
         self.assertIn("example.PDF", out)
+        with mock.patch("shutil.which", return_value=None):
+            rc, out, err = self.run_verb(
+                ["inspect", str(folder), "--min-size-mb", "0", "--format", "json"]
+            )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(
+            json.loads(out)["files"][0]["path"], str(folder / "example.PDF")
+        )
 
     def test_preview_then_apply_preserves_the_original_and_syncs_size(self):
         from pathlib import Path
@@ -363,8 +413,10 @@ class TestCompressPDF(PluginTestCase):
             self.assertIn("No size reduction", out)
             self.assertFalse(exported.exists())
             replacement = new_pdf
-            rc, out, err = self.run_verb(export_args, apply=True)
+            rc, out, err = self.run_verb([*export_args, "--format", "json"], apply=True)
             self.assertEqual(rc, 0, out + err)
+            self.assertEqual(json.loads(out)["status"], "exported")
+            self.assertEqual(json.loads(out)["output"], str(exported))
             self.assertEqual(exported.read_bytes(), new_pdf)
             self.assertEqual(pdf.read_bytes(), source.read_bytes())
 

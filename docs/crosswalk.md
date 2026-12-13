@@ -62,6 +62,9 @@ accepts common OCR dash variants.
 
 ## find_duplicates 1.10.11 (upstream `find_duplicates/`)
 
+The CLI extension `search --prefer` suggests a keeper in local search
+reports. The guarded merge still requires an explicit keeper ID.
+
 | Upstream surface | Disposition | CLI twin / notes |
 |---|---|---|
 | Search types `titleauthor` / `binary` / `identifier` (legacy `'isbn'` value migrates) (`dialogs.py:49, 287-288`; `book_algorithms.py:414-435`) | ported | Three search modes; the legacy `isbn` spelling accepted as an alias for `identifier`. |
