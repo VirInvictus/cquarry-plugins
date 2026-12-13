@@ -494,7 +494,7 @@ class TestActions(PluginTestCase):
     def test_host_verify_still_passes(self) -> None:
         report, manifest, _digest = verify(PLUGIN_DIR)
         self.assertTrue(report.ok, report.lines)
-        self.assertEqual(manifest.version, "0.6.1")
+        self.assertEqual(manifest.version, self.manifest().version)
 
     def test_merge_rating_converts_internal_scale(self) -> None:
         _seed_library(
