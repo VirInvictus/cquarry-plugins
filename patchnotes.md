@@ -1,5 +1,11 @@
 # Patchnotes
 
+## v0.16.2 (2026-12-13): Skip malformed JPEG dimensions in plugin cover checks
+
+- Require cquarry 2.1.1 for Quality Check and Cover Aspect. Both cover
+  checks skip malformed JPEG headers, while valid small or unusual-aspect
+  covers still report their real dimensions (#47).
+
 ## v0.16.1 (2026-12-13): Batch plugin scans and remove unused code
 
 - Run one Calibre worker for a Count Pages selection and keep errors

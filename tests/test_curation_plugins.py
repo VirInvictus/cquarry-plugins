@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import zipfile
+from base64 import b64decode
 from subprocess import CompletedProcess
 from unittest import mock
 
@@ -54,6 +55,63 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual(json.loads(out), {"findings": [], "checked": 0, "skipped": 1})
         rc, out, err = self.run_scan("audit_cover_aspect", "--ids", "1", "--quiet")
         self.assertEqual((rc, out), (0, ""), err)
+
+    def test_jpeg_cover_checks_skip_an_image_after_a_premature_end_marker(self):
+        # A valid 12 × 6 grayscale JPEG, generated for this fixture.
+        jpeg = b64decode(
+            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8l"
+            "JCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/wAALCAAGAAwBAREA/8QAFQAB"
+            "AQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAA/ALMP/9k="
+        )
+        premature_end = b"\xff\xd8\xff\xd9"
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET has_cover = 1 WHERE id IN (1, 2)")
+            paths = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT path FROM books WHERE id IN (1, 2) ORDER BY id"
+                )
+            ]
+        for relative, cover in zip(paths, (jpeg, premature_end + jpeg), strict=True):
+            directory = self.scratch.parent / relative
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "cover.jpg").write_bytes(cover)
+
+        with self.subTest(plugin="audit_cover_aspect"):
+            rc, out, err = self.run_scan("audit_cover_aspect", "--format", "json")
+            self.assertEqual(rc, 1, out + err)
+            aspect = json.loads(out)
+            self.assertEqual((aspect["checked"], aspect["skipped"]), (1, 1))
+            self.assertEqual(
+                [
+                    (row["book"], row["width"], row["height"])
+                    for row in aspect["findings"]
+                ],
+                [(1, 12, 6)],
+            )
+
+        with self.subTest(plugin="quality_check"):
+            rc, out, err = self.run_verb(
+                [
+                    "check",
+                    "--family",
+                    "covers",
+                    "--cover-mode",
+                    "dimensions",
+                    "--cover-op",
+                    "eq",
+                    "--cover-width",
+                    "12",
+                    "--cover-height",
+                    "6",
+                    "--format",
+                    "json",
+                ],
+                plugin_name="quality_check",
+                capabilities=("read",),
+            )
+            self.assertEqual(rc, 1, out + err)
+            self.assertEqual(json.loads(out)["results"]["check_cover_dimensions"], [1])
 
     def test_cover_empty_selection_emits_json(self):
         rc, out, err = self.run_scan(

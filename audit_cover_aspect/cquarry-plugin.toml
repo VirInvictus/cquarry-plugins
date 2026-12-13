@@ -1,6 +1,6 @@
 schema = 1
 name = "audit_cover_aspect"
-version = "0.1.1"
+version = "0.1.2"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -8,7 +8,7 @@ entry = "plugin:register"
 description = "Flag covers with unusual width-to-height ratios."
 
 [requires]
-cquarry = ">=1.32.0"
+cquarry = ">=2.1.1"
 calibrequarry = ">=3.101.0"
 
 [upstream]

@@ -4,7 +4,7 @@
 
 schema = 1
 name = "quality_check"
-version = "0.9.1"
+version = "0.9.2"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -12,7 +12,7 @@ entry = "plugin:register"
 description = "A battery of cover, ePub-structure, ePub-style, MOBI/AZW, and metadata-quality checks with gated fixes (a 1:1 port of kiwidude68's Quality Check)."
 
 [requires]
-cquarry = ">=2.0.0"        # selected-book entity renames
+cquarry = ">=2.1.1"        # selected-book entity renames
 calibrequarry = ">=4.1.8"  # scoped PlanGate.plan_rename_entity
 
 [upstream]

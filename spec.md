@@ -31,7 +31,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
 | `entry` | `module:function` registration hook the host imports and calls. |
 | `description` | One human line. |
-| `[requires]` | Minimum host and engine versions. See the version floors below. |
+| `[requires]` | Minimum host and engine versions. Quality Check and Cover Aspect require the engine release with JPEG frame validation. See the version floors below. |
 | `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. |
 | `[verify]` | Optional `probes` list of plugin verb and argument strings. The host runs each as a dry run against a fresh scratch library, never against the live library. Modify EPUB uses an empty selection so the probe can run without Calibre. |
 
@@ -100,7 +100,8 @@ plugin's report contract. Extract ISBN compares valid ISBNs in canonical
 ISBN-13 form and upgrades an equivalent stored ISBN-10 only by explicit
 request through the write gate. Spot Check validates its report and review paths
 before opening them.
-Quality Check requires CalibreQuarry 4.1.8 and cquarry 2.0.0 or newer.
+Quality Check requires CalibreQuarry 4.1.8 or newer. Quality Check and
+Cover Aspect require cquarry 2.1.1 or newer for JPEG frame validation.
 
 ### Upstream Calibre worker processes
 

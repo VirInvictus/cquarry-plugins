@@ -110,6 +110,14 @@ class TestManifestContract(unittest.TestCase):
                 floor = requires[dependency].removeprefix(">=")
                 self.assertGreaterEqual(tuple(map(int, floor.split("."))), minimum)
 
+    def test_jpeg_cover_plugins_require_frame_validation(self) -> None:
+        for plugin_dir in ("audit_cover_aspect", "quality_check"):
+            with self.subTest(plugin=plugin_dir):
+                floor = _load_manifest(plugin_dir)["requires"]["cquarry"]
+                self.assertGreaterEqual(
+                    tuple(map(int, floor.removeprefix(">=").split("."))), (2, 1, 1)
+                )
+
     def test_version_floors_are_declared(self) -> None:
         for plugin_dir in PLUGIN_DIRS:
             manifest = _load_manifest(plugin_dir)

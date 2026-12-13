@@ -19,7 +19,7 @@ plugins depend on the host's plugin API; the host depends on nothing here.
 The original three ports use only the standard library in the host.
 Extract ISBN and Find Duplicates require CalibreQuarry 3.101.0 and cquarry
 1.32.0 or newer. Quality Check requires CalibreQuarry 4.1.8 and cquarry
-2.0.0 or newer.
+2.1.1 or newer. Cover Aspect also requires cquarry 2.1.1 or newer.
 
 - **extract_isbn** (`0.5.0`): scans EPUB spine windows, PDF page windows
   (via poppler), and TXT files for printed ISBNs and adopts non-conflicting
@@ -31,7 +31,7 @@ Extract ISBN and Find Duplicates require CalibreQuarry 3.101.0 and cquarry
   per-library exemptions, variations reports, opt-in trash for `merge` and
   `delete`, and gated `merge`, `delete`,
   `remove-duplicate-formats`, and `rename` actions.
-- **quality_check** (`0.9.1`): 19 metadata checks (with language-aware
+- **quality_check** (`0.9.2`): 19 metadata checks (with language-aware
   `check_title_sort`), 11 missing-data saved searches, 4 cover modes, 4
   MOBI/AZW EXTH checks, 41 ePub structure/jacket/cover/conversion/style checks,
   saved-regex `search-epub` with recent pattern history, per-library `exclude` lists, and gated `fix` verbs
