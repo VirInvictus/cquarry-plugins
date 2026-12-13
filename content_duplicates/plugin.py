@@ -47,11 +47,15 @@ Usage:
 import argparse
 import hashlib
 import json
+import posixpath
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
+from urllib.parse import unquote
 
 
 MIN_SHINGLES = 200
@@ -129,26 +133,36 @@ def epub_text(path: Path) -> str:
         names = set(z.namelist())
         docs: list[str] = []
         try:
-            container = z.read("META-INF/container.xml").decode("utf-8", "replace")
-            opf_match = re.search(r'full-path="([^"]+)"', container)
-            if opf_match:
-                opf_name = opf_match.group(1)
-                opf = z.read(opf_name).decode("utf-8", "replace")
-                manifest: dict[str, str] = {}
-                for item_tag in re.findall(r"<item\b[^>]*>", opf):
-                    item_id = re.search(r'id="([^"]+)"', item_tag)
-                    href = re.search(r'href="([^"]+)"', item_tag)
-                    if item_id and href:
-                        manifest[item_id.group(1)] = href.group(1)
-                base = opf_name.rpartition("/")[0]
-                for idref in re.findall(r'<itemref\b[^>]*?idref="([^"]+)"', opf):
-                    href = manifest.get(idref)
-                    if not href:
+            container = ET.fromstring(z.read("META-INF/container.xml"))
+            opf_name = next(
+                (
+                    el.get("full-path")
+                    for el in container.iter()
+                    if el.tag.rsplit("}", 1)[-1] == "rootfile" and el.get("full-path")
+                ),
+                None,
+            )
+            if opf_name:
+                opf = ET.fromstring(z.read(opf_name))
+                manifest = {
+                    el.get("id"): el.get("href")
+                    for el in opf.iter()
+                    if el.tag.rsplit("}", 1)[-1] == "item"
+                    and el.get("id")
+                    and el.get("href")
+                }
+                base = posixpath.dirname(opf_name)
+                for el in opf.iter():
+                    if el.tag.rsplit("}", 1)[-1] != "itemref":
                         continue
-                    full = f"{base}/{href}" if base else href
-                    if full in names:
-                        docs.append(full)
-        except KeyError, zipfile.BadZipFile:
+                    href = manifest.get(el.get("idref"))
+                    if href:
+                        full = posixpath.normpath(
+                            posixpath.join(base, unquote(href.split("#", 1)[0]))
+                        )
+                        if full in names:
+                            docs.append(full)
+        except KeyError, ET.ParseError:
             docs = []
         if not docs:
             # Issue #77's sibling: .xml documents valid EPUBs carry as
@@ -193,7 +207,7 @@ def book_text(path: Path, fmt: str) -> str | None:
     if fmt in ("EPUB", "KEPUB"):
         try:
             return epub_text(path)
-        except zipfile.BadZipFile, OSError:
+        except zipfile.BadZipFile, OSError, EOFError, RuntimeError, zlib.error:
             return None
     if fmt == "PDF":
         return pdf_text(path)
@@ -371,6 +385,11 @@ def scan(context, argv: list[str]) -> int:
         )
         return 1 if clusters else 0
 
+    if args.quiet:
+        for cluster in clusters:
+            print(f"{cluster['a']},{cluster['b']}")
+        return int(bool(clusters))
+
     if not clusters:
         print(
             f"No content duplicates among {len(fingerprints)} fingerprinted "
@@ -386,9 +405,6 @@ def scan(context, argv: list[str]) -> int:
     )
     for c in clusters:
         a, b = c["a"], c["b"]
-        if args.quiet:
-            print(f"{a},{b}")
-            continue
         print(
             f"  #{a} {titles.get(a, '?')}  <->  #{b} {titles.get(b, '?')}  "
             f"[{c['class']} d={c['hamming']} j={c['jaccard']} "

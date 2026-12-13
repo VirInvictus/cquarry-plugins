@@ -4,7 +4,7 @@
 
 schema = 1
 name = "extract_isbn"
-version = "0.4.0"
+version = "0.4.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]

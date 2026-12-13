@@ -16,9 +16,11 @@ import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 from urllib.parse import quote, unquote
 
+ARCHIVE_READ_ERRORS = (zipfile.BadZipFile, EOFError, RuntimeError, OSError, zlib.error)
 HTML_OVER_BYTES = 260 * 1024
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".bmp"}
 FONT_EXTS = {".otf", ".ttf"}
@@ -71,14 +73,18 @@ class EpubBook:
         self.opf_root: ET.Element | None = None
         self.spine: list[str] = []
         self.guide: list[tuple[str, str]] = []
-        self.opf_name = self._opf_name()
-        self.opf_text = (
-            self.read_text(self.opf_name)
-            if self.opf_name and self.opf_name in self.names
-            else ""
-        )
-        self._parse_opf()
-        self.drm = _is_drm_encrypted(self.archive)
+        try:
+            self.opf_name = self._opf_name()
+            self.opf_text = (
+                self.read_text(self.opf_name)
+                if self.opf_name and self.opf_name in self.names
+                else ""
+            )
+            self._parse_opf()
+            self.drm = _is_drm_encrypted(self.archive)
+        except BaseException:
+            self.close()
+            raise
 
     def read_bytes(self, name: str) -> bytes:
         cached = self._bytes_cache.get(name)
@@ -415,7 +421,7 @@ def check_corrupt_zip_entry(book: EpubBook) -> bool:
             continue
         try:
             book.read_bytes(name)
-        except zipfile.BadZipFile, RuntimeError, OSError:
+        except ARCHIVE_READ_ERRORS:
             return True
     return False
 
@@ -512,7 +518,7 @@ def check_no_replaceable_cover(book: EpubBook) -> bool:
 
 
 def check_calibre_svg_cover(book: EpubBook) -> bool | None:
-    if book.drm:
+    if book.drm or not book.opf_name:
         return None
     for gtype, href in book.guide:
         if gtype != "cover":

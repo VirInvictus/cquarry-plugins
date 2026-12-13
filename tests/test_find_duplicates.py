@@ -590,6 +590,29 @@ class TestVerbs(PluginTestCase):
         self.assertEqual(code_list, 0)
         self.assertEqual(json.loads(out_list)["bookExemptions"], [[1, 2]])
 
+    def test_scope_errors_and_missing_cross_library_return_usage_error(self):
+        for args, message in (
+            (["search", "--ids", "1", "--search", "id:1"], "not allowed"),
+            (["delete", "--search", "("], "--search"),
+            (
+                ["remove-duplicate-formats", "--ids", "1", "--search", "id:1"],
+                "not allowed",
+            ),
+            (["search", "--against", str(self.tmp / "missing.db")], "--against"),
+        ):
+            with self.subTest(args=args):
+                code, _, err = self.run_verb(args)
+                self.assertEqual(code, 2, err)
+                self.assertIn(message, err)
+
+    def test_failed_exemption_removal_does_not_create_config(self):
+        code, out, err = self.run_verb(
+            ["exempt", "--remove", "999", "--format", "json"]
+        )
+        self.assertEqual(code, 1, err)
+        self.assertFalse(json.loads(out)["removed"])
+        self.assertEqual(list((self.tmp / "plugin-home").rglob("config.json")), [])
+
     def test_search_prefetches_books_without_per_book_get_book(self) -> None:
         self._seed(
             [

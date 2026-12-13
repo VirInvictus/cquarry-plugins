@@ -275,14 +275,17 @@ def _exclusions_map(context) -> dict[str, set[int]]:
 
 def check(context, argv: list[str]) -> int:
     """The battery: run the families, report flagged ids per check."""
+    from cquarry.search import ParseException
+
     parser = argparse.ArgumentParser(prog="quality_check check")
     parser.add_argument(
         "--family",
         default="all",
         choices=("all", "metadata", "missing", "covers", "mobi", "epub"),
     )
-    parser.add_argument("--ids", default=None)
-    parser.add_argument("--search", default=None)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--ids", default=None)
+    scope.add_argument("--search", default=None)
     parser.add_argument("--max-tags", type=int, default=DEFAULT_MAX_TAGS)
     parser.add_argument(
         "--initials-mode", default="A.B.", choices=("A.B.", "A. B.", "A B", "AB")
@@ -310,8 +313,9 @@ def check(context, argv: list[str]) -> int:
     books_by_id = {b["id"]: b for b in db.get_all_books()}
     try:
         targets = _scope(context, args, db, books_by_id=books_by_id)
-    except ValueError as exc:
-        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+    except (ValueError, ParseException) as exc:
+        selector = "--search" if args.search is not None else "--ids"
+        print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
     exclusions_by_check = _exclusions_map(context)
     results: dict[str, list[int]] = defaultdict(list)
@@ -323,8 +327,9 @@ def check(context, argv: list[str]) -> int:
         for key, expr in MISSING_SEARCHES:
             try:
                 found = db.search(expr) & targets
-            except Exception:
-                found = set()
+            except Exception as exc:
+                errors.append(f"{key}: {exc!r}")
+                continue
             if found:
                 excluded = exclusions_by_check.get(key, set())
                 kept = sorted(found - excluded)
@@ -473,7 +478,7 @@ def check(context, argv: list[str]) -> int:
                 continue
             try:
                 book = checks_epub.EpubBook(Path(epub))
-            except zipfile.BadZipFile, KeyError:
+            except (*checks_epub.ARCHIVE_READ_ERRORS, KeyError):
                 if book_id not in exclusions_by_check.get(
                     "check_epub_corrupt_zip", set()
                 ):
@@ -485,8 +490,9 @@ def check(context, argv: list[str]) -> int:
                         continue
                     try:
                         hit = fn(book)
-                    except Exception:
-                        hit = False
+                    except Exception as exc:
+                        errors.append(f"{key} #{book_id}: {exc!r}")
+                        continue
                     if hit is True:
                         results[key].append(book_id)
 
@@ -566,10 +572,13 @@ def _normalize_nfc(value):
 
 def fix(context, argv: list[str]) -> int:
     """The gated fixes (upstream's fix menus, CLI-mapped)."""
+    from cquarry.search import ParseException
+
     parser = argparse.ArgumentParser(prog="quality_check fix")
     parser.add_argument("--key", required=True, choices=FIX_KEYS)
-    parser.add_argument("--ids", default=None)
-    parser.add_argument("--search", default=None)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--ids", default=None)
+    scope.add_argument("--search", default=None)
     parser.add_argument(
         "--initials-mode", default="A.B.", choices=("A.B.", "A. B.", "A B", "AB")
     )
@@ -597,8 +606,9 @@ def fix(context, argv: list[str]) -> int:
             ids = sorted(set(db.search(args.search)))
         else:
             ids = sorted(books_by_id)
-    except ValueError as exc:
-        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+    except (ValueError, ParseException) as exc:
+        selector = "--search" if args.search is not None else "--ids"
+        print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
 
     effective_write = context.can_write and not args.dry_run
@@ -1130,6 +1140,8 @@ def search_epub(context, argv: list[str]) -> int:
     """Upstream's saved-regex content search: scopes, ignore-case,
     all-matches with 25-char context, and the does-not-contain flag (a book
     flags when the expression matched NOTHING)."""
+    from cquarry.search import ParseException
+
     parser = argparse.ArgumentParser(prog="quality_check search-epub")
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument("--pattern", help="regular expression to search for")
@@ -1147,8 +1159,9 @@ def search_epub(context, argv: list[str]) -> int:
         action="store_true",
         help="flag books where the expression matched NOTHING",
     )
-    parser.add_argument("--ids", default=None)
-    parser.add_argument("--search", default=None)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--ids", default=None)
+    scope.add_argument("--search", default=None)
     parser.add_argument("--format", default="text", choices=("text", "json"))
     _add_report_options(parser)
     args, parse_code = _parse_args(parser, argv)
@@ -1169,8 +1182,9 @@ def search_epub(context, argv: list[str]) -> int:
     books_by_id = {b["id"]: b for b in db.get_all_books()}
     try:
         targets = _scope(context, args, db, books_by_id=books_by_id)
-    except ValueError as exc:
-        print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+    except (ValueError, ParseException) as exc:
+        selector = "--search" if args.search is not None else "--ids"
+        print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
     flags = 0 if args.case_sensitive else re.IGNORECASE
     try:
@@ -1205,47 +1219,68 @@ def search_epub(context, argv: list[str]) -> int:
             continue
         try:
             archive = zipfile.ZipFile(epub)
-        except zipfile.BadZipFile:
+        except checks_epub.ARCHIVE_READ_ERRORS as exc:
+            print(f"ERROR: EPUB for #{book_id}: {exc}", file=sys.stderr)
             continue
         with archive:
             matched = False
             stop_book = False
+            unreadable = False
             for name in archive.namelist():
                 if stop_book:
                     break
                 lower = name.lower()
-                text: str | None = None
                 if lower.endswith((".htm", ".html", ".xhtml")):
-                    if scopes & {"html", "plaintext"}:
-                        text = archive.read(name).decode("utf-8", "replace")
-                        if "plaintext" in scopes:
-                            text = re.sub(r"<[^>]+>", "", text)
+                    wanted = scopes & {"html", "plaintext"}
                 elif lower.endswith((".css", ".xpgt")):
-                    if "css" in scopes:
-                        text = archive.read(name).decode("utf-8", "replace")
+                    wanted = scopes & {"css"}
                 elif lower.endswith(".opf"):
-                    if "opf" in scopes:
-                        text = archive.read(name).decode("utf-8", "replace")
+                    wanted = scopes & {"opf"}
                 elif lower.endswith(".ncx"):
-                    if "ncx" in scopes:
-                        text = archive.read(name).decode("utf-8", "replace")
-                if text is not None:
+                    wanted = scopes & {"ncx"}
+                else:
+                    wanted = set()
+                views = []
+                if wanted:
+                    try:
+                        raw = archive.read(name).decode("utf-8", "replace")
+                    except checks_epub.ARCHIVE_READ_ERRORS as exc:
+                        print(
+                            f"ERROR: EPUB for #{book_id}, {name}: {exc}",
+                            file=sys.stderr,
+                        )
+                        unreadable = True
+                    else:
+                        if wanted - {"plaintext"}:
+                            views.append(raw)
+                        if "plaintext" in wanted:
+                            plaintext = re.sub(r"<[^>]+>", "", raw)
+                            if plaintext not in views:
+                                views.append(plaintext)
+                earlier_contexts = set()
+                for text in views:
+                    contexts = set()
                     for m in pattern.finditer(text):
                         matched = True
                         if not args.exclude_matches:
                             ctx = _match_context(text, m)
-                            match_records.append(
-                                {
-                                    "book_id": book_id,
-                                    "context": ctx,
-                                    "member": name,
-                                    "scope": "content",
-                                }
-                            )
-                            lines.append(f"  #{book_id} {name}: {ctx}")
+                            if ctx not in earlier_contexts:
+                                match_records.append(
+                                    {
+                                        "book_id": book_id,
+                                        "context": ctx,
+                                        "member": name,
+                                        "scope": "content",
+                                    }
+                                )
+                                lines.append(f"  #{book_id} {name}: {ctx}")
+                            contexts.add(ctx)
                         if not show_all:
                             stop_book = True
                             break
+                    if stop_book:
+                        break
+                    earlier_contexts.update(contexts)
                 if not stop_book and "zip" in scopes:
                     for m in pattern.finditer(name):
                         matched = True
@@ -1263,7 +1298,7 @@ def search_epub(context, argv: list[str]) -> int:
                         if not show_all:
                             stop_book = True
                             break
-            hit = matched if not args.exclude_matches else not matched
+            hit = matched if not args.exclude_matches else not (matched or unreadable)
             if hit:
                 flagged.append(book_id)
                 lines.append(
