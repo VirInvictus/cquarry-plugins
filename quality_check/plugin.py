@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import shutil
 import sys
@@ -1080,14 +1081,20 @@ def _plan_fix(context, args, ids, db, books_by_id):
                     deferred.append(f"#{book_id} {label} non-NFC (column is read-only)")
                     continue
                 if col["datatype"].lower() == "series":
-                    deferred.append(
-                        f"#{book_id} {label} non-NFC "
-                        "(requires a host series setter that preserves its index)"
+                    index = db.field(book_id, f"{label}_index")
+                    if index is None or not math.isfinite(index):
+                        deferred.append(
+                            f"#{book_id} {label} non-NFC (series index is unavailable)"
+                        )
+                        continue
+                    action = context.plan.plan_set_custom_series(
+                        book_id, col["label"], norm_val, index, quiet=quiet
                     )
-                    continue
-                actions.append(
-                    context.plan.plan_set_column(book_id, label, norm_val, quiet=quiet)
-                )
+                else:
+                    action = context.plan.plan_set_column(
+                        book_id, label, norm_val, quiet=quiet
+                    )
+                actions.append(action)
                 lines.append(f"  #{book_id} {label}: NFC normalized")
 
     return actions, lines, deferred

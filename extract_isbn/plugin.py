@@ -98,9 +98,9 @@ def _spawn(cmd: list[str], timeout: int = 300) -> tuple[int, str, str]:
 
 # ---------------------------------------------------------------- scanner
 
-RE_ISBN = re.compile(
-    r"\s*([0-9\-\." + "\u2013\u00ad\u2015\u2014" + r"\^ ]{9,22}[0-9xX])", re.UNICODE
-)
+ISBN_DASHES = "\u2013\u00ad\u2015\u2014\u2010\u2011\u2012\u2212"
+RE_ISBN = re.compile(r"\s*([0-9\-\." + ISBN_DASHES + r"\^ ]{9,22}[0-9xX])", re.UNICODE)
+ISBN_DASH_TABLE = str.maketrans(dict.fromkeys(ISBN_DASHES, "-"))
 RE_STRIP_STYLE = re.compile("<style[^<]+</style>", re.MULTILINE | re.UNICODE)
 RE_STRIP_MARKUP = re.compile("<[^>]+>", re.UNICODE)
 RE_SAME_DIGIT = re.compile(r"(\d)\1{9,12}$")
@@ -162,23 +162,19 @@ class BookScanner:
     def _evaluate_isbn_match(self, original_text: str) -> None:
         # The regex can get "fooled" by "ISBN-10 1-4020-4136-5": it returns
         # "-10 1-4020-4136-5", so strip the 4-char prefix (upstream's rule).
-        if original_text.startswith("-10 ") or original_text.startswith("-13 "):
+        original_text = original_text.translate(ISBN_DASH_TABLE)
+        if original_text.startswith(("-10 ", "-13 ")):
             original_text = original_text[4:]
         txt = re.sub("[^0-9X]", "", original_text.upper())
         txt_len = len(txt)
         # Repeating digits like 1111111111 are never ISBNs (upstream kept
         # this even after calibre grew its own check).
-        all_same = RE_SAME_DIGIT.match(txt)
-        if all_same is None:
-            if txt_len == 10:
-                if check_isbn(txt):
-                    self.isbns10.append(txt)
-                    return
-            elif txt_len == 13:
-                if txt[:3] in self.valid_isbn13s:
-                    if check_isbn(txt):
-                        self.isbns13.append(txt)
-                        return
+        if txt == "0123456789" or RE_SAME_DIGIT.fullmatch(txt):
+            return
+        if txt_len == 10 and check_isbn(txt):
+            self.isbns10.append(txt)
+        elif txt_len == 13 and txt[:3] in self.valid_isbn13s and check_isbn(txt):
+            self.isbns13.append(txt)
 
 
 def scan_texts(
@@ -423,6 +419,7 @@ def _apply_identifiers(context, rows, *, quiet: bool) -> int:
 
 def scan(context, argv: list[str]) -> int:
     """The scan verb: report found ISBNs; --apply (host flag) writes them."""
+    from cquarry.helpers import isbn_normalize, to_isbn13
     from cquarry.search import ParseException
 
     parser = argparse.ArgumentParser(prog="extract_isbn scan")
@@ -430,6 +427,11 @@ def scan(context, argv: list[str]) -> int:
         "--prefixes",
         default=",".join(DEFAULT_ISBN13_PREFIXES),
         help="comma-separated valid ISBN-13 prefixes (default: 977,978,979)",
+    )
+    parser.add_argument(
+        "--upgrade-isbn10",
+        action="store_true",
+        help="plan an update when the printed ISBN-13 is equivalent to the stored ISBN-10",
     )
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--ids", default=None, help="comma-separated book ids")
@@ -548,63 +550,50 @@ def scan(context, argv: list[str]) -> int:
                             )
                 if found is None:
                     detail = scanned_detail or fallback_detail or "no supported format"
-                    counts["none"] += 1
-                    records.append(
-                        {
-                            "book_id": book_id,
-                            "title": title,
-                            "status": "none",
-                            "stored": stored,
-                            "found": None,
-                            "detail": detail,
-                        }
-                    )
-                    lines.append(f"  #{book_id} {title}: no isbn found ({detail})")
-                elif stored == found:
-                    counts["same"] += 1
-                    records.append(
-                        {
-                            "book_id": book_id,
-                            "title": title,
-                            "status": "same",
-                            "stored": stored,
-                            "found": found,
-                            "detail": detail,
-                        }
-                    )
-                    lines.append(
-                        f"  #{book_id} {title}: same isbn stored ({found}), skipped"
-                    )
-                elif stored is not None:
-                    counts["conflict"] += 1
-                    records.append(
-                        {
-                            "book_id": book_id,
-                            "title": title,
-                            "status": "conflict",
-                            "stored": stored,
-                            "found": found,
-                            "detail": detail,
-                        }
-                    )
-                    lines.append(
-                        f"  #{book_id} {title}: CONFLICT, stored {stored} vs found {found} "
-                        f"({detail}); review, never auto-overwritten"
-                    )
+                    status = "none"
+                    message = f"no isbn found ({detail})"
                 else:
-                    counts["write"] += 1
-                    write_rows.append((book_id, found))
-                    records.append(
-                        {
-                            "book_id": book_id,
-                            "title": title,
-                            "status": "write",
-                            "stored": stored,
-                            "found": found,
-                            "detail": detail,
-                        }
+                    same = stored == found or (
+                        stored is not None
+                        and check_isbn(stored)
+                        and to_isbn13(stored) == to_isbn13(found)
                     )
-                    lines.append(f"  #{book_id} {title}: found {found} ({detail})")
+                    upgrade = (
+                        args.upgrade_isbn10
+                        and same
+                        and len(isbn_normalize(stored)) == 10
+                        and len(found) == 13
+                    )
+                    if upgrade:
+                        status = "write"
+                        detail = f"{detail}; upgrade equivalent stored ISBN-10"
+                        message = f"upgrade isbn {stored} to {found} ({detail})"
+                    elif same:
+                        status = "same"
+                        message = f"same isbn stored ({stored}), skipped"
+                    elif stored is not None:
+                        status = "conflict"
+                        message = (
+                            f"CONFLICT, stored {stored} vs found {found} "
+                            f"({detail}); review, never auto-overwritten"
+                        )
+                    else:
+                        status = "write"
+                        message = f"found {found} ({detail})"
+                    if status == "write":
+                        write_rows.append((book_id, found))
+                counts[status] += 1
+                records.append(
+                    {
+                        "book_id": book_id,
+                        "title": title,
+                        "status": status,
+                        "stored": stored,
+                        "found": found,
+                        "detail": detail,
+                    }
+                )
+                lines.append(f"  #{book_id} {title}: {message}")
             finally:
                 bar.update(1)
 

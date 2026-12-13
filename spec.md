@@ -88,12 +88,15 @@ JSON apply keeps the report on stdout.
 For NFC normalization, `--ids` and `--search` limit built-in tag and series
 renames to the selected books through `PlanGate.plan_rename_entity`.
 Unselected books retain their entity links and series indices. Without a
-selector, normalization applies throughout the library.
+selector, normalization applies throughout the library. Editable custom
+series use `PlanGate.plan_set_custom_series` and retain their exact indices.
 Quality Check, Find Duplicates, and Extract ISBN accept one of `--ids` and
 `--search` per invocation. Quality Check reports failing checks in its
 report and searches HTML and plaintext independently when both are selected.
 A damaged EPUB produces a per-book finding, failure, or skip according to the
-plugin's report contract. Spot Check validates its report and review paths
+plugin's report contract. Extract ISBN compares valid ISBNs in canonical
+ISBN-13 form and upgrades an equivalent stored ISBN-10 only by explicit
+request through the write gate. Spot Check validates its report and review paths
 before opening them.
 Quality Check requires CalibreQuarry 4.1.8 and cquarry 2.0.0 or newer.
 

@@ -142,6 +142,17 @@ class TestScanner(unittest.TestCase):
         isbn = plugin.scan_texts(["ISBN 978\u20130\u201314\u2013044568\u20138"])
         self.assertEqual(isbn, GOOD_13)
 
+    def test_ocr_dashes_are_accepted_and_dummy_isbn_is_ignored(self):
+        for dash in ("\u2010", "\u2011", "\u2012", "\u2212"):
+            with self.subTest(dash=dash):
+                self.assertEqual(
+                    plugin.scan_texts(
+                        [f"ISBN{dash}13 " + "978-0-14-044568-8".replace("-", dash)]
+                    ),
+                    GOOD_13,
+                )
+        self.assertIsNone(plugin.scan_texts(["Example digits: 0123456789"]))
+
     def test_10_form_of_the_13_found(self) -> None:
         isbn = plugin.scan_texts(["ISBN 0-14-044568-4"])
         self.assertEqual(isbn, "0140445684")
@@ -451,6 +462,47 @@ class TestVerbEndToEnd(PluginTestCase):
                 code, _, err = self.run_verb(["scan", *selectors])
                 self.assertEqual(code, 2, err)
                 self.assertIn(message, err)
+
+    def test_equivalent_isbn_is_preserved_unless_an_upgrade_is_requested(self):
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "UPDATE identifiers SET val = '0-14-044568-4' WHERE book = 1 AND type = 'isbn'"
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO identifiers(book, type, val) VALUES(2, 'isbn', '0-14-044568-5')"
+            )
+        path = self.tmp / "printed.epub"
+        _make_epub(path, [f"<p>ISBN {GOOD_13}</p>"])
+        for book_id in (1, 2):
+            self._install_format(book_id, "EPUB", path)
+
+        def stored():
+            with db_connect(self.scratch) as conn:
+                return [
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT val FROM identifiers WHERE type = 'isbn' ORDER BY book"
+                    )
+                ]
+
+        args = ["scan", "--format", "json"]
+        rc, out, err = self.run_verb(args, apply=True)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(
+            [row["status"] for row in json.loads(out)["results"]], ["same", "conflict"]
+        )
+        self.assertEqual(stored(), ["0-14-044568-4", "0-14-044568-5"])
+
+        args.append("--upgrade-isbn10")
+        rc, out, err = self.run_verb(args)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(json.loads(out)["changed_ids"], [1])
+        self.assertEqual(stored(), ["0-14-044568-4", "0-14-044568-5"])
+
+        rc, out, err = self.run_verb(args, apply=True)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(json.loads(out)["applied"], 1)
+        self.assertEqual(stored(), [GOOD_13, "0-14-044568-5"])
 
     def test_conflict_same_and_write_classes(self) -> None:
         # First-hit-stops means one book yields one class, so the three

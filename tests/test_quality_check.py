@@ -1368,15 +1368,24 @@ class TestFixAndSearch(PluginTestCase):
         from cquarry.write import WritableCalibreDB
 
         bid = self._seed_author("Author")
+        other = self._seed_author("Unselected")
         nfc = "Café"
         nfd = unicodedata.normalize("NFD", nfc)
         ensure_custom_column_schema(self.scratch)
         with contextlib.closing(WritableCalibreDB(str(self.scratch))) as db:
             db.create_custom_column("subtitle", "Subtitle", "text")
-            db.create_custom_column("cycle", "Cycle", "series")
+            for label in ("cycle", "zero", "readonly"):
+                db.create_custom_column(label, label.title(), "series")
+                db.set_custom_column(bid, label, nfd)
+            db.set_custom_column(other, "cycle", nfd)
             db.set_custom_column(bid, "#subtitle", nfd)
-            db.set_custom_column(bid, "#cycle", nfd)
             db.set_custom_series_index(bid, "#cycle", 8.25)
+            db.set_custom_series_index(bid, "#zero", 0.0)
+            db.set_custom_series_index(other, "#cycle", 3.5)
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "UPDATE custom_columns SET editable = 0 WHERE label = 'readonly'"
+            )
 
         code, out, err = self.run_verb(
             [
@@ -1394,8 +1403,13 @@ class TestFixAndSearch(PluginTestCase):
         db = self._context(False).db
         self.assertEqual(db.field(bid, "#subtitle"), nfc)
         self.assertEqual(db.field(bid, "#cycle_index"), 8.25)
-        self.assertEqual(db.field(bid, "#cycle"), nfd)
-        self.assertIn("#cycle", " ".join(json.loads(out)["deferred"]))
+        self.assertEqual(db.field(bid, "#cycle"), nfc)
+        self.assertEqual(db.field(bid, "#zero"), nfc)
+        self.assertEqual(db.field(bid, "#zero_index"), 0.0)
+        self.assertEqual(db.field(other, "#cycle"), nfd)
+        self.assertEqual(db.field(other, "#cycle_index"), 3.5)
+        self.assertEqual(db.field(bid, "#readonly"), nfd)
+        self.assertIn("#readonly", " ".join(json.loads(out)["deferred"]))
 
     def test_check_fix_book_paths_dry_run_then_repairs_the_catalogued_file(
         self,

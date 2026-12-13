@@ -53,7 +53,7 @@ Verbs:
   across writable fields, including `title` and text custom columns.
   With `--ids` or `--search`, built-in tag and series renames affect only
   selected books. Without a selector, normalization covers the whole
-  library. Custom series are reported as deferred), and
+  library. Editable custom series retain their indices. Read-only columns are reported as deferred), and
   `check_fix_book_paths` (preview or apply folder and format-name repair
   through WriteGate). MOBI EXTH repair stages a copy and applies it through
   the same gate, which verifies the original and updates the stored size.

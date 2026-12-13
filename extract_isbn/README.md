@@ -22,10 +22,15 @@ per-book report (identical stored / missing stored / none found).
 Choose one selector, `--ids` or `--search`. An unreadable EPUB or text file
 is reported for its book, and the scan continues through the selection.
 
+Equivalent ISBN-10 and ISBN-13 values are reported as the same ISBN. Pass
+`--upgrade-isbn10` to preview replacing an equivalent stored ISBN-10 with
+the ISBN-13 found in the file. Add the host's `--apply` and `--backup-dir`
+to write the upgrade. Conflicting identifiers still require manual review.
+
 ## Status
 
 Implemented (Phase 1, updated in v0.7.0). One verb:
-`cquarry plugin run extract_isbn scan [--ids ID,...] [--search QUERY]
+`cquarry plugin run extract_isbn scan [--ids ID,... | --search QUERY] [--upgrade-isbn10]
 [--prefixes 977,978,979] [--format text|json] [--output PATH | --page]
 [--dry-run]`, dry-run by default
 (the report is the prompt; the changed-ids line is pipe-ready) and `--apply`
