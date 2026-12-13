@@ -31,7 +31,7 @@ class TestLibraryCodes(PluginTestCase):
         ):
             for apply in (False, True):
                 rc, output, err = self.run_verb(
-                    ["scan", "--id", "1", "--all-codes", "--no-cache", "--delay", "0"],
+                    ["scan", "--id", "1", "--write-ddc", "--no-cache", "--delay", "0"],
                     apply=apply,
                     capabilities=("read", "write", "network"),
                 )

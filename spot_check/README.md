@@ -11,3 +11,6 @@ Output files must be outside the library. Use `scan --worklist` for existing BAD
 This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's spot_check.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/spot_check.py).
 The source is MIT-licensed. See [LICENSE.source](LICENSE.source).
+
+Spot Check verifies that catalogued MOBI and AZW3 files exist. It checks
+archive or file contents for EPUB, PDF, and DjVu.

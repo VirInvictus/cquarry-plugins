@@ -129,26 +129,34 @@ def _soundex(name: str, length: int = 4) -> str:
     return (sndx + (length * "0"))[:length]
 
 
+_TITLE_SUBTITLE = re.compile(r"([\(\[\{].*?[\)\]\}]|[/:\\].*$)")
+_TITLE_PATTERNS = [
+    (
+        r"(?i)[({\[](\d{4}|omnibus|anthology|hardcover|paperback|mass\s*market|edition|ed\.)[\])}]",
+        "",
+    ),
+    (r"(?i)[({\[].*?(edition|ed.).*?[\]})]", ""),
+    (r"(\d+),(\d+)", r"\1\2"),
+    (r"(\s-)", " "),
+    (r"'(?!s)", ""),
+    (r'[:,;+!@#$%^&*(){}.`~"\s\[\]/]', " "),
+]
+_TITLE_SUBSTITUTIONS = tuple(
+    (re.compile(pattern, re.IGNORECASE), replacement)
+    for pattern, replacement in _TITLE_PATTERNS
+)
+_AUTHOR_PUNCTUATION = re.compile(r'[,!@#$%^&*(){}`~"\s\[\]/]')
+
+
 def _get_title_tokens(title: str):
     """Fuzzy-title tokens: subtitle dropped, edition parens dropped,
     a/the dropped, lowercase (upstream's patterns verbatim)."""
     if not title:
         return
-    subtitle = re.compile(r"([\(\[\{].*?[\)\]\}]|[/:\\].*$)")
-    if len(subtitle.sub("", title)) > 1:
-        title = subtitle.sub("", title)
-    patterns = [
-        (
-            r"(?i)[({\[](\d{4}|omnibus|anthology|hardcover|paperback|mass\s*market|edition|ed\.)[\])}]",
-            "",
-        ),
-        (r"(?i)[({\[].*?(edition|ed.).*?[\]})]", ""),
-        (r"(\d+),(\d+)", r"\1\2"),
-        (r"(\s-)", " "),
-        (r"'(?!s)", ""),
-        (r'[:,;+!@#$%^&*(){}.`~"\s\[\]/]', " "),
-    ]
-    for pat, repl in [(re.compile(p, re.IGNORECASE), r) for p, r in patterns]:
+    trimmed = _TITLE_SUBTITLE.sub("", title)
+    if len(trimmed) > 1:
+        title = trimmed
+    for pat, repl in _TITLE_SUBSTITUTIONS:
         title = pat.sub(repl, title)
     title = _decode_ascii(title)
     for token in title.split():
@@ -197,10 +205,9 @@ def _get_author_tokens(author: str, strip_initials: bool = False):
     if "," in au:
         # ln, fn form: rotate the surname from the front to the end
         parts = parts[1:] + parts[:1]
-    remove_pat = re.compile(r'[,!@#$%^&*(){}`~"\s\[\]/]')
     min_length = 1 if strip_initials else 0
     for tok in parts:
-        tok = remove_pat.sub("", tok).strip()
+        tok = _AUTHOR_PUNCTUATION.sub("", tok).strip()
         if len(tok) > min_length and tok.lower() not in IGNORE_AUTHOR_WORDS:
             yield tok.lower()
 
@@ -401,6 +408,26 @@ def _book_identifiers(db, book_id, books_by_id=None) -> dict[str, str]:
 
 def _formats_of(context, book_id) -> dict:
     return context.format_paths(book_id)
+
+
+def _bulk_format_paths(db, books):
+    """Resolve candidate formats in one pass over the engine path index."""
+    indexed = defaultdict(dict)
+    for raw_path, book_id in db.format_path_index().items():
+        if book_id in books:
+            path = Path(raw_path)
+            indexed[book_id][path.suffix[1:].upper()] = path
+    # A path shared by two stale catalog rows has only one owner in the
+    # reverse index. Recover the other entry from its catalog row.
+    for book_id, book in books.items():
+        expected = set(book.get("formats") or ())
+        if expected - indexed[book_id].keys():
+            indexed[book_id] = {
+                fmt: Path(detail["path"])
+                for fmt, detail in db.get_formats(book_id).items()
+                if detail.get("path")
+            }
+    return indexed
 
 
 def _sha_of(path: Path) -> str:
@@ -654,8 +681,14 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
         cache = dict(all_caches.get(library_key, {}))
         dirty = False
         sizes: dict = defaultdict(set)
+        scope = {
+            book_id: books_by_id[book_id]
+            for book_id in book_ids
+            if book_id in books_by_id
+        }
+        paths_by_book = _bulk_format_paths(context.db, scope)
         for book_id in book_ids:
-            for fmt, path in _formats_of(context, book_id).items():
+            for fmt, path in paths_by_book.get(book_id, {}).items():
                 try:
                     stat = path.stat()
                 except OSError:
@@ -980,15 +1013,16 @@ def _cross_library(context, args, db, *, targets=None):
         elif args.type == "binary":
             local_sizes: dict[int, list[tuple[int, str, Path]]] = defaultdict(list)
             target_sizes: dict[int, list[tuple[int, str, Path]]] = defaultdict(list)
+            local_paths = _bulk_format_paths(db, local_books)
+            target_paths = _bulk_format_paths(against, target_books)
             for book_id in sorted(local_books):
-                for fmt, path in _formats_of(context, book_id).items():
+                for fmt, path in local_paths[book_id].items():
                     try:
                         local_sizes[path.stat().st_size].append((book_id, fmt, path))
                     except OSError:
                         pass
             for target_id in sorted(target_books):
-                for fmt, detail in against.get_formats(target_id).items():
-                    p = Path(detail["path"])
+                for fmt, p in target_paths[target_id].items():
                     try:
                         target_sizes[p.stat().st_size].append((target_id, fmt, p))
                     except OSError:

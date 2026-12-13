@@ -144,7 +144,7 @@ def _columns(context, raw, *, writable=False):
     return columns
 
 
-def _local_statistics(format_code, path, args, metrics):
+def _local_statistics(jobs, args):
     executable = shutil.which("calibre-debug")
     if executable is None:
         raise OSError("calibre-debug is required to estimate these statistics")
@@ -155,9 +155,7 @@ def _local_statistics(format_code, path, args, metrics):
         request_path.write_text(
             json.dumps(
                 {
-                    "path": str(path),
-                    "format": format_code,
-                    "metrics": metrics,
+                    "jobs": jobs,
                     "algorithm": ALGORITHMS.index(args.algorithm),
                     "chars": args.chars_per_page,
                     "icu": args.icu_words,
@@ -173,7 +171,7 @@ def _local_statistics(format_code, path, args, metrics):
             capture_output=True,
             text=True,
             errors="replace",
-            timeout=600,
+            timeout=600 * len(jobs),
             check=False,
             env={
                 **os.environ,
@@ -186,7 +184,10 @@ def _local_statistics(format_code, path, args, metrics):
             raise ValueError(
                 details[-1] if details else "calibre-debug returned no statistics"
             )
-        return json.loads(result_path.read_text(encoding="utf-8"))
+        results = json.loads(result_path.read_text(encoding="utf-8"))
+        if not isinstance(results, list) or len(results) != len(jobs):
+            raise ValueError("Calibre returned an incomplete statistics batch")
+        return results
 
 
 def _download_pages(context, book, sources):
@@ -282,6 +283,10 @@ def _measure(context, argv, *, download):
     formats_order = tuple(dict.fromkeys([*preferred, *priority, *FORMATS]))
     page_meta = context.db.get_page_metadata() if args.native_pages else {}
     books = {book["id"]: book for book in context.db.get_all_books()}
+    jobs = []
+    measurements = []
+    download_count = download and "pages" in metrics
+    requested_local = [m for m in metrics if not (download_count and m == "pages")]
     for book_id in ids:
         book = books.get(book_id)
         if book is None:
@@ -289,14 +294,8 @@ def _measure(context, argv, *, download):
             continue
         row = {"id": book_id, "title": book["title"]}
         rows.append(row)
-        paths = context.format_paths(book_id)
-        fmt = next(
-            (kind for kind in formats_order if kind in paths and paths[kind].is_file()),
-            None,
-        )
         values = {}
-        local_metrics = metrics
-        if download and "pages" in metrics:
+        if download_count:
             sources = args.source or (
                 list(SOURCES) if args.all_sources else ["goodreads"]
             )
@@ -310,9 +309,21 @@ def _measure(context, argv, *, download):
                 row["error"] = "no page count found in the selected sources"
                 if failures:
                     row["error"] += f" ({', '.join(failures)})"
-            local_metrics = [metric for metric in metrics if metric != "pages"]
 
-        try:
+        job_index = None
+        fmt = None
+        path = None
+        local_metrics = requested_local
+        if local_metrics:
+            paths = context.format_paths(book_id)
+            fmt = next(
+                (
+                    kind
+                    for kind in formats_order
+                    if kind in paths and paths[kind].is_file()
+                ),
+                None,
+            )
             if not download and args.algorithm == "ade" and "pages" in local_metrics:
                 if "EPUB" not in paths or not paths["EPUB"].is_file():
                     row["error"] = "the Adobe Digital Editions page count requires EPUB"
@@ -323,20 +334,46 @@ def _measure(context, argv, *, download):
                     fmt = "EPUB"
             if local_metrics:
                 if not fmt:
-                    raise ValueError("no supported format available")
-                values.update(_local_statistics(fmt, paths[fmt], args, local_metrics))
-                row["format"] = fmt
-            row["metrics"] = values
-            local_format = (fmt or "") if not download else ""
-            format_size = (
-                paths[local_format].stat().st_size
-                if args.native_pages and local_format and values.get("pages")
-                else 0
-            )
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            row["error"] = f"{row['error']}. {exc}" if "error" in row else str(exc)
+                    message = "no supported format available"
+                    row["error"] = (
+                        f"{row['error']}. {message}" if "error" in row else message
+                    )
+                    continue
+                path = paths[fmt]
+                job_index = len(jobs)
+                jobs.append(
+                    {"path": str(path), "format": fmt, "metrics": local_metrics}
+                )
+        measurements.append((row, values, fmt, path, job_index))
+
+    try:
+        statistics = _local_statistics(jobs, args) if jobs else []
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        statistics = [{"error": str(exc)}] * len(jobs)
+
+    for row, values, fmt, path, job_index in measurements:
+        book_id = row["id"]
+        if job_index is not None:
+            result = statistics[job_index]
+            if "error" in result:
+                message = result["error"]
+                row["error"] = (
+                    f"{row['error']}. {message}" if "error" in row else message
+                )
+                continue
+            values.update(result["metrics"])
+            row["format"] = fmt
+        row["metrics"] = values
         if "error" in row:
             continue
+        local_format = (fmt or "") if not download else ""
+        format_size = 0
+        if args.native_pages and local_format and values.get("pages"):
+            try:
+                format_size = path.stat().st_size
+            except OSError as exc:
+                row["error"] = str(exc)
+                continue
 
         for metric, value in values.items():
             is_count = metric in ("pages", "words")

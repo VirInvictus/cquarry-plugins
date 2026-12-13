@@ -1,5 +1,7 @@
 """Host-loaded coverage for the companion curation tools."""
 
+import contextlib
+import io
 import json
 import zipfile
 from subprocess import CompletedProcess
@@ -189,6 +191,26 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)[0]["verdict"], "CONFIRMED")
 
+    def test_isbn_audit_scans_each_extracted_window_once(self):
+        self.put_format(
+            1,
+            "epub",
+            lambda path: write_epub_fixture(path, "Copyright 2026. ISBN 9780140445688"),
+        )
+        plugin = load_plugin("audit_isbns")
+        with (
+            self.make_context(
+                plugin_name="audit_isbns", capabilities=("read",)
+            ) as context,
+            mock.patch.object(plugin, "_scan", wraps=plugin._scan) as scan,
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            code = plugin.scan(context, ["--ids", "1", "--format", "json"])
+        self.assertEqual(code, 0, stdout.getvalue())
+        self.assertEqual(json.loads(stdout.getvalue())[0]["verdict"], "CONFIRMED")
+        scan.assert_called_once()
+
     def test_isbn_audit_distinguishes_claims_from_citations(self):
         classify = load_plugin("audit_isbns").classify
         stored, other, third = "9780140445688", "9780195019193", "9780804429573"
@@ -329,6 +351,15 @@ class TestCurationPlugins(PluginTestCase):
         ledger = self.tmp / "ledger.tsv"
         ledger.write_bytes(b"1\tBAD\tOK\tOK\tnote\t2026-12-13\r\n")
         self.assertEqual(plugin.load_ledger(ledger)[1]["reviewed"], "2026-12-13")
+
+    def test_spot_check_keeps_mobi_file_existence_check(self):
+        plugin = load_plugin("spot_check")
+        for fmt in ("MOBI", "AZW3"):
+            with self.subTest(format=fmt):
+                path = self.tmp / fmt.lower()
+                self.assertEqual(plugin.check_file(fmt, path), [f"FILE_MISSING:{fmt}"])
+                path.write_bytes(b"fixture")
+                self.assertEqual(plugin.check_file(fmt, path), [])
 
     def test_spot_check_writes_reports_and_review_ids(self):
         report = self.tmp / "report.tsv"

@@ -87,12 +87,6 @@ def read_exth(path: Path) -> dict[int, bytes]:
     return out
 
 
-def get_exth_field(path: Path, rec_type: int) -> str | None:
-    records = read_exth(path)
-    value = records.get(rec_type)
-    return value.decode("utf-8", "replace") if value else None
-
-
 def is_bookmobi(path: Path) -> bool:
     """True when ``path`` carries the PalmDB ``BOOKMOBI`` identifier (the only
     MOBI subtype ``update_exth_asin`` supports, matching upstream mobi6.py)."""

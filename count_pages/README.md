@@ -47,3 +47,7 @@ For Flesch Reading Ease, Flesch-Kincaid Grade, or Gunning Fog, point
 `--readability-model` at the upstream Count Pages 1.15.3 ZIP or its English
 model. The adapter verifies the pinned model before loading it. The model
 is supplied by the operator because its redistribution terms are unclear.
+
+Count Pages starts one Calibre worker for the local measurements in a
+selection. Downloads that only fetch page counts do not read local format
+paths. A row error cancels apply for the selection.

@@ -308,7 +308,7 @@ def modify(context, argv):
     parser.add_argument("--margin-left", type=float)
     parser.add_argument("--output-profile")
     parser.add_argument(
-        "--save-original", action=argparse.BooleanOptionalAction, default=True
+        "--save-original", action=argparse.BooleanOptionalAction, default=None
     )
     parser.add_argument("--format", choices=("text", "json"), default="text")
     for operation in OPERATIONS:
@@ -384,10 +384,20 @@ def modify(context, argv):
         return 2
 
     if args.file:
+        if args.save_original is not None:
+            print(
+                "WARNING: --save-original and --no-save-original apply only to catalogued books",
+                file=sys.stderr,
+            )
         return _standalone(context, args, parser, executable, options, conversion)
 
     actions = []
     results = []
+    needs_cover = any(
+        options[name]
+        for name in ("update_metadata", "add_replace_jacket", "insert_replace_cover")
+    )
+    needs_custom = options["update_metadata"] or options["add_replace_jacket"]
     with TemporaryDirectory(prefix="cquarry-modify-epub-") as tmp:
         for book_id in selected:
             book = context.db.get_book(book_id, include_comments=True)
@@ -397,12 +407,17 @@ def modify(context, argv):
             if original is None or not original.is_file():
                 outcome["error"] = "no catalogued EPUB"
                 continue
+            staged = Path(tmp) / str(book_id)
+            retain_stage = False
             try:
-                cover = context.db.get_cover_path(book_id)
-                book["custom"] = _custom_metadata(context.db, book_id)
+                cover_path = context.db.get_cover_path(book_id) if needs_cover else None
+                cover = Path(cover_path) if cover_path else None
+                book["custom"] = (
+                    _custom_metadata(context.db, book_id) if needs_custom else {}
+                )
                 candidate, digest, changed = _prepare(
                     executable,
-                    Path(tmp) / str(book_id),
+                    staged,
                     original,
                     book,
                     cover,
@@ -417,11 +432,15 @@ def modify(context, argv):
                             "EPUB",
                             candidate,
                             expected_digest=digest,
-                            preserve_original=args.save_original,
+                            preserve_original=args.save_original is not False,
                         )
                     )
+                    retain_stage = True
             except _EPUB_ERRORS as exc:
                 outcome["error"] = str(exc)
+            finally:
+                if not retain_stage:
+                    shutil.rmtree(staged, ignore_errors=True)
         aborted = any("error" in row for row in results)
         if args.format == "json":
             payload = {
