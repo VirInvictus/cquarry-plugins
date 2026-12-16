@@ -765,6 +765,23 @@ def _scan(context, argv: list[str]) -> int:
         if queried % 25 == 0:
             save_cache(context, cache_path, cache)
 
+    def reached_failure_limit(*, cache_hint=False):
+        if consecutive_failures < ABORT_AFTER_CONSECUTIVE_FAILURES:
+            return False
+        ending = (
+            " (lookups are cached, so a re-run replays them instantly)."
+            if cache_hint
+            else "."
+        )
+        ui.tqdm.write(
+            ui.error(
+                f"\nSTOPPING: {consecutive_failures} consecutive failures. "
+                "LoC is refusing us; writing what we have, resume later" + ending
+            ),
+            file=sys.stderr,
+        )
+        return True
+
     try:
         rows = targets if quiet else ui.tqdm(targets, desc=ui.info("Fetching codes"))
         for i, t in enumerate(rows, 1):
@@ -797,17 +814,8 @@ def _scan(context, argv: list[str]) -> int:
                                 f"  [{i}/{len(targets)}] ERR  #{t['id']} {t['title'][:44]}"
                             )
                         )
-                    if consecutive_failures >= ABORT_AFTER_CONSECUTIVE_FAILURES:
-                        # Break rather than return: everything found before LoC
-                        # stopped answering is still good and still gets written.
-                        ui.tqdm.write(
-                            ui.error(
-                                f"\nSTOPPING: {consecutive_failures} consecutive failures. "
-                                "LoC is refusing us; writing what we have, resume later "
-                                "(lookups are cached, so a re-run replays them instantly)."
-                            ),
-                            file=sys.stderr,
-                        )
+                    if reached_failure_limit(cache_hint=True):
+                        # Finish with the codes found before LoC stopped answering.
                         aborted = True
                         break
                     continue
@@ -842,15 +850,7 @@ def _scan(context, argv: list[str]) -> int:
                     record_lookup(wkey, wcodes)
                     if wcodes is None:
                         consecutive_failures += 1
-                        if consecutive_failures >= ABORT_AFTER_CONSECUTIVE_FAILURES:
-                            ui.tqdm.write(
-                                ui.error(
-                                    f"\nSTOPPING: {consecutive_failures} "
-                                    "consecutive failures. LoC is refusing "
-                                    "us; writing what we have, resume later."
-                                ),
-                                file=sys.stderr,
-                            )
+                        if reached_failure_limit():
                             aborted = True
                             break
                     else:

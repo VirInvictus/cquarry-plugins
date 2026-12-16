@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.16.3.
+What is done, what is next. Updated as of v0.16.4.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.16.3)
+## Completed phases (v0.1.0 - v0.16.4)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -112,7 +112,17 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 - [x] **Catalogue and format fixes (v0.16.3, 2026-12-15)**: Adopt cquarry
       2.1.5 for six plugins and test the published engine floor in CI (#58).
 
+- [x] **Plugin internals (v0.16.4, 2026-12-15)**: Split Find Duplicates and
+      Quality Check within their plugin directories, and simplify repeated
+      Library Codes and Compress PDF logic (#34).
+
 ## Deferred & next lanes
+
+- [ ] **Shared host helpers**: Consider host-owned validation for report
+      destinations outside the library when the output API is revised.
+      Keep selector behavior aligned with a plugin contract. Consider an
+      engine EPUB helper once callers agree on container, OPF, and spine
+      fallback rules (#34).
 
 - [ ] **Category note normalization**: add a `.calnotes/notes.db` write seam
       for `fix_normalize_notes`.

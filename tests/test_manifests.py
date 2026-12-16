@@ -78,6 +78,8 @@ class TestManifestContract(unittest.TestCase):
                 self.assertRegex(manifest["version"], VERSION_RE)
                 self.assertEqual(manifest["license"], "GPL-3.0-only")
                 self.assertRegex(manifest["entry"], ENTRY_RE)
+                module = manifest["entry"].split(":", 1)[0]
+                self.assertTrue((REPO / plugin_dir / f"{module}.py").is_file())
                 self.assertIsInstance(manifest["description"], str)
                 self.assertTrue(manifest["description"].strip())
 

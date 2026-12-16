@@ -252,6 +252,53 @@ class TestLibraryCodes(PluginTestCase):
                 self.assertEqual(exit_info.exception.code, 2)
                 self.assertIn("outside the library", stderr.getvalue())
 
+    def test_transport_failure_limit_stops_isbn_and_fallback_queries(self):
+        plugin = load_plugin("library_codes")
+        threshold = plugin.ABORT_AFTER_CONSECUTIVE_FAILURES
+        targets = [
+            dict(
+                id=book_id,
+                title=f"Book {book_id}",
+                isbn=str(book_id),
+                authors=["John Smith"],
+                tag="",
+                has_lcc=False,
+                has_ddc=False,
+            )
+            for book_id in range(1, threshold + 2)
+        ]
+        for fallback in (False, True):
+            with self.subTest(fallback=fallback):
+                cache = self.tmp / "responses.json"
+                cache.write_text(json.dumps({row["isbn"]: {} for row in targets}))
+                cache_args = (
+                    ["--cache", str(cache), "--sru-fallback"]
+                    if fallback
+                    else ["--no-cache"]
+                )
+                with (
+                    self.make_context(capabilities=("read", "network")) as context,
+                    offline_network(),
+                    mock.patch.object(plugin, "load_targets", return_value=targets),
+                    mock.patch("time.sleep"),
+                    mock.patch(
+                        "urllib.request.OpenerDirector.open",
+                        side_effect=OSError("offline"),
+                    ) as request,
+                    contextlib.redirect_stdout(io.StringIO()) as out,
+                    contextlib.redirect_stderr(io.StringIO()) as err,
+                ):
+                    rc = plugin.scan(
+                        context,
+                        ["--format", "json", "--delay", "0", *cache_args],
+                    )
+                self.assertEqual(rc, 1, err.getvalue())
+                self.assertTrue(json.loads(out.getvalue())["aborted"])
+                self.assertIn(
+                    f"STOPPING: {threshold} consecutive failures", err.getvalue()
+                )
+                self.assertEqual(request.call_count, threshold * 3)
+
     def test_checkpoint_includes_fallback_queries(self):
         plugin = load_plugin("library_codes")
         targets = [
@@ -350,6 +397,28 @@ class TestCompressPDF(PluginTestCase):
         ):
             self.assertIsNone(plugin.page_count(pdf))
             self.assertIsNone(plugin.pdf_features(pdf)["pages"])
+
+    def test_pdfinfo_supplies_page_count_and_structural_fields(self):
+        plugin = load_plugin("compress_pdf")
+        pdf = self.tmp / "document.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        with (
+            mock.patch(
+                "shutil.which",
+                side_effect=lambda tool: "/mock/pdfinfo" if tool == "pdfinfo" else None,
+            ),
+            mock.patch(
+                "subprocess.check_output",
+                return_value="Pages: 9\nForm: AcroForm\nOptimized: yes\nTagged: no\n",
+            ) as probe,
+        ):
+            self.assertEqual(plugin.page_count(pdf), 9)
+            fields = plugin.pdf_features(pdf)
+        self.assertEqual(
+            (fields["pages"], fields["form"], fields["optimized"], fields["tagged"]),
+            (9, "AcroForm", True, False),
+        )
+        self.assertEqual(probe.call_count, 2)
 
     def test_inspect_finds_uppercase_pdf_extensions(self):
         folder = self.tmp / "documents"

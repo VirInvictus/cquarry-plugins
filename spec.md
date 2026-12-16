@@ -29,7 +29,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `api_version` | The host plugin-API contract the plugin targets (integer). The plugins in this source target 4. |
 | `license` | SPDX expression; `GPL-3.0-only` for every plugin in this repo. |
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
-| `entry` | `module:function` registration hook the host imports and calls. |
+| `entry` | `module:function` registration hook the host imports and calls from the plugin directory. |
 | `description` | One human line. |
 | `[requires]` | Minimum host and engine versions. Plugins that depend on catalogue, cover, or guarded format fixes declare the engine floor described below. |
 | `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. |
@@ -138,7 +138,9 @@ cquarry 1.33.0 or newer. Manage Series and Modify EPUB require cquarry
 A directory containing a `cquarry-plugin.toml` at its root is a plugin. A
 repository holding one such manifest is a single-plugin source; a repository
 holding several (one per plugin directory, this repository's shape) is a
-multi-plugin source. Detection is by discovery; no configuration names which.
+multi-plugin source. Detection is by discovery. A plugin can use relative
+imports within its own directory. The host discovers and verifies each
+plugin directory independently.
 
 ### Attribution
 
