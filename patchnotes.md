@@ -1,5 +1,14 @@
 # Patchnotes
 
+## v0.17.0 (2026-12-15): Align plugin selectors and report flags
+
+- Accept repeatable `--id` and `--ids` wherever plugins select books by ID.
+  Audit ISBNs also accepts `--search` (#56).
+- Save JSON to a file alongside the normal report with `--json FILE`.
+  Duplicate format removal still uses `--output-format json` for stdout.
+  All plugins accept `--quiet`, and Spot Check keeps its TSV and text
+  reports (#56).
+
 ## v0.16.4 (2026-12-15): Split duplicate and Quality Check internals
 
 - Move Find Duplicates matching, scans, and write actions into focused

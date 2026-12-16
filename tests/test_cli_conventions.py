@@ -1,0 +1,162 @@
+"""Shared CLI flags through the host's per-plugin loader."""
+
+import json
+from unittest import mock
+
+from tests._harness import PluginTestCase, build_scratch, db_connect, offline_network
+
+
+class TestCLIConventions(PluginTestCase):
+    def test_mixed_id_aliases_and_json_file_keep_the_quiet_report(self):
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "CREATE TABLE conversion_options (book INTEGER, format TEXT, data BLOB)"
+            )
+            conn.executemany(
+                "INSERT INTO conversion_options VALUES (?, 'PIPE', 'fixture')",
+                [(1,), (2,)],
+            )
+        report = self.tmp / "conversion.json"
+        rc, out, err = self.run_verb(
+            ["scan", "--id", "2", "--ids", "1,2", "--quiet", "--json", str(report)],
+            plugin_name="conversion_overrides",
+            capabilities=("read",),
+        )
+        self.assertEqual((rc, out), (1, "1\n2\n"), err)
+        self.assertEqual(json.loads(report.read_text())["book_count"], 2)
+
+    def test_isbn_audit_search_filters_before_reading_any_book(self):
+        rc, out, err = self.run_verb(
+            ["scan", "--search", "id:1", "--format", "json"],
+            plugin_name="audit_isbns",
+            capabilities=("read",),
+        )
+        self.assertIn(rc, (0, 1), err)
+        self.assertEqual([row["id"] for row in json.loads(out)], [1])
+
+    def test_report_verbs_use_the_same_json_for_file_and_stdout(self):
+        pdf = self.tmp / "fixture.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        report = self.tmp / "report.json"
+        against = build_scratch(self.tmp / "comparison")
+        cases = [
+            ("audit_cover_aspect", ["scan", "--id", "1"]),
+            ("audit_isbns", ["scan", "--id", "1"]),
+            ("audit_truncation", ["scan", "--id", "1"]),
+            ("comments_census", ["scan", "--id", "1"]),
+            ("compress_pdf", ["inspect", str(pdf)]),
+            ("compress_pdf", ["compress", str(self.tmp / "missing.pdf")]),
+            ("content_duplicates", ["scan", "--id", "1"]),
+            ("conversion_overrides", ["scan", "--id", "1"]),
+            ("count_pages", ["estimate", "--search", "id:0"]),
+            ("count_pages", ["download", "--search", "id:0"]),
+            ("count_pages", ["totals", "--id", "1", "--ids", "2"]),
+            ("extract_isbn", ["scan", "--id", "1"]),
+            ("find_duplicates", ["search", "--id", "1", "--ids", "2"]),
+            ("find_duplicates", ["search", "--id", "1", "--against", str(against)]),
+            ("find_duplicates", ["exempt", "--list"]),
+            ("find_duplicates", ["merge", "--keeper", "1", "--id", "2"]),
+            (
+                "find_duplicates",
+                ["remove-duplicate-formats", "--id", "1", "--format", "EPUB"],
+            ),
+            ("find_duplicates", ["delete", "--id", "2"]),
+            ("find_duplicates", ["variations"]),
+            (
+                "find_duplicates",
+                ["rename", "--kind", "authors", "--from", "A", "--to", "B"],
+            ),
+            ("library_codes", ["scan", "--search", "id:0"]),
+            (
+                "manage_series",
+                ["renumber", "--id", "1", "--ids", "2", "--series", "Example"],
+            ),
+            (
+                "modify_epub",
+                ["modify", "--search", "id:0", "--remove-calibre-bookmarks"],
+            ),
+            ("quality_check", ["check", "--id", "1", "--family", "metadata"]),
+            ("quality_check", ["fix", "--id", "1", "--key", "fix_author_sort"]),
+            ("quality_check", ["search-epub", "--history"]),
+            ("quality_check", ["exclude", "--list"]),
+        ]
+        with offline_network(), mock.patch("shutil.which", return_value=None):
+            for plugin, argv in cases:
+                with self.subTest(plugin=plugin, verb=argv[0]):
+                    report.unlink(missing_ok=True)
+                    flag = (
+                        "--output-format"
+                        if argv[0] == "remove-duplicate-formats"
+                        else "--format"
+                    )
+                    out_code, stdout, err = self.run_verb(
+                        [*argv, "--quiet", flag, "json"], plugin_name=plugin
+                    )
+                    self.assertTrue(stdout.strip(), err)
+                    file_code, text, err = self.run_verb(
+                        [*argv, "--quiet", "--json", str(report)], plugin_name=plugin
+                    )
+                    self.assertEqual(file_code, out_code, text + err)
+                    self.assertTrue(report.is_file(), text + err)
+                    expected = json.loads(stdout)
+                    found = json.loads(report.read_text())
+                    if plugin == "find_duplicates" and argv[0] == "search":
+                        self.assertTrue(expected.pop("timestamp"))
+                        self.assertTrue(found.pop("timestamp"))
+                    self.assertEqual(found, expected)
+
+    def test_report_guard_refuses_a_link_in_the_library_before_apply(self):
+        marker = self.tmp / "report.json"
+        marker.write_text("prior report")
+        link = self.scratch.parent / "report.json"
+        link.symlink_to(marker)
+        rc, out, err = self.run_verb(
+            ["delete", "--id", "1", "--json", str(link)],
+            plugin_name="find_duplicates",
+            apply=True,
+        )
+        self.assertEqual((rc, out), (2, ""), err)
+        self.assertIn("inside the library", err)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(marker.read_text(), "prior report")
+        with db_connect(self.scratch) as conn:
+            self.assertIsNotNone(
+                conn.execute("SELECT id FROM books WHERE id = 1").fetchone()
+            )
+        self.assertEqual(list(self.backup_dir.iterdir()), [])
+
+    def test_spot_check_quiet_keeps_summary_and_reports(self):
+        report, bundle = self.tmp / "spot.tsv", self.tmp / "spot.txt"
+        rc, out, err = self.run_verb(
+            [
+                "scan",
+                "--n",
+                "0",
+                "--report",
+                str(report),
+                "--bundle",
+                str(bundle),
+                "--quiet",
+            ],
+            plugin_name="spot_check",
+            capabilities=("read",),
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("Sampling", out)
+        self.assertIn("flagged: 0/0", out)
+        self.assertTrue(report.is_file())
+        self.assertTrue(bundle.is_file())
+
+    def test_pdf_report_cannot_overwrite_its_input(self):
+        source = self.tmp / "fixture.pdf"
+        original = b"%PDF-1.4"
+        source.write_bytes(original)
+        for verb in ("inspect", "compress"):
+            with self.subTest(verb=verb):
+                rc, out, err = self.run_verb(
+                    [verb, str(source), "--json", str(source)],
+                    plugin_name="compress_pdf",
+                )
+                self.assertEqual((rc, out), (2, ""), err)
+                self.assertIn("different paths", err)
+                self.assertEqual(source.read_bytes(), original)

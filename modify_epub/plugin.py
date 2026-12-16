@@ -208,12 +208,28 @@ def _custom_metadata(db, book_id):
 def _ids(context, args):
     if args.ids is not None:
         try:
-            return sorted({int(part) for part in args.ids.split(",")})
+            return sorted(
+                {int(part) for token in args.ids for part in token.split(",")}
+            )
         except ValueError as exc:
             raise ValueError("--ids needs comma-separated integers") from exc
     if args.search is None or not args.search.strip():
         raise ValueError("select books with --ids or a nonblank --search")
     return sorted(context.db.search(args.search))
+
+
+def _json_report(context, args, payload, *, ensure_ascii=True):
+    if args.json:
+        try:
+            with context.open_output(args.json) as (stream, _):
+                json.dump(payload, stream, ensure_ascii=ensure_ascii)
+                stream.write("\n")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+    if args.format == "json":
+        print(json.dumps(payload, ensure_ascii=ensure_ascii))
+    return 0
 
 
 def _standalone(context, args, parser, executable, options, conversion):
@@ -245,17 +261,14 @@ def _standalone(context, args, parser, executable, options, conversion):
                 options,
                 conversion,
             )
-            if args.format == "json":
-                print(
-                    json.dumps(
-                        {
-                            "path": str(original),
-                            "output": str(destination),
-                            "changed": changed,
-                        }
-                    )
-                )
-            else:
+            report_code = _json_report(
+                context,
+                args,
+                {"path": str(original), "output": str(destination), "changed": changed},
+            )
+            if report_code:
+                return report_code
+            if args.format != "json":
                 print(f"{original}: {'changed' if changed else 'unchanged'}")
             if context.dry_run or not changed:
                 return 0
@@ -286,7 +299,9 @@ def modify(context, argv):
         prog="cquarry plugin run modify_epub modify", allow_abbrev=False
     )
     selection = parser.add_mutually_exclusive_group(required=True)
-    selection.add_argument("--ids")
+    selection.add_argument(
+        "--ids", "--id", action="append", help="comma-separated book IDs (repeatable)"
+    )
     selection.add_argument("--search")
     selection.add_argument(
         "--file", type=Path, help="standalone EPUB outside the library"
@@ -311,6 +326,10 @@ def modify(context, argv):
         "--save-original", action=argparse.BooleanOptionalAction, default=None
     )
     parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
+    )
+    parser.add_argument("--quiet", action="store_true", help="suppress detailed output")
     for operation in OPERATIONS:
         parser.add_argument(
             "--" + operation.replace("_", "-"),
@@ -326,6 +345,26 @@ def modify(context, argv):
             )
             return 2
     try:
+        if args.json:
+            path = args.json.expanduser()
+            resolved = path.resolve()
+            library = context.library_dir.resolve()
+            if resolved.is_relative_to(library) or (
+                path.parent.resolve() / path.name
+            ).is_relative_to(library):
+                raise ValueError("report destination is inside the library")
+            protected = (
+                args.file,
+                args.output,
+                args.cover,
+                args.preset,
+                args.save_preset,
+                args.extra_css,
+            )
+            if resolved in {item.expanduser().resolve() for item in protected if item}:
+                raise ValueError(
+                    "the JSON report needs a separate path from inputs and other outputs"
+                )
         if args.file is None and (args.output or args.cover):
             parser.error("--output and --cover require a standalone --file")
         selected = _ids(context, args) if args.file is None else []
@@ -442,25 +481,19 @@ def modify(context, argv):
                 if not retain_stage:
                     shutil.rmtree(staged, ignore_errors=True)
         aborted = any("error" in row for row in results)
-        if args.format == "json":
-            payload = {
-                "books": results,
-                "planned_actions": 0 if aborted else len(actions),
-            }
-            if aborted:
-                payload["aborted"] = True
-            print(
-                json.dumps(
-                    payload,
-                    ensure_ascii=False,
-                )
-            )
-        else:
+        payload = {"books": results, "planned_actions": 0 if aborted else len(actions)}
+        if aborted:
+            payload["aborted"] = True
+        report_code = _json_report(context, args, payload, ensure_ascii=False)
+        if report_code:
+            return report_code
+        if args.format != "json":
             for row in results:
-                detail = row.get("error") or (
-                    "changed" if row["changed"] else "unchanged"
-                )
-                print(f"#{row['id']}: {detail}")
+                if "error" in row or not args.quiet:
+                    detail = row.get("error") or (
+                        "changed" if row["changed"] else "unchanged"
+                    )
+                    print(f"#{row['id']}: {detail}")
             if aborted:
                 print("Batch cancelled because one or more EPUBs failed.")
             else:
@@ -478,7 +511,7 @@ def modify(context, argv):
                     context.db_path,
                     actions,
                     backup_dir=context.backup_dir,
-                    quiet=args.format == "json",
+                    quiet=args.quiet or args.format == "json",
                 )
     return 0
 

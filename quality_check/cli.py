@@ -3,16 +3,69 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from pathlib import Path
 
 
-def _parse_args(parser: argparse.ArgumentParser, argv: list[str]):
-    """Strict argparse wrapper: exits 2 on bad flags/typos, 0 on --help."""
+def _parse_args(context, parser: argparse.ArgumentParser, argv: list[str]):
+    """Parse shared report options and reject invalid destinations up front."""
+    parser.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
+    )
+    parser.add_argument(
+        "--quiet", action="store_true", help="suppress progress and detailed output"
+    )
     try:
-        return parser.parse_args(argv), None
+        args = parser.parse_args(argv)
     except SystemExit as exc:
         code = int(exc.code) if isinstance(exc.code, int) else 2
         return None, code
+    if getattr(args, "ids", None) is not None:
+        args.ids = ",".join(args.ids)
+    if args.json:
+        try:
+            path = args.json.expanduser()
+            resolved = path.resolve()
+            library = context.library_dir.resolve()
+            if resolved.is_relative_to(library) or (
+                path.parent.resolve() / path.name
+            ).is_relative_to(library):
+                raise ValueError("report destination is inside the library")
+            if resolved.is_dir() or any(
+                parent.exists() and not parent.is_dir() for parent in path.parents
+            ):
+                raise ValueError("--json needs a report file path")
+            output = getattr(args, "output", None)
+            if output and Path(output).expanduser().resolve() == resolved:
+                raise ValueError("--json and --output need different paths")
+        except (ValueError, OSError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return None, 2
+    return args, None
+
+
+def _write_json_file(context, args, report: str) -> int:
+    if not args.json:
+        return 0
+    try:
+        with context.open_output(args.json) as (stream, _):
+            print(report, file=stream)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _emit_json(context, args, payload, *, sort_keys=True) -> int:
+    stdout = args.format == "json"
+    if not args.json and not stdout:
+        return 0
+    report = json.dumps(payload, indent=1, sort_keys=sort_keys)
+    code = _write_json_file(context, args, report)
+    if not code and stdout:
+        print(report)
+    return code
 
 
 def _add_report_options(parser):

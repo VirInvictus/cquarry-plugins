@@ -25,7 +25,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 |---|---|
 | `schema` | Manifest schema version; the host refuses values it does not know, fail-closed. |
 | `name` | Plugin name; must equal the directory name. Unique across a source. |
-| `version` | The plugin's own SemVer, independent of this repository's VERSION. |
+| `version` | The plugin's own SemVer, independent of this repository's VERSION. It tracks changes to the plugin's payload and CLI. |
 | `api_version` | The host plugin-API contract the plugin targets (integer). The plugins in this source target 4. |
 | `license` | SPDX expression; `GPL-3.0-only` for every plugin in this repo. |
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
@@ -65,7 +65,13 @@ the host key. The binary hash cache and the ten newest distinct EPUB search
 patterns live in the per-plugin cache directory.
 
 Report files use the host's guarded output API. The pager is opt-in for text
-written to stdout. Interactive progress stays out of JSON reports.
+written to stdout. Interactive progress stays out of JSON reports. A verb
+with JSON output can also save the same report with `--json FILE` outside
+the library. Its normal output format and exit status still apply when the
+report is saved successfully. Find Duplicates `remove-duplicate-formats`
+selects stdout JSON with `--output-format json` and uses `--format` for the
+ebook format filter. Spot Check uses TSV and text files. Quiet mode suppresses
+progress or detail while retaining results and errors.
 Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
 requires the host's usual apply and backup rails. Duplicate merges copy
 formats and register them only after WriteGate has checked that Calibre is
@@ -96,8 +102,10 @@ renames to the selected books through `PlanGate.plan_rename_entity`.
 Unselected books retain their entity links and series indices. Without a
 selector, normalization applies throughout the library. Editable custom
 series use `PlanGate.plan_set_custom_series` and retain their exact indices.
-Quality Check, Find Duplicates, and Extract ISBN accept one of `--ids` and
-`--search` per invocation. Quality Check reports failing checks in its
+Book ID selectors accept repeatable `--id` and `--ids` spellings and
+comma-separated IDs. Where a verb offers `--search`, searching and selecting
+by ID are mutually exclusive. Audit ISBNs applies the selected search scope
+before tag filtering and sampling. Quality Check reports failing checks in its
 report and searches HTML and plaintext independently when both are selected.
 A damaged EPUB produces a per-book finding, failure, or skip according to the
 plugin's report contract. Extract ISBN compares valid ISBNs in canonical

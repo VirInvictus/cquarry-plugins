@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import math
 import shutil
 import sys
@@ -14,7 +13,7 @@ from pathlib import Path
 
 from . import checks_db, mobi_exth
 from .checks_db import MOBI_FORMATS
-from .cli import _parse_args, _parse_ids
+from .cli import _emit_json, _parse_args, _parse_ids
 
 FIX_KEYS = (
     "fix_swap_author_names",
@@ -104,14 +103,14 @@ def fix(context, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="quality_check fix")
     parser.add_argument("--key", required=True, choices=FIX_KEYS)
     scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--ids", default=None)
+    scope.add_argument("--ids", "--id", action="append", default=None)
     scope.add_argument("--search", default=None)
     parser.add_argument(
         "--initials-mode", default="A.B.", choices=("A.B.", "A. B.", "A B", "AB")
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--format", default="text", choices=("text", "json"))
-    args, parse_code = _parse_args(parser, argv)
+    args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
 
@@ -147,79 +146,79 @@ def fix(context, argv: list[str]) -> int:
     actions, lines, deferred = _plan_fix(context, args, ids, db, books_by_id)
 
     if not effective_write:
+        if _emit_json(
+            context,
+            args,
+            {
+                "action_count": len(actions),
+                "actions": [label for label, _act in actions],
+                "applied": False,
+                "deferred": deferred,
+                "dry_run": True,
+                "exit_code": 0,
+                "key": args.key,
+                "plan_lines": lines,
+            },
+        ):
+            return 2
         if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "action_count": len(actions),
-                        "actions": [label for label, _act in actions],
-                        "applied": False,
-                        "deferred": deferred,
-                        "dry_run": True,
-                        "exit_code": 0,
-                        "key": args.key,
-                        "plan_lines": lines,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
             return 0
         print("DRY RUN: fix plan (--apply executes)")
-        for line in lines:
-            print(line)
+        if not args.quiet:
+            for line in lines:
+                print(line)
         for note in deferred:
             print(f"  DEFERRED: {note}")
         print(f"plan: {len(actions)} action(s)")
         return 0
 
     if args.format == "text":
-        for line in lines:
-            print(line)
+        if not args.quiet:
+            for line in lines:
+                print(line)
         for note in deferred:
             print(f"  DEFERRED: {note}")
     if not actions:
-        if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "action_count": 0,
-                        "actions": [],
-                        "applied": False,
-                        "deferred": deferred,
-                        "dry_run": False,
-                        "exit_code": 0,
-                        "key": args.key,
-                        "plan_lines": lines,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        else:
+        if _emit_json(
+            context,
+            args,
+            {
+                "action_count": 0,
+                "actions": [],
+                "applied": False,
+                "deferred": deferred,
+                "dry_run": False,
+                "exit_code": 0,
+                "key": args.key,
+                "plan_lines": lines,
+            },
+        ):
+            return 2
+        if args.format != "json":
             print("nothing to apply")
         return 0
 
-    code = _apply_actions(context, actions, json_mode=(args.format == "json"))
-    if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "action_count": len(actions),
-                    "actions": [label for label, _act in actions],
-                    "applied": code == 0,
-                    "deferred": deferred,
-                    "dry_run": False,
-                    "exit_code": code,
-                    "key": args.key,
-                    "plan_lines": lines,
-                },
-                indent=1,
-                sort_keys=True,
-            )
-        )
-    elif code == 0:
-        print(f"applied {len(actions)} fix action(s)")
+    code = _apply_actions(
+        context, actions, json_mode=args.quiet or args.format == "json"
+    )
+    if _emit_json(
+        context,
+        args,
+        {
+            "action_count": len(actions),
+            "actions": [label for label, _act in actions],
+            "applied": code == 0,
+            "deferred": deferred,
+            "dry_run": False,
+            "exit_code": code,
+            "key": args.key,
+            "plan_lines": lines,
+        },
+    ):
+        return 2
+    if args.format != "json":
+        if code == 0:
+            print(f"applied {len(actions)} fix action(s)")
     return code
 
 
@@ -281,58 +280,57 @@ def _run_fix_mobi_asin(
             lines.append(f"  #{book_id}: no MOBI/AZW/AZW3 format on disk, skipped")
 
     if not effective_write:
+        if _emit_json(
+            context,
+            args,
+            {
+                "action_count": len(updates),
+                "actions": [
+                    f"update EXTH ASIN={asin} (EBOK) on book {bid} {fmt}"
+                    for bid, fmt, _path, asin in updates
+                ],
+                "applied": False,
+                "deferred": [],
+                "dry_run": True,
+                "exit_code": 0,
+                "key": args.key,
+                "plan_lines": lines,
+            },
+        ):
+            return 2
         if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "action_count": len(updates),
-                        "actions": [
-                            f"update EXTH ASIN={asin} (EBOK) on book {bid} {fmt}"
-                            for bid, fmt, _path, asin in updates
-                        ],
-                        "applied": False,
-                        "deferred": [],
-                        "dry_run": True,
-                        "exit_code": 0,
-                        "key": args.key,
-                        "plan_lines": lines,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
             return 0
         print("DRY RUN: fix plan (--apply executes)")
-        for line in lines:
-            print(line)
+        if not args.quiet:
+            for line in lines:
+                print(line)
         print(f"plan: {len(updates)} MOBI EXTH update(s)")
         return 0
 
     if not updates:
-        if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "action_count": 0,
-                        "actions": [],
-                        "applied": False,
-                        "deferred": [],
-                        "dry_run": False,
-                        "exit_code": 0,
-                        "key": args.key,
-                        "plan_lines": lines,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        else:
-            for line in lines:
-                print(line)
+        if _emit_json(
+            context,
+            args,
+            {
+                "action_count": 0,
+                "actions": [],
+                "applied": False,
+                "deferred": [],
+                "dry_run": False,
+                "exit_code": 0,
+                "key": args.key,
+                "plan_lines": lines,
+            },
+        ):
+            return 2
+        if args.format != "json":
+            if not args.quiet:
+                for line in lines:
+                    print(line)
             print("nothing to apply")
         return 0
 
-    quiet = args.format == "json"
+    quiet = args.quiet or args.format == "json"
     actions = []
     with tempfile.TemporaryDirectory(prefix="quality-check-mobi-") as scratch:
         for index, (book_id, fmt, path, asin) in enumerate(updates):
@@ -348,26 +346,26 @@ def _run_fix_mobi_asin(
             )
         code = _apply_actions(context, actions, json_mode=quiet)
 
+    if _emit_json(
+        context,
+        args,
+        {
+            "action_count": len(actions),
+            "actions": [label for label, _act in actions],
+            "applied": code == 0,
+            "deferred": [],
+            "dry_run": False,
+            "exit_code": code,
+            "key": args.key,
+            "plan_lines": lines,
+        },
+    ):
+        return 2
     if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "action_count": len(actions),
-                    "actions": [label for label, _act in actions],
-                    "applied": code == 0,
-                    "deferred": [],
-                    "dry_run": False,
-                    "exit_code": code,
-                    "key": args.key,
-                    "plan_lines": lines,
-                },
-                indent=1,
-                sort_keys=True,
-            )
-        )
         return code
-    for line in lines:
-        print(line)
+    if not args.quiet:
+        for line in lines:
+            print(line)
     if code == 0:
         print(f"applied {len(actions)} MOBI EXTH update(s)")
     return code
@@ -380,7 +378,7 @@ def _plan_fix(context, args, ids, db, books_by_id):
     lines = []
     deferred: list[str] = []
     key = args.key
-    quiet = args.format == "json"
+    quiet = args.quiet or args.format == "json"
     rename_scope = ids if args.ids is not None or args.search is not None else None
     if key == "fix_author_initials":
         key = "fix_reformat_initials"

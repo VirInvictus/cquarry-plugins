@@ -57,7 +57,14 @@ from .actions import delete_books, merge, remove_duplicate_formats, rename
 from .algorithms import DEFAULT_IDENTIFIER_TYPE, KEEPER_CRITERIA
 from .algorithms import BinaryCompareAlgorithm as BinaryCompareAlgorithm
 from .algorithms import ExemptionMap as ExemptionMap
-from .cli import _emit_search_report, _parse_args, _parse_ids, _targets
+from .cli import (
+    _emit_json,
+    _emit_search_report,
+    _parse_args,
+    _parse_ids,
+    _targets,
+    _write_json_file,
+)
 from .matching import DEFAULT_AUTHOR_SOUNDEX as DEFAULT_AUTHOR_SOUNDEX
 from .matching import fuzzy_authors_match as fuzzy_authors_match
 from .matching import fuzzy_title_match as fuzzy_title_match
@@ -88,7 +95,7 @@ def search(context, argv: list[str]) -> int:
     CLI twin of upstream's marked-book highlighting)."""
     from cquarry.search import ParseException
 
-    args, parse_code = _parse_search_args(argv)
+    args, parse_code = _parse_search_args(context, argv)
     if parse_code is not None:
         return parse_code
     db = context.db
@@ -127,7 +134,7 @@ def search(context, argv: list[str]) -> int:
         include_languages=args.include_languages,
         sort_by_title=args.sort != "count",
         books_by_id=books_by_id,
-        quiet=args.format == "json",
+        quiet=args.quiet or args.format == "json",
     )
 
     suggested = {}
@@ -138,7 +145,7 @@ def search(context, argv: list[str]) -> int:
         }
         suggested = {str(gid): ids[0] for gid, ids in books_for_group.items()}
 
-    if args.format == "json":
+    if args.format == "json" or args.json:
         get_uuid = getattr(db, "get_library_uuid", None)
         payload = {
             "books_for_group": {str(g): ids for g, ids in books_for_group.items()},
@@ -151,9 +158,11 @@ def search(context, argv: list[str]) -> int:
         }
         if args.prefer:
             payload["suggested_keeper"] = suggested
-        return _emit_search_report(
-            context, args, json.dumps(payload, indent=1, sort_keys=True)
-        )
+        report = json.dumps(payload, indent=1, sort_keys=True)
+        if _write_json_file(context, args, report):
+            return 2
+        if args.format == "json":
+            return _emit_search_report(context, args, report)
     lines = [
         f"search: {args.type}"
         + (
@@ -165,25 +174,30 @@ def search(context, argv: list[str]) -> int:
         + f"{len(lib_cfg.get('bookExemptions', []))} book set(s), "
         + f"{len(lib_cfg.get('authorExemptions', []))} author set(s)"
     ]
-    for gid, ids in books_for_group.items():
-        lines.append(f"group {gid} ({len(ids)} book(s)):")
-        for book_id in ids:
-            suffix = " [suggested keeper]" if suggested.get(str(gid)) == book_id else ""
-            lines.append(f"  {_describe_book(context, book_id, books_by_id)}{suffix}")
-    entangled = sorted(b for b, g in groups_for_book.items() if len(g) > 1)
-    if entangled:
-        lines.append(
-            "entangled: "
-            + ", ".join(
-                f"#{b} in {len(groups_for_book[b])} group(s)" for b in entangled
+    if not args.quiet:
+        for gid, ids in books_for_group.items():
+            lines.append(f"group {gid} ({len(ids)} book(s)):")
+            for book_id in ids:
+                suffix = (
+                    " [suggested keeper]" if suggested.get(str(gid)) == book_id else ""
+                )
+                lines.append(
+                    f"  {_describe_book(context, book_id, books_by_id)}{suffix}"
+                )
+        entangled = sorted(b for b, g in groups_for_book.items() if len(g) > 1)
+        if entangled:
+            lines.append(
+                "entangled: "
+                + ", ".join(
+                    f"#{b} in {len(groups_for_book[b])} group(s)" for b in entangled
+                )
             )
-        )
     covered = len({b for ids in books_for_group.values() for b in ids})
     lines.append(f"summary: {len(books_for_group)} group(s) covering {covered} book(s)")
     return _emit_search_report(context, args, "\n".join(lines))
 
 
-def _parse_search_args(argv):
+def _parse_search_args(context, argv):
     parser = argparse.ArgumentParser(prog="find_duplicates search")
     parser.add_argument(
         "--type",
@@ -199,7 +213,7 @@ def _parse_search_args(argv):
     parser.add_argument("--soundex-author", type=int, default=DEFAULT_AUTHOR_SOUNDEX)
     parser.add_argument("--include-languages", action="store_true")
     scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--ids", default=None)
+    scope.add_argument("--ids", "--id", action="append", default=None)
     scope.add_argument("--search", default=None)
     parser.add_argument("--sort", default="title", choices=("title", "count"))
     parser.add_argument(
@@ -216,7 +230,7 @@ def _parse_search_args(argv):
     destination.add_argument(
         "--page", action="store_true", help="page the interactive text report"
     )
-    args, code = _parse_args(parser, argv)
+    args, code = _parse_args(context, parser, argv)
     if code is not None:
         return None, code
     if args.page and args.format != "text":
@@ -275,7 +289,7 @@ def exempt(context, argv: list[str]) -> int:
     )
     parser.add_argument("--clear", action="store_true")
     parser.add_argument("--format", default="text", choices=("text", "json"))
-    args, parse_code = _parse_args(parser, argv)
+    args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
     config, lib = _library_config(context)
@@ -285,17 +299,21 @@ def exempt(context, argv: list[str]) -> int:
         and args.remove is None
         and not args.clear
     ):
+        if _emit_json(
+            context,
+            args,
+            {
+                "action": "list",
+                "bookExemptions": lib["bookExemptions"],
+                "authorExemptions": lib["authorExemptions"],
+            },
+        ):
+            return 2
         if args.format == "json":
+            return 0
+        if args.quiet:
             print(
-                json.dumps(
-                    {
-                        "action": "list",
-                        "bookExemptions": lib["bookExemptions"],
-                        "authorExemptions": lib["authorExemptions"],
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
+                f"{len(lib['bookExemptions'])} book set(s), {len(lib['authorExemptions'])} author set(s)"
             )
             return 0
         print("book exempt set(s):")
@@ -309,9 +327,11 @@ def exempt(context, argv: list[str]) -> int:
         lib["bookExemptions"] = []
         lib["authorExemptions"] = []
         context.save_config(config)
-        if args.format == "json":
-            print(json.dumps({"action": "clear", "cleared": True}, indent=1))
-        else:
+        if _emit_json(
+            context, args, {"action": "clear", "cleared": True}, sort_keys=False
+        ):
+            return 2
+        if args.format != "json":
             print("exemptions cleared for this library")
         return 0
     if args.remove is not None:
@@ -331,20 +351,18 @@ def exempt(context, argv: list[str]) -> int:
                 break
         if removed:
             context.save_config(config)
-        if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "action": "remove",
-                        "bucket": removed_from,
-                        "index": args.remove,
-                        "removed": removed,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        else:
+        if _emit_json(
+            context,
+            args,
+            {
+                "action": "remove",
+                "bucket": removed_from,
+                "index": args.remove,
+                "removed": removed,
+            },
+        ):
+            return 2
+        if args.format != "json":
             print(
                 f"exempt set [{args.remove}] removed"
                 if removed
@@ -375,15 +393,9 @@ def exempt(context, argv: list[str]) -> int:
     else:
         return 0
     context.save_config(config)
-    if args.format == "json":
-        print(
-            json.dumps(
-                {"action": "add", "bucket": bucket, "entry": entry},
-                indent=1,
-                sort_keys=True,
-            )
-        )
-    else:
+    if _emit_json(context, args, {"action": "add", "bucket": bucket, "entry": entry}):
+        return 2
+    if args.format != "json":
         print(f"exempt set recorded ({len(entry)} member(s))")
     return 0
 
@@ -409,7 +421,7 @@ def variations(context, argv: list[str]) -> int:
         "--match", default="similar", choices=("similar", "soundex", "fuzzy")
     )
     parser.add_argument("--format", default="text", choices=("text", "json"))
-    args, parse_code = _parse_args(parser, argv)
+    args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
     db = context.db
@@ -419,25 +431,25 @@ def variations(context, argv: list[str]) -> int:
         clusters[matching._variation_hash(name, args.item, args.match)].add(name)
     algorithms._shrink(clusters)
 
+    if _emit_json(
+        context,
+        args,
+        {
+            "item": args.item,
+            "match": args.match,
+            "clusters": [sorted(c) for c in clusters.values()],
+        },
+    ):
+        return 2
     if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "item": args.item,
-                    "match": args.match,
-                    "clusters": [sorted(c) for c in clusters.values()],
-                },
-                indent=1,
-                sort_keys=True,
-            )
-        )
         return 0
     if not clusters:
         print(f"no {args.item} variations under {args.match}")
         return 0
     print(f"variations: {args.item} under {args.match}")
-    for i, (_key, cluster) in enumerate(sorted(clusters.items()), 1):
-        print(f"  cluster {i}: {' | '.join(sorted(cluster))}")
+    if not args.quiet:
+        for i, (_key, cluster) in enumerate(sorted(clusters.items()), 1):
+            print(f"  cluster {i}: {' | '.join(sorted(cluster))}")
     print(f"summary: {len(clusters)} cluster(s) over {len(names)} name(s)")
     return 0
 

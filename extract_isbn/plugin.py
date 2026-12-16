@@ -434,13 +434,21 @@ def scan(context, argv: list[str]) -> int:
         help="plan an update when the printed ISBN-13 is equivalent to the stored ISBN-10",
     )
     scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--ids", default=None, help="comma-separated book ids")
+    scope.add_argument(
+        "--ids", "--id", action="append", help="comma-separated book IDs (repeatable)"
+    )
     scope.add_argument("--search", default=None, help="Calibre search expression")
     parser.add_argument(
         "--format",
         default="text",
         choices=("text", "json"),
         help="output format (default: text)",
+    )
+    parser.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
+    )
+    parser.add_argument(
+        "--quiet", action="store_true", help="suppress progress and per-book detail"
     )
     destination = parser.add_mutually_exclusive_group()
     destination.add_argument(
@@ -462,6 +470,25 @@ def scan(context, argv: list[str]) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
+    try:
+        if args.json:
+            path = args.json.expanduser()
+            library = context.library_dir.resolve()
+            if any(
+                target.is_relative_to(library)
+                for target in (path.resolve(), path.parent.resolve() / path.name)
+            ):
+                raise ValueError("report destination is inside the library")
+        if (
+            args.json
+            and args.output
+            and args.json.expanduser().resolve()
+            == Path(args.output).expanduser().resolve()
+        ):
+            raise ValueError("--output and --json need different destinations")
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     if args.page and args.format != "text":
         print(
             "ERROR: --page is only supported for text output on stdout",
@@ -472,7 +499,7 @@ def scan(context, argv: list[str]) -> int:
     ids: set[int] | None = None
     if args.ids is not None:
         try:
-            ids = set(_parse_ids(args.ids))
+            ids = set(_parse_ids(",".join(args.ids)))
         except ValueError as exc:
             print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
             return 2
@@ -496,7 +523,9 @@ def scan(context, argv: list[str]) -> int:
     lines: list[str] = [f"scan: {len(targets)} book(s) in scope"]
     sorted_targets = sorted(targets)
     with context.progress(
-        len(sorted_targets), "extract_isbn: scanning", quiet=(args.format == "json")
+        len(sorted_targets),
+        "extract_isbn: scanning",
+        quiet=args.quiet or args.format == "json",
     ) as bar:
         for book_id in sorted_targets:
             try:
@@ -518,7 +547,8 @@ def scan(context, argv: list[str]) -> int:
                             "detail": "no formats on the book",
                         }
                     )
-                    lines.append(f"  #{book_id} {title}: no formats on the book")
+                    if not args.quiet:
+                        lines.append(f"  #{book_id} {title}: no formats on the book")
                     continue
                 found: str | None = None
                 detail = ""
@@ -593,7 +623,8 @@ def scan(context, argv: list[str]) -> int:
                         "detail": detail,
                     }
                 )
-                lines.append(f"  #{book_id} {title}: {message}")
+                if not args.quiet:
+                    lines.append(f"  #{book_id} {title}: {message}")
             finally:
                 bar.update(1)
 
@@ -612,7 +643,15 @@ def scan(context, argv: list[str]) -> int:
     applied = 0
     applying = False
     try:
-        with context.open_output(args.output) as (stream, resolved):
+        json_output = (
+            context.open_output(args.json)
+            if args.json
+            else contextlib.nullcontext((None, None))
+        )
+        with (
+            context.open_output(args.output) as (stream, resolved),
+            json_output as (json_stream, _),
+        ):
             if resolved is not None and Path(resolved).is_dir():
                 raise ValueError(f"output path is a directory: {resolved}")
             if not json_mode and not args.page:
@@ -622,12 +661,12 @@ def scan(context, argv: list[str]) -> int:
                 code = _apply_identifiers(
                     context,
                     write_rows,
-                    quiet=json_mode or args.page or bool(args.output),
+                    quiet=args.quiet or json_mode or args.page or bool(args.output),
                 )
                 applying = False
                 if code == 0:
                     applied = len(write_rows)
-            if json_mode:
+            if json_mode or json_stream is not None:
                 payload = {
                     "applied": applied,
                     "changed_ids": [bid for bid, _ in write_rows],
@@ -637,15 +676,19 @@ def scan(context, argv: list[str]) -> int:
                     "results": records,
                     "scope": len(targets),
                 }
-                print(json.dumps(payload, indent=1, sort_keys=True), file=stream)
-            elif args.page:
+                report = json.dumps(payload, indent=1, sort_keys=True)
+                if json_stream is not None:
+                    print(report, file=json_stream)
+                if json_mode:
+                    print(report, file=stream)
+            if args.page:
                 if applied:
                     lines.append(f"applied {applied} identifier write(s)")
                 context.page("extract_isbn scan", "\n".join(lines))
-            elif applied:
+            elif applied and not json_mode:
                 print(f"applied {applied} identifier write(s)", file=stream)
     except (ValueError, OSError) as exc:
-        if applying or not args.output:
+        if applying or not (args.output or args.json):
             raise
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

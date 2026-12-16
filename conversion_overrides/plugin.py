@@ -18,7 +18,7 @@ Usage:
 import argparse
 import json
 import sys
-
+from pathlib import Path
 
 try:
     from vir_tui import core as ui
@@ -43,11 +43,30 @@ def scan(context, argv: list[str]) -> int:
     from cquarry.search import ParseException
 
     scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--ids", help="comma-separated book IDs")
+    scope.add_argument(
+        "--ids", "--id", action="append", help="comma-separated book IDs"
+    )
     scope.add_argument("--search", help="Calibre search expression")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--quiet", action="store_true", help="print only the book ids")
+    parser.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
+    )
     args = parser.parse_args(argv)
+    if args.ids is not None:
+        args.ids = ",".join(args.ids)
+    if args.json:
+        try:
+            path = args.json.expanduser()
+            library = context.library_dir.resolve()
+            if any(
+                target.is_relative_to(library)
+                for target in (path.resolve(), path.parent.resolve() / path.name)
+            ):
+                raise ValueError("report destination is inside the library")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
 
     db = context.db
     try:
@@ -69,15 +88,24 @@ def scan(context, argv: list[str]) -> int:
         if selected is None or row["book"] in selected
     ]
     book_ids = sorted({row["book"] for row in profiles})
-    if args.format == "json":
+    if args.format == "json" or args.json:
         overrides = [
             {key: row[key] for key in ("book", "format", "data_size")}
             for row in profiles
         ]
-        print(
-            json.dumps({"book_count": len(book_ids), "overrides": overrides}, indent=2)
+        report = json.dumps(
+            {"book_count": len(book_ids), "overrides": overrides}, indent=2
         )
-        return int(bool(profiles))
+        if args.json:
+            try:
+                with context.open_output(args.json) as (stream, _):
+                    print(report, file=stream)
+            except (OSError, ValueError) as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                return 2
+        if args.format == "json":
+            print(report)
+            return int(bool(profiles))
 
     if not profiles:
         if not args.quiet:

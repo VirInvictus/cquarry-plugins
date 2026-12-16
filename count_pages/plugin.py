@@ -101,9 +101,17 @@ def _parser(verb):
         prog=f"cquarry plugin run count_pages {verb}", allow_abbrev=False
     )
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--ids", help="comma-separated book IDs")
+    selection.add_argument(
+        "--ids", "--id", action="append", help="comma-separated book IDs (repeatable)"
+    )
     selection.add_argument("--search", help="Calibre search expression")
     parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
+    )
+    parser.add_argument(
+        "--quiet", action="store_true", help="suppress progress and per-book detail"
+    )
     parser.add_argument("--column", action="append", default=[], metavar="METRIC=LABEL")
     parser.add_argument("--native-pages", action="store_true")
     return parser
@@ -112,7 +120,7 @@ def _parser(verb):
 def _selection(context, args):
     if args.ids is not None:
         try:
-            ids = {int(item.strip()) for item in args.ids.split(",")}
+            ids = {int(item.strip()) for token in args.ids for item in token.split(",")}
         except ValueError as exc:
             raise ValueError("--ids needs a comma-separated list of integers") from exc
     elif args.search is not None:
@@ -217,17 +225,30 @@ def _download_pages(context, book, sources):
     return None, None, failures
 
 
-def _report(args, rows, count):
+def _report(context, args, rows, count):
+    payload = {"books": rows, "planned_actions": count}
+    if args.json:
+        try:
+            with context.open_output(args.json) as (stream, _):
+                json.dump(payload, stream, ensure_ascii=False)
+                stream.write("\n")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
     if args.format == "json":
-        print(json.dumps({"books": rows, "planned_actions": count}, ensure_ascii=False))
+        print(json.dumps(payload, ensure_ascii=False))
     else:
         for row in rows:
-            print(
-                f"#{row['id']} {row.get('title', '')}: {row.get('error') or row.get('metrics', '')}"
-            )
+            if not args.quiet:
+                print(
+                    f"#{row['id']} {row.get('title', '')}: {row.get('error') or row.get('metrics', '')}"
+                )
+            elif "error" in row:
+                print(f"ERROR: #{row['id']} {row['error']}", file=sys.stderr)
             for error in row.get("source_errors", ()):
                 print(f"WARNING: #{row['id']} {error}", file=sys.stderr)
         print(f"{len(rows)} book(s), {count} planned write(s)")
+    return 0
 
 
 def _measure(context, argv, *, download):
@@ -258,6 +279,19 @@ def _measure(context, argv, *, download):
     if not context.dry_run and (args.ids is None and args.search is None):
         parser.error("apply requires an explicit --ids or --search selection")
     try:
+        if args.json:
+            path = args.json.expanduser()
+            library = context.library_dir.resolve()
+            if any(
+                target.is_relative_to(library)
+                for target in (path.resolve(), path.parent.resolve() / path.name)
+            ):
+                raise ValueError("report destination is inside the library")
+            if (
+                args.readability_model
+                and path.resolve() == args.readability_model.expanduser().resolve()
+            ):
+                raise ValueError("--json and --readability-model need different paths")
         columns = _columns(context, args.column, writable=True)
         ids = _selection(context, args)
         if set(metrics) & {"ease", "grade", "fog"}:
@@ -413,7 +447,9 @@ def _measure(context, argv, *, download):
                     )
 
     failed = any("error" in row for row in rows)
-    _report(args, rows, 0 if failed else len(actions))
+    report_code = _report(context, args, rows, 0 if failed else len(actions))
+    if report_code:
+        return report_code
     if failed:
         return 1
     if actions and not context.dry_run:
@@ -427,7 +463,7 @@ def _measure(context, argv, *, download):
                 context.db_path,
                 actions,
                 backup_dir=context.backup_dir,
-                quiet=args.format == "json",
+                quiet=args.quiet or args.format == "json",
             )
         if rc:
             return rc
@@ -445,9 +481,17 @@ def download(context, argv):
 def totals(context, argv):
     args = _parser("totals").parse_args(argv)
     try:
+        if args.json:
+            path = args.json.expanduser()
+            library = context.library_dir.resolve()
+            if any(
+                target.is_relative_to(library)
+                for target in (path.resolve(), path.parent.resolve() / path.name)
+            ):
+                raise ValueError("report destination is inside the library")
         columns = _columns(context, args.column)
         ids = _selection(context, args)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     page_meta = context.db.get_page_metadata() if args.native_pages else {}
@@ -478,6 +522,14 @@ def totals(context, argv):
             "min": min(values, default=None),
             "max": max(values, default=None),
         }
+    if args.json:
+        try:
+            with context.open_output(args.json) as (stream, _):
+                json.dump(result, stream, indent=2)
+                stream.write("\n")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
     if args.format == "json":
         print(json.dumps(result, indent=2))
     else:

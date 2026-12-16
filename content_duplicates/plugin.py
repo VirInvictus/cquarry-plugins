@@ -57,7 +57,6 @@ import zlib
 from pathlib import Path
 from urllib.parse import unquote
 
-
 MIN_SHINGLES = 200
 DEFAULT_THRESHOLD = 6
 _OMNIBUS_CONTAINMENT = 0.80
@@ -260,7 +259,12 @@ def scan(context, argv: list[str]) -> int:
         help="fingerprint only the books matching a Calibre search expression",
     )
     scope.add_argument(
-        "--ids", default=None, metavar="ID[,ID...]", help="fingerprint only these ids"
+        "--ids",
+        "--id",
+        action="append",
+        default=None,
+        metavar="ID[,ID...]",
+        help="fingerprint only these ids",
     )
     parser.add_argument(
         "--threshold",
@@ -273,7 +277,24 @@ def scan(context, argv: list[str]) -> int:
     parser.add_argument(
         "--format", choices=("text", "json"), default="text", dest="fmt"
     )
+    parser.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
+    )
     args = parser.parse_args(argv)
+    if args.ids is not None:
+        args.ids = ",".join(args.ids)
+    if args.json:
+        try:
+            path = args.json.expanduser()
+            library = context.library_dir.resolve()
+            if any(
+                target.is_relative_to(library)
+                for target in (path.resolve(), path.parent.resolve() / path.name)
+            ):
+                raise ValueError("report destination is inside the library")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
 
     id_filter: set[int] | None = None
     if args.ids:
@@ -372,18 +393,25 @@ def scan(context, argv: list[str]) -> int:
             }
         )
 
-    if args.fmt == "json":
-        print(
-            json.dumps(
-                {
-                    "clusters": clusters,
-                    "scanned": len(fingerprints),
-                    "skipped": skipped,
-                },
-                indent=2,
-            )
+    if args.fmt == "json" or args.json:
+        report = json.dumps(
+            {
+                "clusters": clusters,
+                "scanned": len(fingerprints),
+                "skipped": skipped,
+            },
+            indent=2,
         )
-        return 1 if clusters else 0
+        if args.json:
+            try:
+                with context.open_output(args.json) as (stream, _):
+                    print(report, file=stream)
+            except (OSError, ValueError) as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                return 2
+        if args.fmt == "json":
+            print(report)
+            return 1 if clusters else 0
 
     if args.quiet:
         for cluster in clusters:
