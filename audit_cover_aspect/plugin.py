@@ -33,7 +33,7 @@ import argparse
 import json
 import math
 import sys
-
+from pathlib import Path
 
 LOW_BAND = 0.55
 HIGH_BAND = 0.80
@@ -53,7 +53,12 @@ def scan(context, argv: list[str]) -> int:
         help="check only the books matching a Calibre search expression",
     )
     scope.add_argument(
-        "--ids", default=None, metavar="ID[,ID...]", help="check only these ids"
+        "--ids",
+        "--id",
+        action="append",
+        default=None,
+        metavar="ID[,ID...]",
+        help="check only these ids",
     )
     parser.add_argument(
         "--low",
@@ -71,7 +76,24 @@ def scan(context, argv: list[str]) -> int:
     parser.add_argument(
         "--format", choices=("text", "json"), default="text", dest="fmt"
     )
+    parser.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
+    )
     args = parser.parse_args(argv)
+    if args.ids is not None:
+        args.ids = ",".join(args.ids)
+    if args.json:
+        try:
+            path = args.json.expanduser()
+            library = context.library_dir.resolve()
+            if any(
+                target.is_relative_to(library)
+                for target in (path.resolve(), path.parent.resolve() / path.name)
+            ):
+                raise ValueError("report destination is inside the library")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
     if not (
         math.isfinite(args.low)
         and math.isfinite(args.high)
@@ -149,13 +171,20 @@ def scan(context, argv: list[str]) -> int:
             }
         )
 
-    if args.fmt == "json":
-        print(
-            json.dumps(
-                {"findings": findings, "checked": checked, "skipped": skipped}, indent=2
-            )
+    if args.fmt == "json" or args.json:
+        report = json.dumps(
+            {"findings": findings, "checked": checked, "skipped": skipped}, indent=2
         )
-        return 1 if findings else 0
+        if args.json:
+            try:
+                with context.open_output(args.json) as (stream, _):
+                    print(report, file=stream)
+            except (OSError, ValueError) as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                return 2
+        if args.fmt == "json":
+            print(report)
+            return 1 if findings else 0
 
     if args.quiet:
         for book_id in sorted({row["book"] for row in findings}):

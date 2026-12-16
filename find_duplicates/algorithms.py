@@ -11,7 +11,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .cli import _emit_search_report, _targets
+from .cli import _emit_search_report, _targets, _write_json_file
 from .matching import (
     AUTHOR_FNS,
     TITLE_FNS,
@@ -732,7 +732,7 @@ def _cross_library(context, args, db, *, targets=None):
     finally:
         against.close()
 
-    if args.format == "json":
+    if args.format == "json" or args.json:
         payload = {
             "type": args.type,
             "local_library_path": str(Path(context.db_path).resolve()),
@@ -741,8 +741,12 @@ def _cross_library(context, args, db, *, targets=None):
             "matches": matches,
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
-        return _emit_search_report(
-            context, args, json.dumps(payload, indent=1, sort_keys=True)
-        )
+        report = json.dumps(payload, indent=1, sort_keys=True)
+        if _write_json_file(context, args, report):
+            return 2
+        if args.format == "json":
+            return _emit_search_report(context, args, report)
+    if args.quiet:
+        lines = lines[:1]
     lines.append(f"summary: {len(matches)} cross-library match(es)")
     return _emit_search_report(context, args, "\n".join(lines))

@@ -46,23 +46,20 @@ or the ids do not reconcile, and writes nothing.
 """
 
 import argparse
-import sys
-from pathlib import Path
-
 import html
 import posixpath
 import random
 import re
 import shutil
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from pathlib import Path
 from urllib.parse import unquote
 
-
 from vir_tui import core as ui
-
 
 # Sequences that appear when UTF-8 is decoded as latin-1/cp1252 somewhere upstream.
 # "Ã" or "Â" followed by anything in the latin-1 supplement punctuation/accent band
@@ -628,8 +625,12 @@ def _scan(context, argv: list[str]) -> int:
     ap.add_argument(
         "--worklist", action="store_true", help="print BAD verdicts from the ledger"
     )
+    ap.add_argument(
+        "--quiet", action="store_true", help="suppress the banner and sampling status"
+    )
     args = ap.parse_args(argv)
-    ui.print_header("Random spot check")
+    if not args.quiet:
+        ui.print_header("Random spot check")
 
     ledger_path = Path(args.ledger).expanduser()
     if args.worklist:
@@ -669,11 +670,12 @@ def _scan(context, argv: list[str]) -> int:
     n = min(args.n, len(pool))
     rng = random.Random(args.seed)
     sample = sorted(rng.sample(pool, n))
-    print(
-        f"Sampling {n} of {len(pool)} books"
-        + (f" ({already} already reviewed, skipped)" if already else "")
-        + (f" (seed {args.seed})" if args.seed is not None else "")
-    )
+    if not args.quiet:
+        print(
+            f"Sampling {n} of {len(pool)} books"
+            + (f" ({already} already reviewed, skipped)" if already else "")
+            + (f" (seed {args.seed})" if args.seed is not None else "")
+        )
 
     hard_failures = 0
     flagged = 0

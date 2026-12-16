@@ -238,7 +238,7 @@ def inspect_path(target: Path, min_size_mb: int, *, machine: bool = False):
     """Inspect a single PDF or every PDF in a directory tree above the size threshold."""
     if target.is_file():
         features = inspect_one(target, brief=machine)
-        return [{"path": str(target), **features}] if machine else None
+        return [{"path": str(target), **features}]
     min_bytes = min_size_mb * (1 << 20)
     pdfs: list[tuple[int, Path]] = []
     candidates = list(target.rglob("*.pdf", case_sensitive=False))
@@ -263,9 +263,11 @@ def inspect_path(target: Path, min_size_mb: int, *, machine: bool = False):
         f"{ui.BOLD}Inspecting {len(pdfs)} PDF(s) over {min_size_mb} MB under {target}{ui.RESET}\n"
     )
     summary: dict[str, list[tuple[Path, dict]]] = {}
+    files = []
     for _, p in ui.tqdm(pdfs, desc=ui.info("Inspecting PDFs")):
         f = inspect_one(p, brief=False)
         summary.setdefault(f["verdict"], []).append((p, f))
+        files.append({"path": str(p), **f})
 
     ui.tqdm.write(f"{ui.BOLD}=== Summary by verdict ==={ui.RESET}")
     total_save_ebook = 0
@@ -308,6 +310,20 @@ def inspect_path(target: Path, min_size_mb: int, *, machine: bool = False):
                 f"Estimated savings if /printer on the 'printer' bucket: ~{fmt_size(total_save_printer)}"
             )
 
+    return files
+
+
+def _check_json_path(context, report, *protected):
+    if report is None:
+        return
+    path = report.expanduser()
+    library = context.library_dir.resolve()
+    targets = (path.resolve(), path.parent.resolve() / path.name)
+    if any(target.is_relative_to(library) for target in targets):
+        raise ValueError("report destination is inside the library")
+    if targets[0] in protected:
+        raise ValueError("the report and the PDF input and export need different paths")
+
 
 def inspect(context, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
@@ -316,15 +332,36 @@ def inspect(context, argv: list[str]) -> int:
     parser.add_argument("path", type=Path, nargs="?", default=context.library_dir)
     parser.add_argument("--min-size-mb", type=int, default=50)
     parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
+    )
+    parser.add_argument("--quiet", action="store_true", help="suppress detailed output")
     args = parser.parse_args(argv)
     target = args.path.expanduser().resolve()
     if not target.exists() or args.min_size_mb < 0:
         parser.error(
             "inspection needs an existing path and a nonnegative size threshold"
         )
-    files = inspect_path(target, args.min_size_mb, machine=args.format == "json")
+    try:
+        _check_json_path(context, args.json, target)
+        files = inspect_path(
+            target, args.min_size_mb, machine=args.quiet or args.format == "json"
+        )
+        report = json.dumps({"files": files}, indent=2)
+        if args.json:
+            if args.json.expanduser().resolve() in {
+                Path(item["path"]).resolve() for item in files
+            }:
+                raise ValueError("the JSON report path names a PDF being inspected")
+            with context.open_output(args.json) as (stream, _):
+                print(report, file=stream)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     if args.format == "json":
-        print(json.dumps({"files": files}, indent=2))
+        print(report)
+    elif args.quiet:
+        print(f"{len(files)} PDF(s) inspected")
     return 0
 
 
@@ -348,21 +385,45 @@ def compress(context, argv: list[str]) -> int:
         "--out-dir", type=Path, help="export a compressed copy outside the library"
     )
     parser.add_argument("--format", choices=("text", "json"), default="text")
-    args = parser.parse_args(argv)
-    result = {"path": str(args.path.expanduser().resolve()), "status": "error"}
-    machine = args.format == "json"
-    output = (
-        contextlib.redirect_stdout(sys.stderr) if machine else contextlib.nullcontext()
+    parser.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
     )
-    with output:
-        try:
-            code = _compress(context, args, result)
-        except OSError as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            result["error"] = str(exc)
-            code = 1
+    parser.add_argument("--quiet", action="store_true", help="suppress detailed output")
+    args = parser.parse_args(argv)
+    original = args.path.expanduser().resolve()
+    export = (
+        (args.out_dir.expanduser().resolve() / original.name) if args.out_dir else None
+    )
+    result = {"path": str(original), "status": "error"}
+    machine = args.format == "json"
+    try:
+        _check_json_path(context, args.json, original, export)
+        report_output = (
+            context.open_output(args.json)
+            if args.json
+            else contextlib.nullcontext((None, None))
+        )
+        with report_output as (stream, _):
+            output = (
+                contextlib.redirect_stdout(sys.stderr)
+                if machine
+                else contextlib.nullcontext()
+            )
+            with output:
+                try:
+                    code = _compress(context, args, result)
+                except OSError as exc:
+                    print(f"ERROR: {exc}", file=sys.stderr)
+                    result["error"] = str(exc)
+                    code = 1
+            report = json.dumps(result, indent=2)
+            if stream is not None:
+                print(report, file=stream)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     if machine:
-        print(json.dumps(result, indent=2))
+        print(report)
     return code
 
 
@@ -427,7 +488,7 @@ def _compress(context, args, report) -> int:
                 str(original),
             ],
             check=False,
-            stdout=subprocess.PIPE if args.format == "json" else None,
+            stdout=subprocess.PIPE if args.quiet or args.format == "json" else None,
         )
         if result.returncode or not updated.is_file():
             print("ERROR: Ghostscript failed to produce a PDF.", file=sys.stderr)
@@ -452,7 +513,8 @@ def _compress(context, args, report) -> int:
             print("No size reduction. Original preserved.")
             return 1
 
-        print(f"{original.name}: {fmt_size(original_size)} → {fmt_size(size)}")
+        if not args.quiet:
+            print(f"{original.name}: {fmt_size(original_size)} → {fmt_size(size)}")
         if context.dry_run:
             report["status"] = "preview"
             if export is not None:
@@ -469,10 +531,15 @@ def _compress(context, args, report) -> int:
             book_id, "PDF", updated, expected_digest=digest, preserve_original=True
         )
         code = context.write.apply(
-            context.db_path, [action], backup_dir=context.backup_dir
+            context.db_path,
+            [action],
+            backup_dir=context.backup_dir,
+            quiet=args.quiet,
         )
         if code == 0:
             report.update(status="applied", book_id=book_id)
+            if args.quiet and args.format != "json":
+                print(f"Compressed {original.name}")
         return code
 
 

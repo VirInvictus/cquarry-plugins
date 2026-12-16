@@ -11,7 +11,14 @@ import zipfile
 from pathlib import Path
 
 from . import checks_epub
-from .cli import _add_report_options, _emit_report, _parse_args, _progress_books, _scope
+from .cli import (
+    _add_report_options,
+    _emit_report,
+    _parse_args,
+    _progress_books,
+    _scope,
+    _write_json_file,
+)
 
 SEARCH_HISTORY_LIMIT = 10
 SEARCH_EPUB_SCOPES = frozenset({"html", "plaintext", "css", "opf", "ncx", "zip"})
@@ -84,11 +91,11 @@ def search_epub(context, argv: list[str]) -> int:
         help="flag books where the expression matched NOTHING",
     )
     scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--ids", default=None)
+    scope.add_argument("--ids", "--id", action="append", default=None)
     scope.add_argument("--search", default=None)
     parser.add_argument("--format", default="text", choices=("text", "json"))
     _add_report_options(parser)
-    args, parse_code = _parse_args(parser, argv)
+    args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
     if args.page and args.format != "text":
@@ -96,11 +103,11 @@ def search_epub(context, argv: list[str]) -> int:
         return 2
     if args.history:
         history = _search_history(context)
-        report = (
-            json.dumps({"history": history}, indent=1)
-            if args.format == "json"
-            else "\n".join(history) or "(no search history)"
-        )
+        report = json.dumps({"history": history}, indent=1)
+        if _write_json_file(context, args, report):
+            return 2
+        if args.format == "text":
+            report = "\n".join(history) or "(no search history)"
         return _emit_report(context, args, report, title="quality_check search history")
     db = context.db
     books_by_id = {b["id"]: b for b in db.get_all_books()}
@@ -130,7 +137,10 @@ def search_epub(context, argv: list[str]) -> int:
     match_records: list[dict] = []
     lines: list[str] = []
     for book_id in _progress_books(
-        context, sorted(targets), "Searching EPUBs", quiet=args.format == "json"
+        context,
+        sorted(targets),
+        "Searching EPUBs",
+        quiet=args.quiet or args.format == "json",
     ):
         book_row = books_by_id.get(book_id)
         if book_row is not None and "EPUB" not in {
@@ -228,7 +238,7 @@ def search_epub(context, argv: list[str]) -> int:
                 lines.append(
                     f"  #{book_id}: flagged ({'matched' if matched else 'no match'})"
                 )
-    if args.format == "json":
+    if args.format == "json" or args.json:
         report = json.dumps(
             {
                 "exclude_matches": args.exclude_matches,
@@ -240,7 +250,11 @@ def search_epub(context, argv: list[str]) -> int:
             indent=1,
             sort_keys=True,
         )
-    else:
+        if _write_json_file(context, args, report):
+            return 2
+    if args.format == "text":
+        if args.quiet:
+            lines = []
         lines.insert(
             0,
             f"search-epub: {args.pattern!r} scopes {sorted(scopes)}; "

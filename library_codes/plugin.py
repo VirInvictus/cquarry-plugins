@@ -619,6 +619,9 @@ def _scan(context, argv: list[str]) -> int:
         "--no-cache", action="store_true", help="ignore and do not update the cache"
     )
     ap.add_argument("--quiet", action="store_true", help="suppress per-book lines")
+    ap.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
+    )
     args = ap.parse_args(argv)
     if args.timeout < 1 or not math.isfinite(args.delay) or args.delay < 0:
         ap.error(
@@ -627,6 +630,28 @@ def _scan(context, argv: list[str]) -> int:
     if any(n is not None and n < 1 for n in (args.sample, args.limit)):
         ap.error("--sample and --limit must be positive")
     from cquarry.search import ParseException
+
+    if args.json:
+        path = args.json.expanduser()
+        library = context.library_dir.resolve()
+        if any(
+            target.is_relative_to(library)
+            for target in (path.resolve(), path.parent.resolve() / path.name)
+        ):
+            raise ValueError("report destination is inside the library")
+    if args.json:
+        protected = [
+            args.misses_file
+            or context.cache_dir() / f"misses-{context.library_key()}.txt"
+        ]
+        if not args.no_cache:
+            protected.append(args.cache or context.cache_dir() / "responses.json")
+        if args.json.expanduser().resolve() in {
+            path.expanduser().resolve() for path in protected
+        }:
+            raise ValueError(
+                "the JSON report, cache and misses file need different destinations"
+            )
 
     applying = not context.dry_run
     machine = args.format == "json"
@@ -637,26 +662,31 @@ def _scan(context, argv: list[str]) -> int:
     aborted = False
     misses = 0
 
-    def finish(code, *, applied=False):
-        if machine:
-            print(
-                json.dumps(
-                    {
-                        "books": results,
-                        "writes": [
-                            {"book": bid, "type": kind, "value": value}
-                            for bid, kind, value in writes
-                        ],
-                        "failed_ids": failed_ids,
-                        "misses_written": misses,
-                        "dry_run": not applying,
-                        "aborted": aborted,
-                        "applied": applied,
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                )
+    def finish(code, *, applied=False, report_stream=None):
+        if machine or args.json:
+            payload = json.dumps(
+                {
+                    "books": results,
+                    "writes": [
+                        {"book": bid, "type": kind, "value": value}
+                        for bid, kind, value in writes
+                    ],
+                    "failed_ids": failed_ids,
+                    "misses_written": misses,
+                    "dry_run": not applying,
+                    "aborted": aborted,
+                    "applied": applied,
+                },
+                indent=2,
+                ensure_ascii=False,
             )
+            if report_stream is not None:
+                print(payload, file=report_stream)
+            elif args.json:
+                with context.open_output(args.json) as (stream, _):
+                    print(payload, file=stream)
+            if machine:
+                print(payload)
         return code
 
     def say(message=""):
@@ -924,14 +954,25 @@ def _scan(context, argv: list[str]) -> int:
     output = (
         contextlib.redirect_stdout(sys.stderr) if machine else contextlib.nullcontext()
     )
-    with output:
-        rc = context.write.apply(context.db_path, plan, backup_dir=context.backup_dir)
-    if rc:
-        return finish(rc)
-    say(f"applied the plan for {len(plan)} identifier(s).")
-    if aborted:
-        say("The pass stopped early. Re-run to cover the remaining books.")
-    return finish(int(aborted), applied=True)
+    report_output = (
+        context.open_output(args.json)
+        if args.json
+        else contextlib.nullcontext((None, None))
+    )
+    with report_output as (report_stream, _):
+        with output:
+            rc = context.write.apply(
+                context.db_path,
+                plan,
+                backup_dir=context.backup_dir,
+                quiet=args.quiet,
+            )
+        if rc:
+            return finish(rc, report_stream=report_stream)
+        say(f"applied the plan for {len(plan)} identifier(s).")
+        if aborted:
+            say("The pass stopped early. Re-run to cover the remaining books.")
+        return finish(int(aborted), applied=True, report_stream=report_stream)
 
 
 def register(context):

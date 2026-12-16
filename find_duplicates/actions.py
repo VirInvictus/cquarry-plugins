@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
-import json
 import shutil
 import sys
 from collections import defaultdict
@@ -13,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .algorithms import _book_entry, _books_by_id, _formats_of, _sha_of
-from .cli import _parse_args, _parse_ids
+from .cli import _emit_json, _parse_args, _parse_ids
 
 
 def _apply_actions(context, actions, *, json_mode: bool) -> int:
@@ -264,7 +263,9 @@ def merge(context, argv: list[str]) -> int:
     One transaction for the row mutations; the dry run is the prompt."""
     parser = argparse.ArgumentParser(prog="find_duplicates merge")
     parser.add_argument("--keeper", type=int, required=True)
-    parser.add_argument("--ids", required=True, help="the absorbed book id(s)")
+    parser.add_argument(
+        "--ids", "--id", action="append", required=True, help="the absorbed book id(s)"
+    )
     parser.add_argument("--fields", default=",".join(MERGEABLE_FIELDS))
     parser.add_argument(
         "--trash",
@@ -273,7 +274,7 @@ def merge(context, argv: list[str]) -> int:
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--format", default="text", choices=("text", "json"))
-    args, parse_code = _parse_args(parser, argv)
+    args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
     fields = [f.strip() for f in args.fields.split(",") if f.strip()]
@@ -304,34 +305,32 @@ def merge(context, argv: list[str]) -> int:
         return 1
     effective_write = context.can_write and not args.dry_run
     if args.format == "text":
-        lines.insert(
-            0,
+        print(
             "DRY RUN: merge plan (--apply executes)"
             if not effective_write
-            else "merge plan:",
+            else "merge plan:"
         )
-        for line in lines:
-            print(line)
+        if not args.quiet:
+            for line in lines:
+                print(line)
     if not effective_write:
-        if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "action_count": len(actions),
-                        "actions": [label for label, _act in actions],
-                        "applied": False,
-                        "dry_run": True,
-                        "exit_code": 0,
-                        "file_copies": len(copies),
-                        "keeper": args.keeper,
-                        "plan_lines": lines,
-                        "sources": sources,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        else:
+        if _emit_json(
+            context,
+            args,
+            {
+                "action_count": len(actions),
+                "actions": [label for label, _act in actions],
+                "applied": False,
+                "dry_run": True,
+                "exit_code": 0,
+                "file_copies": len(copies),
+                "keeper": args.keeper,
+                "plan_lines": lines,
+                "sources": sources,
+            },
+        ):
+            return 2
+        if args.format != "json":
             print(f"plan: {len(actions)} action(s) in one transaction")
         return 0
     code = (
@@ -341,24 +340,23 @@ def merge(context, argv: list[str]) -> int:
         if actions
         else 0
     )
+    if _emit_json(
+        context,
+        args,
+        {
+            "action_count": len(actions),
+            "actions": [label for label, _act in actions],
+            "applied": bool(actions) and code == 0,
+            "dry_run": False,
+            "exit_code": code,
+            "file_copies": len(copies) if code == 0 else 0,
+            "keeper": args.keeper,
+            "plan_lines": lines,
+            "sources": sources,
+        },
+    ):
+        return 2
     if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "action_count": len(actions),
-                    "actions": [label for label, _act in actions],
-                    "applied": bool(actions) and code == 0,
-                    "dry_run": False,
-                    "exit_code": code,
-                    "file_copies": len(copies) if code == 0 else 0,
-                    "keeper": args.keeper,
-                    "plan_lines": lines,
-                    "sources": sources,
-                },
-                indent=1,
-                sort_keys=True,
-            )
-        )
         return code
     if not actions:
         print("nothing to merge")
@@ -377,14 +375,14 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
 
     parser = argparse.ArgumentParser(prog="find_duplicates remove-duplicate-formats")
     scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--ids", default=None)
+    scope.add_argument("--ids", "--id", action="append", default=None)
     scope.add_argument("--search", default=None)
     parser.add_argument(
         "--format", default=None, help="restrict to one ebook format (e.g. EPUB)"
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--output-format", default="text", choices=("text", "json"))
-    args, parse_code = _parse_args(parser, argv)
+    args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
     if not args.ids and not args.search:
@@ -438,58 +436,56 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
             )
     effective_write = context.can_write and not args.dry_run
     if not actions:
-        if args.output_format == "json":
-            print(
-                json.dumps(
-                    {
-                        "applied": False,
-                        "dry_run": not effective_write,
-                        "exit_code": 0,
-                        "removals": [],
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        else:
+        if _emit_json(
+            context,
+            args,
+            {
+                "applied": False,
+                "dry_run": not effective_write,
+                "exit_code": 0,
+                "removals": [],
+            },
+        ):
+            return 2
+        if args.output_format != "json":
             print("no byte-identical format duplicates in the id set")
         return 0
     if not effective_write:
-        if args.output_format == "json":
-            print(
-                json.dumps(
-                    {
-                        "applied": False,
-                        "dry_run": True,
-                        "exit_code": 0,
-                        "removals": removals,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        else:
+        if _emit_json(
+            context,
+            args,
+            {
+                "applied": False,
+                "dry_run": True,
+                "exit_code": 0,
+                "removals": removals,
+            },
+        ):
+            return 2
+        if args.output_format != "json":
             print("DRY RUN: duplicate-format removal plan (--apply executes)")
-            for line in lines:
-                print(line)
+            if not args.quiet:
+                for line in lines:
+                    print(line)
             print(f"plan: {len(actions)} format removal(s)")
         return 0
-    code = _apply_actions(context, actions, json_mode=(args.output_format == "json"))
-    if args.output_format == "json":
-        print(
-            json.dumps(
-                {
-                    "applied": code == 0,
-                    "dry_run": False,
-                    "exit_code": code,
-                    "removals": removals,
-                },
-                indent=1,
-                sort_keys=True,
-            )
-        )
-    elif code == 0:
-        print(f"removed {len(actions)} duplicate format(s)")
+    code = _apply_actions(
+        context, actions, json_mode=args.quiet or args.output_format == "json"
+    )
+    if _emit_json(
+        context,
+        args,
+        {
+            "applied": code == 0,
+            "dry_run": False,
+            "exit_code": code,
+            "removals": removals,
+        },
+    ):
+        return 2
+    if args.output_format != "json":
+        if code == 0:
+            print(f"removed {len(actions)} duplicate format(s)")
     return code
 
 
@@ -499,7 +495,7 @@ def delete_books(context, argv: list[str]) -> int:
 
     parser = argparse.ArgumentParser(prog="find_duplicates delete")
     scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--ids", default=None)
+    scope.add_argument("--ids", "--id", action="append", default=None)
     scope.add_argument("--search", default=None)
     parser.add_argument(
         "--trash",
@@ -508,7 +504,7 @@ def delete_books(context, argv: list[str]) -> int:
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--format", default="text", choices=("text", "json"))
-    args, parse_code = _parse_args(parser, argv)
+    args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
     if not args.ids and not args.search:
@@ -545,41 +541,41 @@ def delete_books(context, argv: list[str]) -> int:
         lines.append(f"  #{book_id} {title!r}: {action}")
     effective_write = context.can_write and not args.dry_run
     if not effective_write:
-        if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "applied": False,
-                        "dry_run": True,
-                        "exit_code": 0,
-                        "targets": targets_payload,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        else:
+        if _emit_json(
+            context,
+            args,
+            {
+                "applied": False,
+                "dry_run": True,
+                "exit_code": 0,
+                "targets": targets_payload,
+            },
+        ):
+            return 2
+        if args.format != "json":
             print("DRY RUN: deletion plan (--apply executes)")
-            for line in lines:
-                print(line)
+            if not args.quiet:
+                for line in lines:
+                    print(line)
             print(f"plan: {len(actions)} book removal(s)")
         return 0
-    code = _apply_actions(context, actions, json_mode=(args.format == "json"))
-    if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "applied": code == 0,
-                    "dry_run": False,
-                    "exit_code": code,
-                    "targets": targets_payload,
-                },
-                indent=1,
-                sort_keys=True,
-            )
-        )
-    elif code == 0:
-        print(f"removed {len(ids)} book(s)")
+    code = _apply_actions(
+        context, actions, json_mode=args.quiet or args.format == "json"
+    )
+    if _emit_json(
+        context,
+        args,
+        {
+            "applied": code == 0,
+            "dry_run": False,
+            "exit_code": code,
+            "targets": targets_payload,
+        },
+    ):
+        return 2
+    if args.format != "json":
+        if code == 0:
+            print(f"removed {len(ids)} book(s)")
     return code
 
 
@@ -593,48 +589,47 @@ def rename(context, argv: list[str]) -> int:
     parser.add_argument("--to", dest="to_name", required=True)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--format", default="text", choices=("text", "json"))
-    args, parse_code = _parse_args(parser, argv)
+    args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
     action = context.plan.plan_rename_entity(args.kind, args.from_name, args.to_name)
     effective_write = context.can_write and not args.dry_run
     if not effective_write:
-        if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "action": action[0],
-                        "applied": False,
-                        "dry_run": True,
-                        "exit_code": 0,
-                        "from": args.from_name,
-                        "kind": args.kind,
-                        "to": args.to_name,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        else:
+        if _emit_json(
+            context,
+            args,
+            {
+                "action": action[0],
+                "applied": False,
+                "dry_run": True,
+                "exit_code": 0,
+                "from": args.from_name,
+                "kind": args.kind,
+                "to": args.to_name,
+            },
+        ):
+            return 2
+        if args.format != "json":
             print("DRY RUN:", action[0])
         return 0
-    code = _apply_actions(context, [action], json_mode=(args.format == "json"))
-    if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "action": action[0],
-                    "applied": code == 0,
-                    "dry_run": False,
-                    "exit_code": code,
-                    "from": args.from_name,
-                    "kind": args.kind,
-                    "to": args.to_name,
-                },
-                indent=1,
-                sort_keys=True,
-            )
-        )
-    elif code == 0:
-        print(f"renamed {args.kind} {args.from_name!r} -> {args.to_name!r}")
+    code = _apply_actions(
+        context, [action], json_mode=args.quiet or args.format == "json"
+    )
+    if _emit_json(
+        context,
+        args,
+        {
+            "action": action[0],
+            "applied": code == 0,
+            "dry_run": False,
+            "exit_code": code,
+            "from": args.from_name,
+            "kind": args.kind,
+            "to": args.to_name,
+        },
+    ):
+        return 2
+    if args.format != "json":
+        if code == 0:
+            print(f"renamed {args.kind} {args.from_name!r} -> {args.to_name!r}")
     return code

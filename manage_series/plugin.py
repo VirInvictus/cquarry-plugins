@@ -69,7 +69,9 @@ def _input_rows(context, args):
         return raw
     if args.ids is not None:
         try:
-            return [{"id": int(value)} for value in args.ids.split(",")]
+            return [
+                {"id": int(value)} for token in args.ids for value in token.split(",")
+            ]
         except ValueError as exc:
             raise ValueError("--ids needs comma-separated book IDs") from exc
     if not args.search.strip():
@@ -210,7 +212,9 @@ def renumber(context, argv):
         prog="cquarry plugin run manage_series renumber", allow_abbrev=False
     )
     targets = parser.add_mutually_exclusive_group(required=True)
-    targets.add_argument("--ids")
+    targets.add_argument(
+        "--ids", "--id", action="append", help="comma-separated book IDs (repeatable)"
+    )
     targets.add_argument("--search")
     targets.add_argument("--plan", type=Path)
     parser.add_argument("--series")
@@ -224,9 +228,25 @@ def renumber(context, argv):
     parser.add_argument("--lock-original", action="store_true")
     parser.add_argument("--allow-conflicts", action="store_true")
     parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument(
+        "--json", type=Path, metavar="FILE", help="also write the JSON report"
+    )
+    parser.add_argument(
+        "--quiet", action="store_true", help="suppress progress and per-book detail"
+    )
     args = parser.parse_args(argv)
 
     try:
+        if args.json:
+            path = args.json.expanduser()
+            library = context.library_dir.resolve()
+            if any(
+                target.is_relative_to(library)
+                for target in (path.resolve(), path.parent.resolve() / path.name)
+            ):
+                raise ValueError("report destination is inside the library")
+            if args.plan and path.resolve() == args.plan.expanduser().resolve():
+                raise ValueError("--json and --plan need different paths")
         rows, label = _prepare(context, args)
         series = (
             args.series if args.series is not None else rows[0]["original_series"] or ""
@@ -249,12 +269,20 @@ def renumber(context, argv):
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
+    payload = {"series": series, "column": label, "books": rows}
+    if args.json:
+        try:
+            with context.open_output(args.json) as (stream, _):
+                json.dump(payload, stream, ensure_ascii=False)
+                stream.write("\n")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
     if args.format == "json":
-        print(
-            json.dumps(
-                {"series": series, "column": label, "books": rows}, ensure_ascii=False
-            )
-        )
+        print(json.dumps(payload, ensure_ascii=False))
+    elif args.quiet:
+        conflicts = sum(not row["valid"] for row in rows)
+        print(f"{len(rows)} book(s) in {series}, {conflicts} index conflict(s)")
     else:
         for row in rows:
             suffix = "" if row["valid"] else " [index conflict]"
@@ -308,7 +336,7 @@ def renumber(context, argv):
             context.db_path,
             actions,
             backup_dir=context.backup_dir,
-            quiet=args.format == "json",
+            quiet=args.quiet or args.format == "json",
         )
 
 

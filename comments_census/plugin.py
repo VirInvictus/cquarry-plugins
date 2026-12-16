@@ -33,7 +33,6 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-
 # The classic UTF-8-read-as-Latin1/CP1252 double-encode fragments. Only the
 # high-confidence lead-ins are flagged (an accented character alone is
 # legitimate text, including the Ã in JOÃO).
@@ -124,7 +123,9 @@ def scan(context, argv: list[str]) -> int:
     from cquarry.search import ParseException
 
     scope = ap.add_mutually_exclusive_group()
-    scope.add_argument("--id", "--ids", help="comma-separated book IDs")
+    scope.add_argument(
+        "--id", "--ids", action="append", help="comma-separated book IDs"
+    )
     scope.add_argument("--search", help="Calibre search expression")
     ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--json", metavar="FILE", help="also write the machine report")
@@ -132,17 +133,25 @@ def scan(context, argv: list[str]) -> int:
         "--quiet", action="store_true", help="summary only, no per-book lines"
     )
     args = ap.parse_args(argv)
-    if args.json and Path(args.json).expanduser().resolve().is_relative_to(
-        context.library_dir.resolve()
-    ):
-        print("ERROR: report destination is inside the library", file=sys.stderr)
-        return 2
+    if args.json:
+        try:
+            path = Path(args.json).expanduser()
+            library = context.library_dir.resolve()
+            if path.resolve().is_relative_to(library) or (
+                path.parent.resolve() / path.name
+            ).is_relative_to(library):
+                raise ValueError("report destination is inside the library")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
 
     try:
         if args.search is not None:
             wanted = context.db.search(args.search)
         elif args.id is not None:
-            wanted = {int(x) for x in args.id.split(",") if x.strip()}
+            wanted = {
+                int(x) for token in args.id for x in token.split(",") if x.strip()
+            }
         else:
             wanted = None
     except (ValueError, ParseException) as exc:

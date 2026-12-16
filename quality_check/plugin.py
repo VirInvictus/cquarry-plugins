@@ -36,7 +36,15 @@ from pathlib import Path
 from . import checks_db, checks_epub
 from . import mobi_exth as mobi_exth
 from .checks_db import DEFAULT_MAX_TAGS, MISSING_SEARCHES, MOBI_FORMATS
-from .cli import _add_report_options, _emit_report, _parse_args, _progress_books, _scope
+from .cli import (
+    _add_report_options,
+    _emit_json,
+    _emit_report,
+    _parse_args,
+    _progress_books,
+    _scope,
+    _write_json_file,
+)
 from .fixes import fix
 from .search_epub import search_epub
 
@@ -193,7 +201,7 @@ def check(context, argv: list[str]) -> int:
         choices=("all", "metadata", "missing", "covers", "mobi", "epub"),
     )
     scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--ids", default=None)
+    scope.add_argument("--ids", "--id", action="append", default=None)
     scope.add_argument("--search", default=None)
     parser.add_argument("--max-tags", type=int, default=DEFAULT_MAX_TAGS)
     parser.add_argument(
@@ -212,7 +220,7 @@ def check(context, argv: list[str]) -> int:
     parser.add_argument("--cover-tolerance", type=float, default=10.0)
     parser.add_argument("--format", default="text", choices=("text", "json"))
     _add_report_options(parser)
-    args, parse_code = _parse_args(parser, argv)
+    args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
     if args.page and args.format != "text":
@@ -374,7 +382,10 @@ def check(context, argv: list[str]) -> int:
     # -- epub family (cached member reads per EpubBook) --
     if args.family in ("all", "epub"):
         for book_id in _progress_books(
-            context, sorted_targets, "Checking EPUBs", quiet=args.format == "json"
+            context,
+            sorted_targets,
+            "Checking EPUBs",
+            quiet=args.quiet or args.format == "json",
         ):
             book_row = books_by_id.get(book_id)
             if book_row is not None and "EPUB" not in {
@@ -405,7 +416,7 @@ def check(context, argv: list[str]) -> int:
                     if hit is True:
                         results[key].append(book_id)
 
-    if args.format == "json":
+    if args.format == "json" or args.json:
         payload = {
             "checks_run": len(results),
             "errors": errors,
@@ -413,14 +424,17 @@ def check(context, argv: list[str]) -> int:
             "scope": len(targets),
         }
         report = json.dumps(payload, indent=1, sort_keys=True)
-    else:
+        if _write_json_file(context, args, report):
+            return 2
+    if args.format != "json":
         total = sum(len(v) for v in results.values())
         lines = [
             f"check: scope {len(targets)} book(s), {len(results)} check(s) with findings"
         ]
-        for key in sorted(results):
-            ids = ", ".join(f"#{b}" for b in results[key])
-            lines.append(f"  {key}: {len(results[key])} book(s) [{ids}]")
+        if not args.quiet:
+            for key in sorted(results):
+                ids = ", ".join(f"#{b}" for b in results[key])
+                lines.append(f"  {key}: {len(results[key])} book(s) [{ids}]")
         lines.append(f"summary: {total} finding(s)")
         if errors:
             lines.append(
@@ -442,7 +456,7 @@ def exclusions(context, argv: list[str]) -> int:
     parser.add_argument("--add", type=int, default=None)
     parser.add_argument("--remove", type=int, default=None, metavar="BOOK_ID")
     parser.add_argument("--format", default="text", choices=("text", "json"))
-    args, parse_code = _parse_args(parser, argv)
+    args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
     config, by_check = _exclusions_config(context)
@@ -452,17 +466,17 @@ def exclusions(context, argv: list[str]) -> int:
             if args.check is not None
             else by_check
         )
+        if _emit_json(context, args, {"action": "list", "exclusions": items}):
+            return 2
         if args.format == "json":
-            print(
-                json.dumps(
-                    {"action": "list", "exclusions": items},
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
             return 0
-        for check_key, ids in sorted(items.items()):
-            print(f"  {check_key}: {', '.join('#' + str(i) for i in ids)}")
+        if args.quiet and items:
+            print(
+                f"{sum(map(len, items.values()))} exclusion(s) across {len(items)} check(s)"
+            )
+        else:
+            for check_key, ids in sorted(items.items()):
+                print(f"  {check_key}: {', '.join('#' + str(i) for i in ids)}")
         if not items:
             print("(no exclusions recorded for this library)")
         return 0
@@ -481,46 +495,44 @@ def exclusions(context, argv: list[str]) -> int:
         if added:
             entries.append(args.add)
         context.save_config(config)
-        if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "action": "add",
-                        "added": added,
-                        "book_id": args.add,
-                        "check": args.check,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        elif added:
-            print(f"excluded #{args.add} from {args.check}")
-        else:
-            print(f"#{args.add} already excluded under {args.check}")
+        if _emit_json(
+            context,
+            args,
+            {
+                "action": "add",
+                "added": added,
+                "book_id": args.add,
+                "check": args.check,
+            },
+        ):
+            return 2
+        if args.format != "json":
+            if added:
+                print(f"excluded #{args.add} from {args.check}")
+            else:
+                print(f"#{args.add} already excluded under {args.check}")
         return 0
     if args.remove is not None:
         removed = args.remove in entries
         if removed:
             entries.remove(args.remove)
         context.save_config(config)
-        if args.format == "json":
-            print(
-                json.dumps(
-                    {
-                        "action": "remove",
-                        "book_id": args.remove,
-                        "check": args.check,
-                        "removed": removed,
-                    },
-                    indent=1,
-                    sort_keys=True,
-                )
-            )
-        elif removed:
-            print(f"removed #{args.remove} from {args.check}")
-        else:
-            print(f"#{args.remove} not excluded under {args.check}")
+        if _emit_json(
+            context,
+            args,
+            {
+                "action": "remove",
+                "book_id": args.remove,
+                "check": args.check,
+                "removed": removed,
+            },
+        ):
+            return 2
+        if args.format != "json":
+            if removed:
+                print(f"removed #{args.remove} from {args.check}")
+            else:
+                print(f"#{args.remove} not excluded under {args.check}")
         return 0
     return 0
 

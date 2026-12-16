@@ -105,22 +105,18 @@ Exit codes:
 
 import argparse
 import contextlib
-import sys
-
 import json
 import os
 import random
 import re
-
-from cquarry.helpers import isbn_check_digit_is_valid, to_isbn13
 import subprocess
+import sys
 import unicodedata
 import zipfile
 import zlib
-
-
 from pathlib import Path
 
+from cquarry.helpers import isbn_check_digit_is_valid, to_isbn13
 from vir_tui import core as ui
 
 # A number only counts when the book introduces it as an ISBN. Bare 10-13 digit
@@ -647,12 +643,16 @@ def scan(context, argv: list[str]) -> int:
         help="comma-separated tag prefixes, anchored-hierarchical "
         "(e.g. 'NonFic' covers NonFic and every NonFic.* leaf)",
     )
-    ap.add_argument(
+    from cquarry.search import ParseException
+
+    scope = ap.add_mutually_exclusive_group()
+    scope.add_argument(
         "--id",
         "--ids",
         action="append",
         help="comma-separated book ids to restrict to (repeatable)",
     )
+    scope.add_argument("--search", help="Calibre search expression")
     ap.add_argument("--sample", type=int, metavar="N", help="random sample of N books")
     ap.add_argument(
         "--seed", type=int, default=None, help="seed for --sample (reproducible)"
@@ -675,35 +675,48 @@ def scan(context, argv: list[str]) -> int:
     )
     ap.add_argument("--quiet", action="store_true", help="suppress per-book lines")
     args = ap.parse_args(argv)
-    if args.json and Path(args.json).expanduser().resolve().is_relative_to(
-        context.library_dir.resolve()
-    ):
-        print("ERROR: report destination is inside the library", file=sys.stderr)
-        return 2
+    if args.json:
+        try:
+            path = Path(args.json).expanduser()
+            library = context.library_dir.resolve()
+            if path.resolve().is_relative_to(library) or (
+                path.parent.resolve() / path.name
+            ).is_relative_to(library):
+                raise ValueError("report destination is inside the library")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
     # Machine formats keep stdout to the payload alone (issue #27): the
     # banner rides stderr there, so json.load on captured output works
     # without offset hacks; text mode keeps it on stdout as before.
     machine = args.format in ("json", "tsv")
     prose = sys.stderr if machine else sys.stdout
-    with contextlib.redirect_stdout(prose):
-        ui.print_header("Audit ISBNs")
+    if not args.quiet:
+        with contextlib.redirect_stdout(prose):
+            ui.print_header("Audit ISBNs")
 
+    db = context.db
     ids = None
-    if args.id:
-        try:
+    try:
+        if args.search is not None:
+            ids = set(db.search(args.search))
+        elif args.id:
             ids = {int(x) for tok in args.id for x in tok.split(",") if x.strip()}
-        except ValueError:
+    except (ValueError, ParseException) as exc:
+        if args.search is not None:
+            print(ui.error(f"setup error: invalid --search: {exc}"), file=prose)
+        else:
             print(
                 ui.error("setup error: --id takes comma-separated integers"), file=prose
             )
-            return 2
+        return 2
 
     prefixes = (
         [p.strip() for p in args.tag.split(",") if p.strip()] if args.tag else None
     )
 
     library_root = context.library_dir
-    targets = load_targets(context.db, ids, prefixes)
+    targets = load_targets(db, ids, prefixes)
 
     if args.sample and args.sample < len(targets):
         random.Random(args.seed).shuffle(targets)

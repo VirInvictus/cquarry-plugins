@@ -1,6 +1,6 @@
 schema = 1
 name = "conversion_overrides"
-version = "0.2.1"
+version = "0.3.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]

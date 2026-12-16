@@ -24,7 +24,9 @@ directly behind the host's write gates (the recorded parity extension);
 exemptions persist in the host's config keyed per library, where upstream
 uses the library database's namespaced preferences.
 
-Choose one selector, `--ids` or `--search`. Cross-library search reports an
+Choose one selector, repeatable `--id` or `--ids`, or `--search`. Save a JSON
+report with `--json FILE`. On `remove-duplicate-formats`, use
+`--output-format json` for stdout and `--format` for the ebook format. Cross-library search reports an
 unreadable `--against` database as a usage error.
 
 For in-library search, use `--prefer format,completeness,cover,oldest` to

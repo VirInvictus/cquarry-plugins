@@ -1,6 +1,6 @@
 schema = 1
 name = "audit_cover_aspect"
-version = "0.1.3"
+version = "0.2.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
