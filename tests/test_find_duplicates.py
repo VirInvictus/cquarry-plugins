@@ -32,8 +32,8 @@ plugin = load_plugin("find_duplicates")
 
 class TestMatcherLadder(unittest.TestCase):
     def test_soundex_classic_pair(self) -> None:
-        self.assertEqual(plugin._soundex("Robert", 4), "R163")
-        self.assertEqual(plugin._soundex("Rupert", 4), "R163")
+        self.assertEqual(plugin.matching._soundex("Robert", 4), "R163")
+        self.assertEqual(plugin.matching._soundex("Rupert", 4), "R163")
 
     def test_fuzzy_title_strips_and_truncates(self) -> None:
         # the "and" tail truncates aggressively (upstream's rule): both
@@ -75,7 +75,7 @@ class TestMatcherLadder(unittest.TestCase):
         self.assertEqual(plugin.fuzzy_authors_match("A. Bronte"), ("abronte", None))
 
     def test_author_ignore_words_drop(self) -> None:
-        tokens = list(plugin._get_author_tokens("Ursula von der Leyen"))
+        tokens = list(plugin.matching._get_author_tokens("Ursula von der Leyen"))
         self.assertNotIn("von", tokens)
 
     def test_single_token_author_soundex_respects_length(self) -> None:
@@ -87,11 +87,11 @@ class TestMatcherLadder(unittest.TestCase):
 class TestGrouping(unittest.TestCase):
     def test_subset_groups_removed(self) -> None:
         candidates = {"a": {1, 2}, "b": {1, 2, 3}}
-        self.assertEqual(plugin._clean_dup_groups(candidates), [{1, 2, 3}])
+        self.assertEqual(plugin.algorithms._clean_dup_groups(candidates), [{1, 2, 3}])
 
     def test_shrink_drops_singletons(self) -> None:
         candidates = {"a": {1}, "b": {2, 3}}
-        plugin._shrink(candidates)
+        plugin.algorithms._shrink(candidates)
         self.assertEqual(list(candidates), ["b"])
 
     def test_partition_with_the_upstream_comment_case(self) -> None:
@@ -99,13 +99,14 @@ class TestGrouping(unittest.TestCase):
         # yields (1,3,4) and (2,4), never the subset (3,4).
         emap = plugin.ExemptionMap([[1, 2], [2, 3]])
         self.assertEqual(
-            plugin._partition_using_exemptions([1, 2, 3, 4], emap), [[1, 3, 4], [2, 4]]
+            plugin.algorithms._partition_using_exemptions([1, 2, 3, 4], emap),
+            [[1, 3, 4], [2, 4]],
         )
 
     def test_partition_without_exemptions_keeps_the_group(self) -> None:
         emap = plugin.ExemptionMap([])
         self.assertEqual(
-            plugin._partition_using_exemptions([1, 2, 3], emap), [[1, 2, 3]]
+            plugin.algorithms._partition_using_exemptions([1, 2, 3], emap), [[1, 2, 3]]
         )
 
 
@@ -321,10 +322,12 @@ class TestVerbs(PluginTestCase):
             3: {"title": "Three", "tags": ["tag"]},
         }
         self.assertEqual(
-            plugin._rank_group([3, 1, 2], books, ("completeness",)), [3, 1, 2]
+            plugin.algorithms._rank_group([3, 1, 2], books, ("completeness",)),
+            [3, 1, 2],
         )
         self.assertEqual(
-            plugin._rank_group([3, 1, 2], books, ("cover", "newest")), [2, 3, 1]
+            plugin.algorithms._rank_group([3, 1, 2], books, ("cover", "newest")),
+            [2, 3, 1],
         )
 
     def test_binary_groups_byte_identical_formats(self) -> None:

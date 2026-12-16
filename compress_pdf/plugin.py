@@ -36,25 +36,34 @@ def fmt_size(n: int) -> str:
     return f"{n / 1024:.1f} KB"
 
 
-def page_count(path: Path) -> int | None:
-    """Return PDF page count via pdfinfo if available; else None (skip the check)."""
-    pdfinfo = shutil.which("pdfinfo")
-    if not pdfinfo:
-        return None
+def _pdfinfo_fields(path: Path) -> list[tuple[str, str]]:
+    executable = shutil.which("pdfinfo")
+    if not executable:
+        return []
     try:
         out = subprocess.check_output(
-            [pdfinfo, str(path)],
+            [executable, str(path)],
             stderr=subprocess.DEVNULL,
             text=True,
             errors="replace",
             timeout=PROBE_TIMEOUT,
         )
     except OSError, subprocess.SubprocessError:
-        return None
+        return []
+    fields = []
     for line in out.splitlines():
-        if line.startswith("Pages:"):
+        name, separator, value = line.partition(":")
+        if separator:
+            fields.append((name, value.strip()))
+    return fields
+
+
+def page_count(path: Path) -> int | None:
+    """Return PDF page count via pdfinfo if available; else None (skip the check)."""
+    for name, value in _pdfinfo_fields(path):
+        if name == "Pages":
             try:
-                return int(line.split(":", 1)[1].strip())
+                return int(value)
             except ValueError:
                 return None
     return None
@@ -80,33 +89,22 @@ def pdf_features(path: Path) -> dict:
     except OSError:
         return f
 
-    pdfinfo = shutil.which("pdfinfo")
-    if pdfinfo:
-        try:
-            out = subprocess.check_output(
-                [pdfinfo, str(path)],
-                stderr=subprocess.DEVNULL,
-                text=True,
-                errors="replace",
-                timeout=PROBE_TIMEOUT,
-            )
-            for line in out.splitlines():
-                if ":" not in line:
-                    continue
-                k, v = (s.strip() for s in line.split(":", 1))
-                if k == "Pages":
-                    if v.isdecimal():
-                        f["pages"] = int(v)
-                elif k == "Optimized":
-                    f["optimized"] = v.lower() == "yes"
-                elif k == "Form":
-                    f["form"] = v
-                elif k == "JavaScript":
-                    f["javascript"] = v.lower() == "yes"
-                elif k == "Tagged":
-                    f["tagged"] = v.lower() == "yes"
-        except OSError, ValueError, subprocess.SubprocessError:
-            pass
+    try:
+        for name, value in _pdfinfo_fields(path):
+            key = name.strip()
+            if key == "Pages":
+                if value.isdecimal():
+                    f["pages"] = int(value)
+            elif key == "Optimized":
+                f["optimized"] = value.lower() == "yes"
+            elif key == "Form":
+                f["form"] = value
+            elif key == "JavaScript":
+                f["javascript"] = value.lower() == "yes"
+            elif key == "Tagged":
+                f["tagged"] = value.lower() == "yes"
+    except ValueError:
+        pass
 
     pdfdetach = shutil.which("pdfdetach")
     if pdfdetach:

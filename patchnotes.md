@@ -1,5 +1,14 @@
 # Patchnotes
 
+## v0.16.4 (2026-12-15): Split duplicate and Quality Check internals
+
+- Move Find Duplicates matching, scans, and write actions into focused
+  modules. Give Quality Check repairs and EPUB search their own modules.
+  Both plugins still load from their own directory with the same verbs,
+  reports, and write gates (#34).
+- Share the failure-limit handling within Library Codes and the PDF metadata
+  probe within Compress PDF (#34).
+
 ## v0.16.3 (2026-12-15): Adopt cquarry 2.1.5 for catalogue and format fixes
 
 - Require cquarry 2.1.5 for Quality Check, Cover Aspect, Modify EPUB,

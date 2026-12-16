@@ -666,7 +666,7 @@ class TestActions(PluginTestCase):
         self.assertEqual(leftovers, [])
 
     def test_variation_hash_author_soundex_uses_author_length(self) -> None:
-        h = plugin._variation_hash("Sanderson", "authors", "soundex")
+        h = plugin.matching._variation_hash("Sanderson", "authors", "soundex")
         self.assertEqual(len(h), plugin.DEFAULT_AUTHOR_SOUNDEX)
 
     def test_variations_reads_entities_without_get_book(self) -> None:

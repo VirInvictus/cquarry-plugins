@@ -26,13 +26,13 @@ Aspect and Quality Check require cquarry 2.1.5 or newer.
   (via poppler), and TXT files for printed ISBNs and adopts non-conflicting
   values through the host's WriteGate (`scan [--ids/--search] [--prefixes ...]
   [--format text|json] [--dry-run]`).
-- **find_duplicates** (`0.7.2`): title/author matcher ladder, byte-identical
+- **find_duplicates** (`0.7.3`): title/author matcher ladder, byte-identical
   binary comparison (per-library `sha_cache.json`), exact identifier compare
   (`--type isbn` alias accepted), cross-library comparison (`--against PATH`),
   per-library exemptions, variations reports, opt-in trash for `merge` and
   `delete`, and gated `merge`, `delete`,
   `remove-duplicate-formats`, and `rename` actions.
-- **quality_check** (`0.9.3`): 19 metadata checks (with language-aware
+- **quality_check** (`0.9.4`): 19 metadata checks (with language-aware
   `check_title_sort`), 11 missing-data saved searches, 4 cover modes, 4
   MOBI/AZW EXTH checks, 41 ePub structure/jacket/cover/conversion/style checks,
   saved-regex `search-epub` with recent pattern history, per-library `exclude` lists, and gated `fix` verbs
