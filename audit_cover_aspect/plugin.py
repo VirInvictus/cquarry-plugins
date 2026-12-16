@@ -116,7 +116,12 @@ def scan(context, argv: list[str]) -> int:
             continue
         if not b["has_cover"]:
             continue
-        cover = db.get_cover_path(bid)
+        try:
+            cover = db.get_cover_path(bid)
+        except ValueError:
+            # The engine rejects invalid catalogue paths before opening a cover.
+            skipped += 1
+            continue
         if not cover:
             skipped += 1
             continue

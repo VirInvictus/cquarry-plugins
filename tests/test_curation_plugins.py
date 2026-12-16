@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import zipfile
+from struct import pack
 from base64 import b64decode
 from subprocess import CompletedProcess
 from unittest import mock
@@ -31,8 +32,6 @@ class TestCurationPlugins(PluginTestCase):
             )
 
     def test_cover_aspect_reports_a_square_cover(self):
-        from struct import pack
-
         with db_connect(self.scratch) as con:
             con.execute("UPDATE books SET has_cover = 1 WHERE id = 1")
             relative = con.execute("SELECT path FROM books WHERE id = 1").fetchone()[0]
@@ -55,6 +54,32 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual(json.loads(out), {"findings": [], "checked": 0, "skipped": 1})
         rc, out, err = self.run_scan("audit_cover_aspect", "--ids", "1", "--quiet")
         self.assertEqual((rc, out), (0, ""), err)
+
+    def test_cover_aspect_skips_invalid_and_pathless_catalogued_covers(self):
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            pathless = writer.add_book("Pathless", ["Example"])
+        cover_bytes = b"\x89PNG\r\n\x1a\n" + pack(">I4sII", 13, b"IHDR", 100, 100)
+        library = self.scratch.parent
+        with db_connect(self.scratch) as conn:
+            valid = conn.execute("SELECT path FROM books WHERE id = 1").fetchone()[0]
+            conn.execute(
+                "UPDATE books SET has_cover = 1 WHERE id IN (1, 2, ?)", (pathless,)
+            )
+            conn.execute("UPDATE books SET path = '../other' WHERE id = 2")
+            conn.execute("UPDATE books SET path = '' WHERE id = ?", (pathless,))
+        for directory in (library / valid, library, self.tmp / "other"):
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "cover.jpg").write_bytes(cover_bytes)
+
+        rc, out, err = self.run_scan(
+            "audit_cover_aspect", "--ids", f"1,2,{pathless}", "--format", "json"
+        )
+        self.assertEqual(rc, 1, out + err)
+        report = json.loads(out)
+        self.assertEqual((report["checked"], report["skipped"]), (1, 2))
+        self.assertEqual([finding["book"] for finding in report["findings"]], [1])
 
     def test_jpeg_cover_checks_skip_an_image_after_a_premature_end_marker(self):
         # A valid 12 × 6 grayscale JPEG, generated for this fixture.

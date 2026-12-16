@@ -31,7 +31,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
 | `entry` | `module:function` registration hook the host imports and calls. |
 | `description` | One human line. |
-| `[requires]` | Minimum host and engine versions. Quality Check and Cover Aspect require the engine release with JPEG frame validation. See the version floors below. |
+| `[requires]` | Minimum host and engine versions. Plugins that depend on catalogue, cover, or guarded format fixes declare the engine floor described below. |
 | `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. |
 | `[verify]` | Optional `probes` list of plugin verb and argument strings. The host runs each as a dry run against a fresh scratch library, never against the live library. Modify EPUB uses an empty selection so the probe can run without Calibre. |
 
@@ -51,6 +51,10 @@ checked by the host at install, update, and load, naming the version found,
 the floor required, and the fix. In this repository, the floors are declared
 honestly and re-pinned when the releases they name actually cut; the lint
 suite validates manifest structure and that the API 4 host floor is compatible.
+
+Quality Check, Cover Aspect, Modify EPUB, Compress PDF, Find Duplicates, and
+Manage Series require cquarry 2.1.5 or newer for the released catalogue,
+cover, or format handling fixes.
 
 ### API 4 storage and report behavior
 
@@ -80,7 +84,7 @@ original, synchronizes format and matching page-cache sizes, and refuses
 out-of-date plans. Compress PDF requires a catalogued PDF or an explicit new
 export destination outside the library in both preview and apply. Library
 Codes and Compress PDF require CalibreQuarry 3.103.0 or newer. Library Codes
-requires cquarry 1.33.0 or newer, and Compress PDF requires cquarry 1.34.3
+requires cquarry 1.33.0 or newer, and Compress PDF requires cquarry 2.1.5
 or newer.
 
 Quality Check repairs drifted book folders through the host's planning
@@ -101,7 +105,7 @@ ISBN-13 form and upgrades an equivalent stored ISBN-10 only by explicit
 request through the write gate. Spot Check validates its report and review paths
 before opening them.
 Quality Check requires CalibreQuarry 4.1.8 or newer. Quality Check and
-Cover Aspect require cquarry 2.1.1 or newer for JPEG frame validation.
+Cover Aspect require cquarry 2.1.5 or newer and skip unusable cover paths.
 
 ### Upstream Calibre worker processes
 
@@ -125,9 +129,9 @@ when no start or indent override applies. Outdents advance to the next
 coarser boundary, and the Calibre title worker writes its sort order to a
 separate JSON file.
 
-These three ports require CalibreQuarry 3.103.0 or newer. Count Pages and
-Manage Series require cquarry 1.33.0 or newer. Modify EPUB requires cquarry
-1.34.3 or newer.
+These three ports require CalibreQuarry 3.103.0 or newer. Count Pages requires
+cquarry 1.33.0 or newer. Manage Series and Modify EPUB require cquarry
+2.1.5 or newer.
 
 ### Source discovery
 
