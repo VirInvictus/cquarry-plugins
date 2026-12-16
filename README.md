@@ -17,21 +17,22 @@ plugins depend on the host's plugin API; the host depends on nothing here.
 ## Status
 
 The original three ports use only the standard library in the host.
-Extract ISBN and Find Duplicates require CalibreQuarry 3.101.0 and cquarry
-1.32.0 or newer. Quality Check requires CalibreQuarry 4.1.8 and cquarry
-2.1.1 or newer. Cover Aspect also requires cquarry 2.1.1 or newer.
+Extract ISBN requires CalibreQuarry 3.101.0 and cquarry 1.32.0 or newer.
+Find Duplicates and Cover Aspect require CalibreQuarry 3.101.0 or newer.
+Quality Check requires CalibreQuarry 4.1.8 or newer. Find Duplicates, Cover
+Aspect and Quality Check require cquarry 2.1.5 or newer.
 
 - **extract_isbn** (`0.5.0`): scans EPUB spine windows, PDF page windows
   (via poppler), and TXT files for printed ISBNs and adopts non-conflicting
   values through the host's WriteGate (`scan [--ids/--search] [--prefixes ...]
   [--format text|json] [--dry-run]`).
-- **find_duplicates** (`0.7.1`): title/author matcher ladder, byte-identical
+- **find_duplicates** (`0.7.2`): title/author matcher ladder, byte-identical
   binary comparison (per-library `sha_cache.json`), exact identifier compare
   (`--type isbn` alias accepted), cross-library comparison (`--against PATH`),
   per-library exemptions, variations reports, opt-in trash for `merge` and
   `delete`, and gated `merge`, `delete`,
   `remove-duplicate-formats`, and `rename` actions.
-- **quality_check** (`0.9.2`): 19 metadata checks (with language-aware
+- **quality_check** (`0.9.3`): 19 metadata checks (with language-aware
   `check_title_sort`), 11 missing-data saved searches, 4 cover modes, 4
   MOBI/AZW EXTH checks, 41 ePub structure/jacket/cover/conversion/style checks,
   saved-regex `search-epub` with recent pattern history, per-library `exclude` lists, and gated `fix` verbs
@@ -59,7 +60,7 @@ Extract ISBN and Find Duplicates require CalibreQuarry 3.101.0 and cquarry
   and can replace a catalogued PDF or export an out-of-tree copy.
 
 Both tools require CalibreQuarry 3.103.0 or newer. Library Codes requires
-cquarry 1.33.0 or newer, and Compress PDF requires cquarry 1.34.3 or newer.
+cquarry 1.33.0 or newer, and Compress PDF requires cquarry 2.1.5 or newer.
 
 ### Additional upstream ports
 
@@ -70,9 +71,9 @@ cquarry 1.33.0 or newer, and Compress PDF requires cquarry 1.34.3 or newer.
 - [Manage Series](manage_series/) previews ordered and fractional indices,
   with optional edits and empty series entries.
 
-These ports require CalibreQuarry 3.103.0 or newer. Count Pages and Manage
-Series require cquarry 1.33.0 or newer. Modify EPUB requires cquarry 1.34.3
-or newer.
+These ports require CalibreQuarry 3.103.0 or newer. Count Pages requires
+cquarry 1.33.0 or newer. Manage Series and Modify EPUB require cquarry
+2.1.5 or newer.
 
 Each plugin directory carries a `cquarry-plugin.toml` declaring its
 capabilities, `api_version = 4`, and minimum supported `cquarry` and
@@ -92,7 +93,8 @@ default to dry-run; passing `--apply` with `--backup-dir` writes through the
 host's WriteGate behind the closed-Calibre guard and mandatory out-of-tree
 backup rail. Use `cquarry plugin verify NAME` to re-verify and approve a
 specific plugin. Install and update check each plugin's declared minimum
-host and engine versions.
+host and engine versions. If your engine is older than 2.1.5, upgrade it
+before updating the six plugins that require it.
 
 For a single read-only curation tool, register the source and install it by name:
 

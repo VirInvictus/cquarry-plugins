@@ -92,31 +92,26 @@ class TestManifestContract(unittest.TestCase):
                     set(caps).issubset(CAPABILITIES), f"unknown capability: {caps}"
                 )
 
-    def test_guarded_format_plugins_require_safe_engine(self) -> None:
-        for plugin_dir in ("compress_pdf", "modify_epub", "quality_check"):
+    def test_catalogue_and_format_plugins_require_engine_fixes(self) -> None:
+        for plugin_dir in (
+            "audit_cover_aspect",
+            "compress_pdf",
+            "find_duplicates",
+            "manage_series",
+            "modify_epub",
+            "quality_check",
+        ):
             with self.subTest(plugin=plugin_dir):
                 floor = _load_manifest(plugin_dir)["requires"]["cquarry"]
                 self.assertGreaterEqual(
-                    tuple(map(int, floor[2:].split("."))), (1, 34, 3)
+                    tuple(map(int, floor.removeprefix(">=").split("."))), (2, 1, 5)
                 )
 
     def test_quality_check_requires_scoped_rename_support(self) -> None:
-        requires = _load_manifest("quality_check")["requires"]
-        for dependency, minimum in (
-            ("cquarry", (2, 0, 0)),
-            ("calibrequarry", (4, 1, 8)),
-        ):
-            with self.subTest(dependency=dependency):
-                floor = requires[dependency].removeprefix(">=")
-                self.assertGreaterEqual(tuple(map(int, floor.split("."))), minimum)
-
-    def test_jpeg_cover_plugins_require_frame_validation(self) -> None:
-        for plugin_dir in ("audit_cover_aspect", "quality_check"):
-            with self.subTest(plugin=plugin_dir):
-                floor = _load_manifest(plugin_dir)["requires"]["cquarry"]
-                self.assertGreaterEqual(
-                    tuple(map(int, floor.removeprefix(">=").split("."))), (2, 1, 1)
-                )
+        floor = _load_manifest("quality_check")["requires"]["calibrequarry"]
+        self.assertGreaterEqual(
+            tuple(map(int, floor.removeprefix(">=").split("."))), (4, 1, 8)
+        )
 
     def test_version_floors_are_declared(self) -> None:
         for plugin_dir in PLUGIN_DIRS:

@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dependencies: [published, upstream-main]
+        dependencies: [published, upstream-main, minimum-engine]
     runs-on: ubuntu-latest
     # The suite itself finishes in seconds; 15 minutes bounds a hung
     # pip resolve or runner, not the tests.
@@ -38,4 +38,6 @@ jobs:
         run: pip install git+https://github.com/VirInvictus/CalibreQuarry.git@main
       - if: matrix.dependencies == 'published'
         run: pip install calibrequarry
+      - if: matrix.dependencies == 'minimum-engine'
+        run: pip install cquarry==2.1.5 calibrequarry==4.4.2
       - run: python -m unittest discover -s tests

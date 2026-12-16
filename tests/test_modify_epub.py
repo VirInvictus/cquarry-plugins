@@ -96,6 +96,49 @@ class TestModifyEPUB(PluginTestCase):
                 self.assertIn(expected, payload["books"][0]["error"])
             worker.assert_not_called()
 
+    def test_cover_replacement_applies_the_staged_epub_and_preserves_original(self):
+        book_id = self._catalogued_epub()
+        with self.make_context() as context:
+            original = context.format_paths(book_id)["EPUB"]
+        original_bytes = original.read_bytes()
+        cover = original.parent / "cover.jpg"
+        cover_bytes = b"catalogued cover bytes"
+        cover.write_bytes(cover_bytes)
+
+        def worker(argv, **kwargs):
+            request = json.loads(Path(argv[-2]).read_text())
+            staged = Path(request["epub"])
+            self.assertNotEqual(staged, original)
+            self.assertTrue(request["options"]["insert_replace_cover"])
+            self.assertEqual(Path(request["cover"]).read_bytes(), cover_bytes)
+            with zipfile.ZipFile(staged, "a") as archive:
+                archive.writestr("fixture-cover.jpg", cover_bytes)
+            Path(argv[-1]).write_text('{"changed": true}')
+            return CompletedProcess(argv, 0)
+
+        args = [
+            "modify",
+            "--ids",
+            str(book_id),
+            "--insert-replace-cover",
+            "--format",
+            "json",
+        ]
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run", side_effect=worker),
+        ):
+            rc, out, err = self.run_verb(args, apply=True)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(json.loads(out)["planned_actions"], 1)
+        with self.make_context() as updated:
+            formats = updated.format_paths(book_id)
+            self.assertEqual(formats["ORIGINAL_EPUB"].read_bytes(), original_bytes)
+            with zipfile.ZipFile(formats["EPUB"]) as archive:
+                self.assertEqual(archive.read("fixture-cover.jpg"), cover_bytes)
+        self.assertEqual(cover.read_bytes(), cover_bytes)
+        self.assertTrue(list(self.backup_dir.glob("metadata-*.db")))
+
     def test_mixed_batch_discards_replacement_plans(self):
         from cquarry_cli.plugins.gates import WriteGate
 

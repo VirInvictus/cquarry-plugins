@@ -1,5 +1,13 @@
 # Patchnotes
 
+## v0.16.3 (2026-12-15): Adopt cquarry 2.1.5 for catalogue and format fixes
+
+- Require cquarry 2.1.5 for Quality Check, Cover Aspect, Modify EPUB,
+  Compress PDF, Find Duplicates, and Manage Series. Upgrade the engine
+  before updating these plugins if you are on an older version (#58).
+- Skip invalid or missing catalogue cover paths in Cover Aspect. Test
+  the published minimum engine in CI alongside the existing lanes (#58).
+
 ## v0.16.2 (2026-12-13): Skip malformed JPEG dimensions in plugin cover checks
 
 - Require cquarry 2.1.1 for Quality Check and Cover Aspect. Both cover

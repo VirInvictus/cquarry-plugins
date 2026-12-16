@@ -1,6 +1,6 @@
 # audit_cover_aspect
 
-Flag covers with unusual width-to-height ratios. Requires cquarry 2.1.1 or newer for JPEG frame validation.
+Flag covers with unusual width-to-height ratios. Requires cquarry 2.1.5 or newer for JPEG frame validation.
 
 ```text
 cquarry plugin run --library METADATA_DB audit_cover_aspect scan [--search EXPR | --ids IDS] [--low RATIO] [--high RATIO] [--quiet] [--format text|json]

@@ -9,7 +9,7 @@ Preview or apply upstream EPUB transformations. The engine runs through the exis
 - Upstream license: GPL-3.0 (see the manifest's `[upstream]` section)
 - Derivation class: `port`
 
-Requires CalibreQuarry 3.103.0 and cquarry 1.34.3 or newer.
+Requires CalibreQuarry 3.103.0 and cquarry 2.1.5 or newer.
 
 ```text
 cquarry plugin run --library METADATA_DB modify_epub modify --ids 21,22 --remove-calibre-bookmarks --remove-os-artifacts
