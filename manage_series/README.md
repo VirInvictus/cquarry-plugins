@@ -9,7 +9,7 @@ Plan and apply ordered standard and custom series renumbering.
 - Upstream license: GPL-3.0 (see the manifest's `[upstream]` section)
 - Derivation class: `port`
 
-Requires CalibreQuarry 3.103.0 and cquarry 2.1.5 or newer.
+Requires CalibreQuarry 4.21.0 and cquarry 2.1.5 or newer.
 
 ```text
 cquarry plugin run --library METADATA_DB manage_series renumber --ids 4,7,2 --series "The Cycle"

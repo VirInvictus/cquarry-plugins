@@ -16,7 +16,6 @@ when the book is FLAGGED (offending); None means "not applicable/skipped"."""
 
 from __future__ import annotations
 
-import os
 import re
 import unicodedata
 from collections import defaultdict
@@ -53,80 +52,21 @@ IGNORE_INITIAL_TOKENS = frozenset(
     ]
 )
 
-_PATH_LIMIT = 100
-_WINDOWS_RESERVED_NAMES = frozenset(
-    {
-        "CON",
-        "PRN",
-        "AUX",
-        "NUL",
-        "COM1",
-        "COM2",
-        "COM3",
-        "COM4",
-        "COM5",
-        "COM6",
-        "COM7",
-        "COM8",
-        "COM9",
-        "LPT1",
-        "LPT2",
-        "LPT3",
-        "LPT4",
-        "LPT5",
-        "LPT6",
-        "LPT7",
-        "LPT8",
-        "LPT9",
-    }
-)
-_FILENAME_ILLEGAL = frozenset('\\|?*<>":+/') | {chr(i) for i in range(32)}
-
 
 def _decode_ascii(text: str) -> str:
     """The NFKD-strip approximation (the recorded unidecode substitution)."""
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
 
 
-def _ascii_filename(text: str, substitute: str = "_") -> str:
-    """Calibre/cquarry path-component sanitization with NFKD transliteration."""
-    decomposed = unicodedata.normalize("NFKD", text)
-    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    one = stripped.encode("ascii", "replace").decode("ascii").replace("?", substitute)
-    one = "".join(substitute if ch in _FILENAME_ILLEGAL else ch for ch in one)
-    one = re.sub(r"\s", " ", one).strip()
-    bname, ext = os.path.splitext(one)
-    one = re.sub(r"^\.+$", "_", bname)
-    one = one.replace("..", substitute)
-    one += ext
-    if one and one[-1] in (".", " "):
-        one = one[:-1] + substitute
-    if one.startswith("."):
-        one = substitute + one[1:]
-    return one
-
-
 def construct_expected_book_path(
     book_id: int, title: str, authors: list[str] | tuple[str, ...] | None
 ) -> str:
     """Compute Calibre's expected ``Author/Title (id)`` relative path
-    (upstream backend.construct_path_name parity for check_fix_book_paths)."""
-    from cquarry.helpers import unpipe_author
+    through the engine's writer helper (cquarry >= 2.4.0; the local
+    construct_path_name parity copy is retired with it)."""
+    from cquarry.helpers import construct_book_path
 
-    first_author = unpipe_author(authors[0]) if authors else ""
-    id_part = f" ({book_id})"
-    limit = _PATH_LIMIT - (len(id_part) // 2) - 2
-    author = _ascii_filename(first_author)[:limit]
-    title_part = _ascii_filename((title or "").lstrip())[:limit].rstrip()
-    if not title_part:
-        title_part = "Unknown"[:limit]
-    while author and author[-1] in (" ", "."):
-        author = author[:-1]
-    if not author:
-        author = _ascii_filename("Unknown")
-    if author.upper() in _WINDOWS_RESERVED_NAMES:
-        author += "w"
-    return f"{author}/{title_part}{id_part}"
+    return construct_book_path(title or "", list(authors or []), book_id)
 
 
 def title_sort_prefs(db) -> tuple[str | None, dict | None]:
@@ -291,16 +231,6 @@ def check_author_sort(db, book_id, *, book: dict | None = None) -> bool:
         return False
     stored = row.get("author_sort") or ""
     sort_fields = [s for s in (row.get("author_sorts") or []) if s]
-    if not sort_fields:
-        sort_fields = [
-            r[0]
-            for r in db.conn.execute(
-                "SELECT a.sort FROM books_authors_link bl JOIN authors a"
-                " ON a.id = bl.author WHERE bl.book = ? ORDER BY bl.id",
-                (book_id,),
-            ).fetchall()
-            if r[0]
-        ]
     computed = " & ".join(sort_fields)
     return (stored != computed) if computed else False
 

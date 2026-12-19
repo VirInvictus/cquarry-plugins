@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.19.0.
+What is done, what is next. Updated as of v0.20.0.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.19.0)
+## Completed phases (v0.1.0 - v0.20.0)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -129,6 +129,14 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       on the host's notes gate (plan, rail-free preview, apply with the
       snapshot rail), raising the Quality Check host floor to 4.21.0 (#64).
 
+- [x] **Plan-seam adoption (v0.20.0, 2026-12-19)**: Delegate Quality Check
+      path construction to the engine, move merge format installs onto the
+      engine's journalled add-format-file action, and adopt
+      `plan_set_series_index` for index-only renumbers (#57). The suite's
+      scratch libraries still build through the host's lightweight fixture
+      DDL; only the verify probes run on authentic v28 `create_library()`
+      libraries, so the write battery's fixture switch stays a lane.
+
 ## Deferred & next lanes
 
 - [ ] **Shared host helpers**: Consider host-owned validation for report
@@ -136,3 +144,10 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       Revisit a host selector helper when the plugin contract needs additional shared behavior. Consider an
       engine EPUB helper once callers agree on container, OPF, and spine
       fallback rules (#34).
+
+- [ ] **Custom-column entity renames**: adopt scoped custom-column
+      `plan_rename_entity` in quality_check's `fix_normalize_fields` and
+      find_duplicates' rename verb. The seam ships (cquarry 2.13.0
+      `_edit_custom_item`; the host forwards `#label` kinds since 4.20.0);
+      adopting raises floors above the v0.20.0 line and reworks the
+      per-book NFC writes.
