@@ -183,26 +183,31 @@ def scan(context, argv: list[str]) -> int:
     titles = {
         b["id"]: (b["title"] or "", b["author_sort"] or "") for b in db.get_all_books()
     }
-    # The page row carries no file path; resolve each PDF's path
-    # through the data table while the connection is open.
+    # The page row carries no file path; resolve each PDF's path through
+    # the bulk format read while the connection is open.
+    formats_bulk = db.get_formats_bulk()
     pdf_paths: dict[int, Path] = {}
     for bid, meta in page_meta.items():
         if id_filter is not None and bid not in id_filter:
             continue
         if (meta.get("format") or "").upper() != "PDF":
             continue
-        try:
-            pdf_paths[bid] = Path(db.get_formats(bid)["PDF"]["path"])
-        except KeyError, TypeError:
-            pass
+        detail = formats_bulk.get(bid, {}).get("PDF")
+        if detail and detail.get("path"):
+            pdf_paths[bid] = Path(detail["path"])
 
     findings: list[dict] = []
     checked = 0
     skipped = 0
     for bid, meta in sorted(page_meta.items()):
-        if bid not in pdf_paths:
-            continue
         if id_filter is not None and bid not in id_filter:
+            continue
+        if bid not in pdf_paths:
+            if (meta.get("format") or "").upper() == "PDF":
+                # A PDF catalog row the bulk read could not resolve
+                # (empty name, unsafe directory) counts as a skip,
+                # like a file missing on disk.
+                skipped += 1
             continue
         pages_claimed = meta.get("pages")
         fpath = pdf_paths[bid]

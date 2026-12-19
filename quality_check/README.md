@@ -30,7 +30,7 @@ past unreadable members and searches both representations with
 
 ## Status
 
-Quality Check requires CalibreQuarry 4.1.8 and cquarry 2.1.5 or newer.
+Quality Check requires CalibreQuarry 4.1.8 and cquarry 2.10.0 or newer.
 Cover dimension and aspect checks skip malformed JPEG frame headers.
 
 Verbs:

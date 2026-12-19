@@ -361,6 +361,7 @@ def check(context, argv: list[str]) -> int:
     # -- mobi family (read each MOBI header at most once per book) --
     if args.family in ("all", "mobi"):
         mobi_upper = {f.upper() for f in MOBI_FORMATS}
+        formats_bulk = db.get_formats_bulk(sorted_targets)
         exth_cache: dict[int, dict[str, dict[int, bytes]]] = {}
         for book_id in sorted_targets:
             book = books_by_id.get(book_id)
@@ -368,7 +369,9 @@ def check(context, argv: list[str]) -> int:
             if fmts is not None and not (fmts & mobi_upper):
                 exth_cache[book_id] = {}
             else:
-                exth_cache[book_id] = checks_db.read_book_mobi_exth(db, book_id)
+                exth_cache[book_id] = checks_db.read_book_mobi_exth(
+                    db, book_id, bulk=formats_bulk
+                )
         for key, fn in MOBI_CHECKS.items():
             excluded = exclusions_by_check.get(key, set())
             flagged = [

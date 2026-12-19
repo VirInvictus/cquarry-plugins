@@ -234,12 +234,13 @@ def _run_fix_mobi_asin(
     """Stage EXTH repairs and replace the formats through WriteGate."""
     updates: list[tuple[int, str, Path, str]] = []
     lines: list[str] = []
+    formats_bulk = db.get_formats_bulk(ids)
     for book_id in ids:
         book = books_by_id.get(book_id)
         if not book:
             lines.append(f"  #{book_id}: MISSING BOOK, skipped")
             continue
-        formats = db.get_formats(book_id)
+        formats = formats_bulk.get(book_id, {})
         found_any = False
         asin_source, asin = _resolve_asin(book)
         if not asin:
@@ -399,6 +400,7 @@ def _plan_fix(context, args, ids, db, books_by_id):
         else []
     )
     seen_entity_renames: set[tuple[str, str, str]] = set()
+    formats_bulk = db.get_formats_bulk(ids) if key == "check_fix_book_size" else None
 
     for book_id in ids:
         book = books_by_id.get(book_id)
@@ -471,7 +473,7 @@ def _plan_fix(context, args, ids, db, books_by_id):
                 lines.append(f"  #{book_id}: title sort already current")
 
         elif key == "check_fix_book_size":
-            formats = db.get_formats(book_id)
+            formats = formats_bulk.get(book_id, {})
             if not formats:
                 continue
             for fmt, detail in sorted(formats.items()):

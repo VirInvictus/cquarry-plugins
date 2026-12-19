@@ -351,6 +351,30 @@ class TestCurationPlugins(PluginTestCase):
             any("format_size 0" in row["detail"] for row in json.loads(out)["findings"])
         )
 
+    def test_truncation_counts_unresolvable_catalog_rows_as_skips(self):
+        # A PDF catalog row the engine's bulk read cannot resolve (an
+        # empty data name) counts as a skip rather than vanishing from
+        # the scan; the per-book read used to raise here instead.
+        with db_connect(self.scratch) as con:
+            con.execute(
+                "INSERT INTO data(book, format, name, uncompressed_size)"
+                " VALUES (1, 'PDF', '', 10)"
+            )
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS books_pages_link "
+                "(book INTEGER PRIMARY KEY, pages INTEGER, algorithm TEXT,"
+                " format TEXT, format_size INTEGER, timestamp TEXT, needs_scan INTEGER)"
+            )
+            con.execute(
+                "INSERT OR REPLACE INTO books_pages_link "
+                "(book, pages, format, format_size, needs_scan) VALUES (1, 4, 'PDF', 10, 0)"
+            )
+        with mock.patch("subprocess.run") as run:
+            rc, out, err = self.run_scan("audit_truncation", "--format", "json")
+        self.assertEqual(rc, 0, err)
+        run.assert_not_called()
+        self.assertEqual(json.loads(out), {"findings": [], "checked": 0, "skipped": 1})
+
     def test_audit_isbn_flags_damaged_epub_and_checks_report_path_first(self):
         self.put_format(
             1, "epub", lambda p: write_epub_fixture(p, "damaged", damaged=True)

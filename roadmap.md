@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.17.0.
+What is done, what is next. Updated as of v0.18.0.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
@@ -119,6 +119,11 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 - [x] **Shared CLI flags (v0.17.0, 2026-12-15)**: Align ID selectors,
       add Audit ISBNs search, and support JSON report files and quiet mode
       across applicable verbs (#56).
+
+- [x] **Engine adoption wave (v0.18.0, 2026-12-19)**: Migrate Find Duplicates
+      rating fills to `normalize_rating` and read stored formats through the
+      engine's bulk `get_formats_bulk` in Quality Check and audit_truncation
+      (#62, #63).
 
 ## Deferred & next lanes
 

@@ -4,7 +4,7 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.8.0"
+version = "0.8.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -12,7 +12,7 @@ entry = "plugin:register"
 description = "Find duplicate books across the matcher ladder (identical/similar/soundex/fuzzy), byte-identical formats, and identifiers, with group reports and gated merge actions (a 1:1 port of kiwidude68's Find Duplicates)."
 
 [requires]
-cquarry = ">=2.1.5"
+cquarry = ">=2.3.0"
 calibrequarry = ">=3.101.0" # api_version 4: cache_dir, library_key, open_output, progress, page, plan_remove_book trash
 
 [upstream]
