@@ -54,10 +54,11 @@ suite validates manifest structure and that the API 4 host floor is compatible.
 
 Quality Check, Cover Aspect, Modify EPUB, Compress PDF, Find Duplicates, and
 Manage Series require cquarry 2.1.5 or newer for the released catalogue,
-cover, or format handling fixes. Find Duplicates requires cquarry 2.4.0 or
-newer and CalibreQuarry 4.21.0 for the journalled merge installs, and
-Quality Check and audit_truncation require cquarry 2.10.0 or newer for the
-engine's bulk format reads.
+cover, or format handling fixes. Quality Check and audit_truncation require
+cquarry 2.10.0 or newer for the engine's bulk format reads, and Quality
+Check and Find Duplicates require cquarry 2.13.0 or newer for scoped
+custom-column entity renames (Find Duplicates also carries CalibreQuarry
+4.21.0 for the journalled merge installs).
 
 ### API 4 storage and report behavior
 
@@ -104,7 +105,9 @@ For NFC normalization, `--ids` and `--search` limit built-in tag and series
 renames to the selected books through `PlanGate.plan_rename_entity`.
 Unselected books retain their entity links and series indices. Without a
 selector, normalization applies throughout the library. Editable custom
-series use `PlanGate.plan_set_custom_series` and retain their exact indices.
+series and normalized text custom columns normalize through the same scoped
+rename seam with their indices retained; non-normalized text keeps the
+per-book gated write.
 Book ID selectors accept repeatable `--id` and `--ids` spellings and
 comma-separated IDs. Where a verb offers `--search`, searching and selecting
 by ID are mutually exclusive. Audit ISBNs applies the selected search scope
@@ -116,7 +119,7 @@ ISBN-13 form and upgrades an equivalent stored ISBN-10 only by explicit
 request through the write gate. Spot Check validates its report and review paths
 before opening them.
 Quality Check requires CalibreQuarry 4.21.0 or newer. Cover Aspect requires
-cquarry 2.1.5 or newer and Quality Check cquarry 2.10.0 or newer; both skip
+cquarry 2.1.5 or newer and Quality Check cquarry 2.13.0 or newer; both skip
 unusable cover paths. `fix_normalize_notes` runs the whole-sidecar NFC pass
 through the host's notes gate; selectors do not narrow it, and an absent or
 already-normalized sidecar is a no-op.

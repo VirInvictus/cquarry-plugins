@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import math
 import shutil
 import sys
 import tempfile
@@ -717,27 +716,64 @@ def _plan_fix(context, args, ids, db, books_by_id):
                 val = db.field(book_id, label)
                 if not val:
                     continue
-                norm_val = _normalize_nfc(val)
-                if val == norm_val:
-                    continue
                 if not col["editable"]:
                     deferred.append(f"#{book_id} {label} non-NFC (column is read-only)")
                     continue
-                if col["datatype"].lower() == "series":
-                    index = db.field(book_id, f"{label}_index")
-                    if index is None or not math.isfinite(index):
-                        deferred.append(
-                            f"#{book_id} {label} non-NFC (series index is unavailable)"
+                norm_val = _normalize_nfc(val)
+                if val == norm_val:
+                    continue
+                datatype = col["datatype"].lower()
+                renamable = datatype == "series" or (
+                    datatype == "text" and col.get("normalized")
+                )
+                if not renamable:
+                    # Comments and non-normalized storage have no entity
+                    # row to rename; the per-book gated write normalizes
+                    # the value as stored.
+                    actions.append(
+                        context.plan.plan_set_column(
+                            book_id, label, norm_val, quiet=quiet
                         )
-                        continue
-                    action = context.plan.plan_set_custom_series(
-                        book_id, col["label"], norm_val, index, quiet=quiet
                     )
+                    lines.append(f"  #{book_id} {label}: NFC normalized")
+                    continue
+                if isinstance(val, list):
+                    # Multi-valued link-table text: one scoped rename per
+                    # distinct non-NFC item.
+                    items = [item for item in val if isinstance(item, str) and item]
+                elif isinstance(val, str):
+                    items = [val]
                 else:
-                    action = context.plan.plan_set_column(
-                        book_id, label, norm_val, quiet=quiet
+                    items = []
+                for item in items:
+                    norm_item = _normalize_nfc(item)
+                    if item == norm_item:
+                        continue
+                    if item.strip() != item or "  " in item:
+                        # The engine collapses whitespace before row
+                        # resolution, so such spellings cannot resolve;
+                        # the per-book write normalizes them anyway and
+                        # one write covers the whole value.
+                        actions.append(
+                            context.plan.plan_set_column(
+                                book_id, label, norm_val, quiet=quiet
+                            )
+                        )
+                        lines.append(f"  #{book_id} {label}: NFC normalized")
+                        break
+                    rkey = (label, item, norm_item)
+                    if rkey in seen_entity_renames:
+                        continue
+                    seen_entity_renames.add(rkey)
+                    actions.append(
+                        context.plan.plan_rename_entity(
+                            label,
+                            item,
+                            norm_item,
+                            restrict_to_book_ids=rename_scope,
+                            quiet=quiet,
+                        )
                     )
-                actions.append(action)
-                lines.append(f"  #{book_id} {label}: NFC normalized")
+                    lines.append(f"  {label} {item!r}: NFC normalized -> {norm_item!r}")
 
     return actions, lines, deferred

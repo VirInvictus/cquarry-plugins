@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import unicodedata
 import unittest
 import warnings
 from pathlib import Path
@@ -660,6 +661,39 @@ class TestActions(PluginTestCase):
         self.assertEqual(authors, ["Alice", "Bob", "Carol"])
         self.assertEqual(pub[0], "Press One")
         self.assertEqual(isbn[0], "111")
+
+    def test_rename_kind_accepts_editable_custom_columns(self) -> None:
+        from cquarry.write import WritableCalibreDB
+
+        _seed_library(
+            self.scratch, [("Keeper", ["Author"], None), ("Source", ["Author"], None)]
+        )
+        conn = connect_udfs(self.scratch)
+        ids = [
+            row[0]
+            for row in conn.execute("SELECT id FROM books ORDER BY id").fetchall()
+        ]
+        conn.close()
+        nfc = "Épopée"
+        nfd = unicodedata.normalize("NFD", nfc)
+        with contextlib.closing(WritableCalibreDB(str(self.scratch))) as db:
+            db.create_custom_column("genre", "Genre", "series")
+            for book_id in ids:
+                db.set_custom_column(book_id, "genre", nfd)
+        code, out = self._run(
+            ["rename", "--kind", "#genre", "--from", nfd, "--to", nfc], apply=True
+        )
+        self.assertEqual(code, 0, out)
+        with self._context(False) as context:
+            for book_id in ids:
+                self.assertEqual(context.db.field(book_id, "#genre"), nfc)
+
+    def test_rename_kind_rejects_unknown_kinds(self) -> None:
+        code, _out, err = self.run_verb(
+            ["rename", "--kind", "widget", "--from", "a", "--to", "b"]
+        )
+        self.assertNotEqual(code, 0)
+        self.assertIn("#label", err)
 
     def test_merge_missing_keeper_returns_error(self) -> None:
         _seed_library(self.scratch, [("Only Book", ["Author"], None)])

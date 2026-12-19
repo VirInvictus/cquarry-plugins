@@ -518,8 +518,24 @@ def delete_books(context, argv: list[str]) -> int:
 def rename(context, argv: list[str]) -> int:
     """The entity rename behind the gate (the variations report's action)."""
     parser = argparse.ArgumentParser(prog="find_duplicates rename")
+
+    def _kind(value: str) -> str:
+        builtins = ("authors", "series", "publishers", "tags")
+        if value in builtins or value.startswith("#"):
+            # A #label names an editable normalized custom column; the
+            # engine refuses the rest at apply.
+            return value
+        raise argparse.ArgumentTypeError(
+            "--kind must be one of "
+            + ", ".join(builtins)
+            + " or a #label custom column"
+        )
+
     parser.add_argument(
-        "--kind", default="authors", choices=("authors", "series", "publishers", "tags")
+        "--kind",
+        default="authors",
+        type=_kind,
+        help="authors, series, publishers, tags, or a #label custom column",
     )
     parser.add_argument("--from", dest="from_name", required=True)
     parser.add_argument("--to", dest="to_name", required=True)

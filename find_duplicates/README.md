@@ -2,7 +2,7 @@
 
 A 1:1 port of kiwidude68's **Find Duplicates** calibre plugin for the
 CalibreQuarry plugin system. Requires CalibreQuarry 4.21.0 and cquarry
-2.4.0 or newer.
+2.13.0 or newer.
 
 ## Upstream provenance (attribution)
 
@@ -59,7 +59,8 @@ reviewer-visible and never overwritten), `remove-duplicate-formats (--ids ID,...
 earliest-mtime copy of each byte-identical format), `delete (--ids ID,... |
 --search QUERY) [--trash] [--format text|json]` (upstream's Delete key), and
 `rename --kind --from --to [--format text|json]` (the entity rename behind the
-variations report). By default, merge and delete remove database rows only.
+variations report; `--kind` also accepts `#label` for editable normalized
+custom columns, which the engine refuses otherwise). By default, merge and delete remove database rows only.
 Pass `--trash` with `--apply` to move removed book directories to Calibre's
 recoverable `.caltrash`. Merge copies any missing formats into the keeper
 only after the host checks that Calibre is closed and takes a backup.

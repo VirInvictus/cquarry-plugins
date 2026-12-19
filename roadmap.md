@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.20.1.
+What is done, what is next. Updated as of v0.21.0.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.20.1)
+## Completed phases (v0.1.0 - v0.21.0)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -141,6 +141,14 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       WriteGate and PlanGate battery runs on real v28 triggers and
       constraints (#69). Closes the fixture lane from #57.
 
+- [x] **Custom-column entity renames (v0.21.0, 2026-12-19)**: Route
+      quality_check's editable series and normalized text columns through
+      scoped `plan_rename_entity` (indices preserved, unselected books
+      untouched) and accept `#label` kinds in Find Duplicates' rename
+      verb; both plugins require cquarry 2.13.0 (#68). Non-normalized
+      text keeps the per-book gated write; read-only columns stay
+      deferred.
+
 ## Deferred & next lanes
 
 - [ ] **Shared host helpers**: Consider host-owned validation for report
@@ -148,10 +156,3 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       Revisit a host selector helper when the plugin contract needs additional shared behavior. Consider an
       engine EPUB helper once callers agree on container, OPF, and spine
       fallback rules (#34).
-
-- [ ] **Custom-column entity renames**: adopt scoped custom-column
-      `plan_rename_entity` in quality_check's `fix_normalize_fields` and
-      find_duplicates' rename verb. The seam ships (cquarry 2.13.0
-      `_edit_custom_item`; the host forwards `#label` kinds since 4.20.0);
-      adopting raises floors above the v0.20.0 line and reworks the
-      per-book NFC writes.

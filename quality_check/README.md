@@ -30,7 +30,7 @@ past unreadable members and searches both representations with
 
 ## Status
 
-Quality Check requires CalibreQuarry 4.21.0 and cquarry 2.10.0 or newer.
+Quality Check requires CalibreQuarry 4.21.0 and cquarry 2.13.0 or newer.
 Cover dimension and aspect checks skip malformed JPEG frame headers.
 
 Verbs:
@@ -50,11 +50,14 @@ Verbs:
   `fix_reformat_initials` (alias `fix_author_initials`), `fix_ascii_authors`
   (alias `fix_author_ascii`), `fix_author_sort`, `fix_title_sort`,
   `check_fix_book_size`, `fix_mobi_asin` (atomic stdlib EXTH 113/504/501
-  updater plus stored-size refresh), `fix_normalize_fields` (NFC normalization
-  across writable fields, including `title` and text custom columns.
-  With `--ids` or `--search`, built-in tag and series renames affect only
-  selected books. Without a selector, normalization covers the whole
-  library. Editable custom series retain their indices. Read-only columns are reported as deferred), and
+  updater plus stored-size refresh), `fix_normalize_fields` (NFC
+  normalization across writable fields, including `title` and text
+  custom columns. With `--ids` or `--search`, built-in tag and series
+  renames affect only selected books; without a selector, normalization
+  covers the whole library. Editable custom series and normalized text
+  columns normalize through scoped entity renames that retain their
+  indices, non-normalized text keeps the per-book gated write, and
+  read-only columns are reported as deferred), and
   `check_fix_book_paths` (preview or apply folder and format-name repair
   through WriteGate). MOBI EXTH repair stages a copy and applies it through
   the same gate, which verifies the original and updates the stored size.
