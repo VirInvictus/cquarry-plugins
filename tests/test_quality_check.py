@@ -1402,6 +1402,10 @@ class TestFixAndSearch(PluginTestCase):
             db.set_custom_series_index(bid, "#cycle", 8.25)
             db.set_custom_series_index(bid, "#zero", 0.0)
             db.set_custom_series_index(other, "#cycle", 3.5)
+            # A comments column is real direct storage (no entity row to
+            # rename), so it exercises the per-book gated write fallback.
+            db.create_custom_column("plain", "Plain", "comments")
+            db.set_custom_column(bid, "plain", nfd)
         with db_connect(self.scratch) as conn:
             conn.execute(
                 "UPDATE custom_columns SET editable = 0 WHERE label = 'readonly'"
@@ -1429,7 +1433,39 @@ class TestFixAndSearch(PluginTestCase):
         self.assertEqual(db.field(other, "#cycle"), nfd)
         self.assertEqual(db.field(other, "#cycle_index"), 3.5)
         self.assertEqual(db.field(bid, "#readonly"), nfd)
+        self.assertEqual(db.field(bid, "#plain"), nfc)
         self.assertIn("#readonly", " ".join(json.loads(out)["deferred"]))
+
+    def test_normalization_renames_multi_valued_text_items(self) -> None:
+        from cquarry.write import WritableCalibreDB
+
+        bid = self._seed_author("Author")
+        other = self._seed_author("Unselected")
+        nfc = "Épopée"
+        nfd = unicodedata.normalize("NFD", nfc)
+        with contextlib.closing(WritableCalibreDB(str(self.scratch))) as db:
+            db.create_custom_column("subjects", "Subjects", "text", is_multiple=True)
+            db.set_custom_column(bid, "subjects", [nfd, "plain"])
+            db.set_custom_column(other, "subjects", [nfd])
+        code, out, err = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "fix_normalize_fields",
+                "--ids",
+                str(bid),
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code, 0, (out, err))
+        db = self._context(False).db
+        got = db.field(bid, "#subjects")
+        self.assertIn(nfc, got)
+        self.assertIn("plain", got)
+        self.assertNotIn(nfd, got)
+        self.assertIn(nfd, db.field(other, "#subjects"))
 
     def _seed_notes_sidecar(self, doc):
         """Seed a live tags entity and an NFD note for it in a minimal

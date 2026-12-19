@@ -1,5 +1,17 @@
 # Patchnotes
 
+## v0.21.0 (2026-12-19): Adopt scoped custom-column renames
+
+- Normalize editable custom columns through scoped `plan_rename_entity`:
+  series and normalized text columns rename the shared value once per
+  selection, preserving series indices and leaving unselected books
+  untouched; non-normalized text keeps the per-book gated write and
+  read-only columns stay deferred. Quality Check 0.12.0 requires cquarry
+  2.13.0 (#68).
+- Accept `#label` kinds in Find Duplicates' rename verb for editable
+  normalized custom columns; the engine refuses the rest at apply.
+  Find Duplicates 0.10.0 requires cquarry 2.13.0 (#68).
+
 ## v0.20.1 (2026-12-19): Build test scratch libraries on authentic v28 DDL
 
 - Switch the test harness to `cquarry.write.create_library()`: every

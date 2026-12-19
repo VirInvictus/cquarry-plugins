@@ -4,7 +4,7 @@
 
 schema = 1
 name = "quality_check"
-version = "0.11.1"
+version = "0.12.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -12,7 +12,7 @@ entry = "plugin:register"
 description = "A battery of cover, ePub-structure, ePub-style, MOBI/AZW, and metadata-quality checks with gated fixes (a 1:1 port of kiwidude68's Quality Check)."
 
 [requires]
-cquarry = ">=2.10.0"
+cquarry = ">=2.13.0"
 calibrequarry = ">=4.21.0"  # PlanGate.plan_notes / WriteGate.apply_notes
 
 [upstream]
