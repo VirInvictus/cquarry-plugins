@@ -556,11 +556,14 @@ MOBI_FORMATS = ("MOBI", "AZW", "AZW3")
 
 
 def read_book_mobi_exth(
-    db, book_id: int, *, formats=MOBI_FORMATS
+    db, book_id: int, *, formats=MOBI_FORMATS, bulk: dict[int, dict] | None = None
 ) -> dict[str, dict[int, bytes]]:
-    """Read EXTH records once per MOBI-family format present for ``book_id``."""
+    """Read EXTH records once per MOBI-family format present for ``book_id``.
+
+    ``bulk`` is a :meth:`cquarry.db.CalibreDB.get_formats_bulk` map taken
+    once for the whole selection; without it the per-book read is used."""
     out: dict[str, dict[int, bytes]] = {}
-    for fmt, path in _mobi_paths(db, book_id, formats=formats):
+    for fmt, path in _mobi_paths(db, book_id, formats=formats, bulk=bulk):
         try:
             out[fmt.upper()] = read_exth(path)
         except NotMobiError, ValueError, OSError:
@@ -643,10 +646,11 @@ def _mobi_check(
     return False
 
 
-def _mobi_paths(db, book_id, formats=MOBI_FORMATS):
+def _mobi_paths(db, book_id, formats=MOBI_FORMATS, bulk: dict[int, dict] | None = None):
     allowed = {f.upper() for f in formats}
+    rows = bulk.get(book_id, {}) if bulk is not None else db.get_formats(book_id)
     out = []
-    for fmt, detail in db.get_formats(book_id).items():
+    for fmt, detail in rows.items():
         if fmt.upper() not in allowed:
             continue
         p = Path(detail["path"])

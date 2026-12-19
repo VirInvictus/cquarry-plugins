@@ -54,7 +54,9 @@ suite validates manifest structure and that the API 4 host floor is compatible.
 
 Quality Check, Cover Aspect, Modify EPUB, Compress PDF, Find Duplicates, and
 Manage Series require cquarry 2.1.5 or newer for the released catalogue,
-cover, or format handling fixes.
+cover, or format handling fixes. Find Duplicates requires cquarry 2.3.0 or
+newer, and Quality Check and audit_truncation require cquarry 2.10.0 or
+newer for the engine's bulk format reads.
 
 ### API 4 storage and report behavior
 
@@ -112,8 +114,9 @@ plugin's report contract. Extract ISBN compares valid ISBNs in canonical
 ISBN-13 form and upgrades an equivalent stored ISBN-10 only by explicit
 request through the write gate. Spot Check validates its report and review paths
 before opening them.
-Quality Check requires CalibreQuarry 4.1.8 or newer. Quality Check and
-Cover Aspect require cquarry 2.1.5 or newer and skip unusable cover paths.
+Quality Check requires CalibreQuarry 4.1.8 or newer. Cover Aspect requires
+cquarry 2.1.5 or newer and Quality Check cquarry 2.10.0 or newer; both skip
+unusable cover paths.
 
 ### Upstream Calibre worker processes
 

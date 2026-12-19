@@ -1,5 +1,19 @@
 # Patchnotes
 
+## v0.18.0 (2026-12-19): Adopt cquarry bulk format reads and rating helpers
+
+- Fill merge ratings through `normalize_rating` instead of the deprecated
+  `calibre_rating_to_stars` alias, leaving no deprecation warnings (#62).
+- Read stored formats through the engine's bulk `get_formats_bulk` for
+  Quality Check size and ASIN repairs, the MOBI EXTH pass, and audit
+  truncation PDF paths. Find Duplicates requires cquarry 2.3.0 or newer;
+  Quality Check and audit_truncation require cquarry 2.10.0 or newer,
+  audit_truncation up from 1.32.0 (#63).
+- Keep the plugins' own duplicate ladders after evaluating the engine's
+  `find_duplicate_groups` helper: it lacks soundex matching, exemptions,
+  and keeper preferences (#62).
+- The CI minimum-engine lane pins cquarry 2.10.0 (#62).
+
 ## v0.17.0 (2026-12-15): Align plugin selectors and report flags
 
 - Accept repeatable `--id` and `--ids` wherever plugins select books by ID.

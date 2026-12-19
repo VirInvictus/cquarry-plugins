@@ -9,6 +9,7 @@ import json
 import os
 import sqlite3
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -563,6 +564,41 @@ class TestActions(PluginTestCase):
         conn.close()
         self.assertEqual(got4[0], 8)
         self.assertEqual(got2[0], 4)
+
+    def test_merge_rating_fill_has_no_deprecation_warning(self) -> None:
+        """The rating fill path uses normalize_rating, not the deprecated alias."""
+        _seed_library(
+            self.scratch,
+            [("Keeper Six", ["Author C"], None), ("Source Six", ["Author C"], None)],
+        )
+        conn = self._db()
+        ids = {
+            t: bid for bid, t in conn.execute("SELECT id, title FROM books").fetchall()
+        }
+        conn.execute("INSERT OR IGNORE INTO ratings (rating) VALUES (6)")
+        r6 = conn.execute("SELECT id FROM ratings WHERE rating = 6").fetchone()[0]
+        conn.execute(
+            "INSERT INTO books_ratings_link (book, rating) VALUES (?, ?)",
+            (ids["Source Six"], r6),
+        )
+        conn.commit()
+        conn.close()
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            code, _out = self._run(
+                [
+                    "merge",
+                    "--keeper",
+                    str(ids["Keeper Six"]),
+                    "--ids",
+                    str(ids["Source Six"]),
+                    "--fields",
+                    "rating",
+                ],
+                apply=True,
+            )
+        self.assertEqual(code, 0)
 
     def test_merge_multi_source_accumulates_without_clobber(self) -> None:
         _seed_library(

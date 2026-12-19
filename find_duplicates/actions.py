@@ -56,7 +56,7 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False):
     Format registrations come first so copied formats can follow a later
     keeper path change. Return no actions plan when the keeper is missing.
     """
-    from cquarry.helpers import calibre_rating_to_stars
+    from cquarry.helpers import normalize_rating
 
     db = context.db
     keeper_row = _book_row(db, keeper)
@@ -138,7 +138,7 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False):
                         )
             elif field == "rating":
                 if not cur_scalars["rating"] and source_value:
-                    stars = calibre_rating_to_stars(source_value)
+                    stars = normalize_rating(source_value)
                     if stars is not None:
                         scalar_actions.append(
                             _field_action(context, keeper, "rating", stars)

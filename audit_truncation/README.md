@@ -6,7 +6,7 @@ Compare recorded page counts with the actual PDFs.
 cquarry plugin run --library METADATA_DB audit_truncation scan [--search EXPR | --ids IDS] [--tolerance FRACTION] [--quiet] [--format text|json]
 ```
 
-Requires Poppler’s `pdfinfo` for PDF measurement. Missing or unreadable PDFs are reported as skips. Exit 1 indicates page-count or stale-data findings.
+Requires CalibreQuarry 3.101.0, cquarry 2.10.0, and Poppler's `pdfinfo` for PDF measurement. Missing or unreadable PDFs are reported as skips. Exit 1 indicates page-count or stale-data findings.
 
 Quiet text output contains distinct book IDs. PDFs count as checked after a successful page probe. Tolerance must be finite and nonnegative.
 
