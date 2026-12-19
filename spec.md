@@ -114,9 +114,11 @@ plugin's report contract. Extract ISBN compares valid ISBNs in canonical
 ISBN-13 form and upgrades an equivalent stored ISBN-10 only by explicit
 request through the write gate. Spot Check validates its report and review paths
 before opening them.
-Quality Check requires CalibreQuarry 4.1.8 or newer. Cover Aspect requires
+Quality Check requires CalibreQuarry 4.21.0 or newer. Cover Aspect requires
 cquarry 2.1.5 or newer and Quality Check cquarry 2.10.0 or newer; both skip
-unusable cover paths.
+unusable cover paths. `fix_normalize_notes` runs the whole-sidecar NFC pass
+through the host's notes gate; selectors do not narrow it, and an absent or
+already-normalized sidecar is a no-op.
 
 ### Upstream Calibre worker processes
 

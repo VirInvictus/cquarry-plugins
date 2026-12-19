@@ -8,6 +8,7 @@ import json
 import shutil
 import sqlite3
 import struct
+import subprocess
 import tempfile
 import unicodedata
 import unittest
@@ -1410,6 +1411,123 @@ class TestFixAndSearch(PluginTestCase):
         self.assertEqual(db.field(other, "#cycle_index"), 3.5)
         self.assertEqual(db.field(bid, "#readonly"), nfd)
         self.assertIn("#readonly", " ".join(json.loads(out)["deferred"]))
+
+    def _seed_notes_sidecar(self, doc):
+        """Seed a live tags entity and an NFD note for it in a minimal
+        .calnotes sidecar; returns (notes_db_path, item_id). The minimal
+        schema serves the stdlib-read paths only (planning and preview);
+        the real dispatch tier seeds through Calibre itself."""
+        with db_connect(self.scratch) as conn:
+            conn.execute("INSERT INTO tags (name) VALUES ('Notes Tag')")
+            item = conn.execute(
+                "SELECT id FROM tags WHERE name = 'Notes Tag'"
+            ).fetchone()[0]
+        sidecar = self.scratch.parent / ".calnotes"
+        sidecar.mkdir(exist_ok=True)
+        notes_db = sidecar / "notes.db"
+        with db_connect(notes_db) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS notes"
+                " (id INTEGER PRIMARY KEY, colname TEXT NOT NULL,"
+                " item INTEGER NOT NULL, doc TEXT NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO notes (colname, item, doc) VALUES ('tags', ?, ?)",
+                (item, doc),
+            )
+        return notes_db, item
+
+    def test_fix_normalize_notes_dry_run_plans_nfc_rewrites(self) -> None:
+        nfd_doc = unicodedata.normalize("NFD", "Na\u00efve reading notes")
+        db_path, item = self._seed_notes_sidecar(nfd_doc)
+        code, out, err = self.run_verb(
+            ["fix", "--key", "fix_normalize_notes", "--format", "json"]
+        )
+        self.assertEqual(code, 0, err)
+        payload = json.loads(out)
+        self.assertFalse(payload["applied"])
+        self.assertTrue(payload["dry_run"])
+        self.assertEqual(payload["action_count"], 1)
+        self.assertIn(f"tags[{item}]", payload["actions"][0])
+        with db_connect(db_path) as conn:
+            got = conn.execute(
+                "SELECT doc FROM notes WHERE item = ?", (item,)
+            ).fetchone()[0]
+        self.assertEqual(got, nfd_doc)
+
+    def test_fix_normalize_notes_without_a_sidecar_is_a_noop(self) -> None:
+        code, out, err = self.run_verb(
+            ["fix", "--key", "fix_normalize_notes", "--format", "json"]
+        )
+        self.assertEqual(code, 0, err)
+        payload = json.loads(out)
+        self.assertEqual(payload["action_count"], 0)
+        self.assertFalse(payload["applied"])
+
+    @unittest.skipUnless(
+        shutil.which("calibre-debug") and shutil.which("calibredb"),
+        "Calibre CLI is unavailable",
+    )
+    def test_fix_normalize_notes_applies_through_the_notes_gate(self) -> None:
+        # The notes dispatch needs a library Calibre itself accepts
+        # (set_notes_for refuses the synthetic scratch shape), so this
+        # tier builds a real calibredb library, seeds the note through
+        # Calibre's own API, corrupts the doc to NFD, and runs the verb.
+        nfd_doc = unicodedata.normalize("NFD", "Na\u00efve reading notes")
+        nfc_doc = unicodedata.normalize("NFC", nfd_doc)
+        real_lib = self.tmp / "reallib"
+        real_lib.mkdir()
+        book = self.tmp / "one.txt"
+        book.write_text("One content\n", encoding="utf-8")
+        subprocess.run(
+            [
+                shutil.which("calibredb"),
+                "--with-library",
+                str(real_lib),
+                "add",
+                "--title",
+                "One",
+                "--authors",
+                "Alpha One",
+                "--tags",
+                "Notes Tag",
+                str(book),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=600,
+        )
+        self.scratch = real_lib / "metadata.db"
+        with db_connect(self.scratch) as conn:
+            item = conn.execute(
+                "SELECT id FROM tags WHERE name = 'Notes Tag'"
+            ).fetchone()[0]
+        bootstrap = self.tmp / "seed_notes.py"
+        bootstrap.write_text(
+            "from calibre.library import db\n"
+            f"cache = db({str(real_lib)!r}).new_api\n"
+            f"cache.set_notes_for('tags', {item}, {nfd_doc!r})\n"
+            "print('seeded')\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [shutil.which("calibre-debug"), "-e", str(bootstrap)],
+            check=True,
+            capture_output=True,
+            timeout=600,
+        )
+        notes_db = real_lib / ".calnotes" / "notes.db"
+        code, out, err = self.run_verb(
+            ["fix", "--key", "fix_normalize_notes", "--format", "json"], apply=True
+        )
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out)["applied"])
+        with db_connect(notes_db) as conn:
+            got = conn.execute(
+                "SELECT doc FROM notes WHERE colname = 'tags' AND item = ?",
+                (item,),
+            ).fetchone()[0]
+        self.assertEqual(got, nfc_doc)
 
     def test_check_fix_book_paths_dry_run_then_repairs_the_catalogued_file(
         self,

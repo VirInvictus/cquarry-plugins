@@ -30,7 +30,7 @@ past unreadable members and searches both representations with
 
 ## Status
 
-Quality Check requires CalibreQuarry 4.1.8 and cquarry 2.10.0 or newer.
+Quality Check requires CalibreQuarry 4.21.0 and cquarry 2.10.0 or newer.
 Cover dimension and aspect checks skip malformed JPEG frame headers.
 
 Verbs:
@@ -58,7 +58,10 @@ Verbs:
   `check_fix_book_paths` (preview or apply folder and format-name repair
   through WriteGate). MOBI EXTH repair stages a copy and applies it through
   the same gate, which verifies the original and updates the stored size.
-  `fix_normalize_notes` stays deferred awaiting a host notes writer;
+  `fix_normalize_notes` plans the whole-sidecar NFC pass through the host's
+  notes gate and applies it behind the snapshot rail; selectors do not
+  narrow the whole-library pass, and an absent or already-normalized
+  sidecar is a no-op.
   `cleanup_opf_files` stays declined per upstream's warning.
 - `search-epub --pattern REGEX [--scope html,plaintext,css,opf,ncx,zip] [--ignore-case|--case-sensitive] [--all-matches] [--exclude-matches] [--ids ID,... | --search QUERY] [--format text|json]`:
   saved-regex content and archive-entry search with 25-character context.

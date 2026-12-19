@@ -1,5 +1,17 @@
 # Patchnotes
 
+## v0.19.0 (2026-12-19): Implement note normalization on the host notes seam
+
+- Add `fix --key fix_normalize_notes`: plan the whole-sidecar NFC pass
+  through the host's notes gate, preview rail-free rows in dry-run, and
+  apply through `WriteGate.apply_notes` with the snapshot and
+  closed-Calibre rails. An absent or already-normalized sidecar is a
+  no-op; `--ids` and `--search` do not narrow the whole-library pass (#64).
+- Quality Check requires CalibreQuarry 4.21.0 for the notes seam (the
+  engine's notes tier needs cquarry 2.15.0, which the host floor carries
+  transitively). The CI minimum-engine lane pins cquarry 2.15.0 and
+  calibrequarry 4.21.0 (#64).
+
 ## v0.18.0 (2026-12-19): Adopt cquarry bulk format reads and rating helpers
 
 - Fill merge ratings through `normalize_rating` instead of the deprecated

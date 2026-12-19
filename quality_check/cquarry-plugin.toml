@@ -4,7 +4,7 @@
 
 schema = 1
 name = "quality_check"
-version = "0.10.1"
+version = "0.11.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -13,7 +13,7 @@ description = "A battery of cover, ePub-structure, ePub-style, MOBI/AZW, and met
 
 [requires]
 cquarry = ">=2.10.0"
-calibrequarry = ">=4.1.8"  # scoped PlanGate.plan_rename_entity
+calibrequarry = ">=4.21.0"  # PlanGate.plan_notes / WriteGate.apply_notes
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"

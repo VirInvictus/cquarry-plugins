@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.18.0.
+What is done, what is next. Updated as of v0.19.0.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.17.0)
+## Completed phases (v0.1.0 - v0.19.0)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -125,6 +125,10 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       engine's bulk `get_formats_bulk` in Quality Check and audit_truncation
       (#62, #63).
 
+- [x] **Notes seam (v0.19.0, 2026-12-19)**: Implement `fix_normalize_notes`
+      on the host's notes gate (plan, rail-free preview, apply with the
+      snapshot rail), raising the Quality Check host floor to 4.21.0 (#64).
+
 ## Deferred & next lanes
 
 - [ ] **Shared host helpers**: Consider host-owned validation for report
@@ -132,6 +136,3 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       Revisit a host selector helper when the plugin contract needs additional shared behavior. Consider an
       engine EPUB helper once callers agree on container, OPF, and spine
       fallback rules (#34).
-
-- [ ] **Category note normalization**: add a `.calnotes/notes.db` write seam
-      for `fix_normalize_notes`.
