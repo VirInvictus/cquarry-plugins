@@ -33,6 +33,18 @@ from tests._harness import (
 PLUGIN_DIR = REPO / "quality_check"
 plugin = load_plugin("quality_check")
 
+if HOST_AVAILABLE:
+    # Capture the real guard before setUp patches it: the live notes tier
+    # dispatches through Calibre's own binaries, which refuse a second
+    # writer while the main Calibre program runs.
+    from cquarry_cli import guards as _cq_guards
+
+    _REAL_CALIBRE_RUNNING = _cq_guards.calibre_running
+else:
+
+    def _REAL_CALIBRE_RUNNING():
+        return True
+
 
 def _make_epub(
     path: Path,
@@ -1465,8 +1477,10 @@ class TestFixAndSearch(PluginTestCase):
         self.assertFalse(payload["applied"])
 
     @unittest.skipUnless(
-        shutil.which("calibre-debug") and shutil.which("calibredb"),
-        "Calibre CLI is unavailable",
+        shutil.which("calibre-debug")
+        and shutil.which("calibredb")
+        and not _REAL_CALIBRE_RUNNING(),
+        "the live notes tier needs an installed, closed Calibre",
     )
     def test_fix_normalize_notes_applies_through_the_notes_gate(self) -> None:
         # The notes dispatch needs a library Calibre itself accepts

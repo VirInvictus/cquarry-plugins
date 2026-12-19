@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
-import shutil
 import sys
 from collections import defaultdict
 from datetime import datetime
@@ -50,11 +49,12 @@ def _book_row(db, book_id):
     return db.get_book(book_id, include_comments=True)
 
 
-def _plan_merge(context, keeper, sources, fields, *, trash=False):
-    """Return the actions, report lines, format copies, and found source count.
+def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
+    """Return the actions, report lines, format installs, and found source count.
 
-    Format registrations come first so copied formats can follow a later
-    keeper path change. Return no actions plan when the keeper is missing.
+    Format installs come first so added formats can follow a later keeper
+    path change; the engine copies each file atomically inside the guarded
+    batch. Return no actions plan when the keeper is missing.
     """
     from cquarry.helpers import normalize_rating
 
@@ -63,8 +63,6 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False):
     if keeper_row is None:
         return None, [], [], 0
     keeper_formats = set(db.get_formats(keeper).keys())
-    root = Path(context.db_path).parent
-    keeper_dir = root / keeper_row["path"]
     format_actions: list = []
     scalar_actions: list = []
     remove_actions: list = []
@@ -72,8 +70,7 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False):
         f"merge: keeper #{keeper} {keeper_row['title']!r}; "
         f"sources: {', '.join('#' + str(s) for s in sources)}"
     ]
-    copies: list[tuple[str, Path, Path, int]] = []
-    planned_dests: set[Path] = set()
+    copies: list[tuple[str, Path]] = []
     orig_lists = {
         f: list(keeper_row.get(f) or []) for f in ("authors", "tags", "languages")
     }
@@ -98,21 +95,18 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False):
             if not src_path.exists():
                 lines.append(f"    {fmt}: FILE MISSING ({src_path}), skipped")
                 continue
-            stem = f"merge{source}"
-            size = src_path.stat().st_size
-            dest = keeper_dir / f"{stem}.{fmt.lower()}"
-            counter = 2
-            while dest.exists() or dest.is_symlink() or dest in planned_dests:
-                dest = keeper_dir / f"{stem}-{counter}.{fmt.lower()}"
-                counter += 1
-            planned_dests.add(dest)
-            copies.append((fmt, src_path, dest, size))
+            copies.append((fmt, src_path))
+            # replace=False keeps any residual data-row collision a loud
+            # refusal instead of an overwrite; the engine's journalled
+            # copy aborts the whole batch on one refused install.
             format_actions.append(
-                context.plan.plan_add_format(keeper, fmt, dest.stem, size)
+                context.plan.plan_add_format_file(
+                    keeper, fmt, src_path, replace=False, quiet=quiet
+                )
             )
             lines.append(
-                f"    {fmt}: copy {src_path.name} -> {dest.name} "
-                f"({size} bytes), register on keeper"
+                f"    {fmt}: install {src_path.name} on keeper"
+                " through the engine's journalled copy"
             )
             keeper_formats.add(fmt)
         for field in fields:
@@ -199,62 +193,9 @@ def _field_action(context, book_id, field, value):
     raise ValueError(f"field {field!r} is not mergeable")
 
 
-def _apply_merge(context, keeper, actions, copies, *, json_mode):
-    """Run file copies with their registrations inside the guarded batch."""
-    installed: list[tuple[str, Path]] = []
-    created_dirs: list[Path] = []
-    library = context.library_dir.resolve()
-
-    def copy_action(copy, register):
-        fmt, src, dest, size = copy
-
-        def apply(writer):
-            parent = dest.parent.resolve()
-            if not parent.is_relative_to(library) or parent == library:
-                raise ValueError(
-                    "merge destination must be in the keeper's library folder"
-                )
-            dest_path = parent / dest.name
-            missing = []
-            while not parent.exists():
-                missing.append(parent)
-                parent = parent.parent
-            for directory in reversed(missing):
-                directory.mkdir()
-                created_dirs.append(directory)
-
-            with src.open("rb") as source, dest_path.open("xb") as output:
-                installed.append((fmt, dest_path))
-                shutil.copyfileobj(source, output)
-            if dest_path.stat().st_size != size:
-                raise ValueError(f"source format changed size during merge: {src}")
-            shutil.copymode(src, dest_path)
-            return register(writer)
-
-        return apply
-
-    guarded = [
-        (label, copy_action(copy, register))
-        for copy, (label, register) in zip(copies, actions[: len(copies)], strict=True)
-    ]
-    code = 1
-    try:
-        code = _apply_actions(
-            context, guarded + actions[len(copies) :], json_mode=json_mode
-        )
-        return code
-    finally:
-        if code and (installed or created_dirs):
-            # An error during post-commit work can leave registered formats.
-            # Keep those files even if WriteGate reports a failed operation.
-            context.close()
-            registered = context.db.get_formats(keeper)
-            for fmt, path in reversed(installed):
-                if fmt not in registered:
-                    path.unlink(missing_ok=True)
-            for directory in reversed(created_dirs):
-                with contextlib.suppress(OSError):
-                    directory.rmdir()
+def _apply_merge(context, actions, *, json_mode):
+    """Run the merge batch (install actions included) through WriteGate."""
+    return _apply_actions(context, actions, json_mode=json_mode)
 
 
 def merge(context, argv: list[str]) -> int:
@@ -297,8 +238,9 @@ def merge(context, argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
+    json_mode = args.quiet or args.format == "json"
     actions, lines, copies, found_sources = _plan_merge(
-        context, args.keeper, sources, fields, trash=args.trash
+        context, args.keeper, sources, fields, trash=args.trash, quiet=json_mode
     )
     if actions is None:
         print(f"ERROR: keeper book #{args.keeper} not found", file=sys.stderr)
@@ -333,13 +275,7 @@ def merge(context, argv: list[str]) -> int:
         if args.format != "json":
             print(f"plan: {len(actions)} action(s) in one transaction")
         return 0
-    code = (
-        _apply_merge(
-            context, args.keeper, actions, copies, json_mode=args.format == "json"
-        )
-        if actions
-        else 0
-    )
+    code = _apply_merge(context, actions, json_mode=json_mode) if actions else 0
     if _emit_json(
         context,
         args,

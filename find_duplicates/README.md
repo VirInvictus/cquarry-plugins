@@ -1,8 +1,8 @@
 # find_duplicates
 
 A 1:1 port of kiwidude68's **Find Duplicates** calibre plugin for the
-CalibreQuarry plugin system. Requires CalibreQuarry 3.101.0 and cquarry
-2.3.0 or newer.
+CalibreQuarry plugin system. Requires CalibreQuarry 4.21.0 and cquarry
+2.4.0 or newer.
 
 ## Upstream provenance (attribution)
 

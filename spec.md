@@ -54,9 +54,10 @@ suite validates manifest structure and that the API 4 host floor is compatible.
 
 Quality Check, Cover Aspect, Modify EPUB, Compress PDF, Find Duplicates, and
 Manage Series require cquarry 2.1.5 or newer for the released catalogue,
-cover, or format handling fixes. Find Duplicates requires cquarry 2.3.0 or
-newer, and Quality Check and audit_truncation require cquarry 2.10.0 or
-newer for the engine's bulk format reads.
+cover, or format handling fixes. Find Duplicates requires cquarry 2.4.0 or
+newer and CalibreQuarry 4.21.0 for the journalled merge installs, and
+Quality Check and audit_truncation require cquarry 2.10.0 or newer for the
+engine's bulk format reads.
 
 ### API 4 storage and report behavior
 
@@ -142,9 +143,10 @@ when no start or indent override applies. Outdents advance to the next
 coarser boundary, and the Calibre title worker writes its sort order to a
 separate JSON file.
 
-These three ports require CalibreQuarry 3.103.0 or newer. Count Pages requires
-cquarry 1.33.0 or newer. Manage Series and Modify EPUB require cquarry
-2.1.5 or newer.
+Count Pages and Modify EPUB require CalibreQuarry 3.103.0 or newer, and
+Manage Series requires CalibreQuarry 4.21.0 or newer for the series-index
+seam. Count Pages requires cquarry 1.33.0 or newer. Manage Series and
+Modify EPUB require cquarry 2.1.5 or newer.
 
 ### Source discovery
 

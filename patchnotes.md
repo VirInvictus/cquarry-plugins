@@ -1,5 +1,25 @@
 # Patchnotes
 
+## v0.20.0 (2026-12-19): Delegate path construction and adopt scoped plan seams
+
+- Delegate Quality Check's expected book-path construction to the engine's
+  `construct_book_path` and drop the legacy author-sort SQL fallback that
+  predates hydrated rows (#57).
+- Move merge format installs through the engine's journalled
+  `add-format-file` action: copy, registration, and the pages and FTS
+  follow-ups land as one atomic batch step, and a failed later action
+  rolls the install back. A format whose canonical destination file
+  already exists untracked (a removed format row whose file stayed)
+  refuses the merge loudly instead of overwriting. Find Duplicates 0.9.0
+  requires cquarry 2.4.0 and CalibreQuarry 4.21.0 (#57).
+- Plan index-only Manage Series renumbers through the host's
+  `plan_set_series_index` seam instead of re-setting the series; Manage
+  Series 0.2.1 requires CalibreQuarry 4.21.0 (#57).
+- Keep the per-book gated writes for custom-column NFC normalization this
+  release: the engine's scoped custom-column rename seam exists (cquarry
+  2.13.0, host 4.20.0), but adopting it raises plugin floors above this
+  batch's and reworks the NFC write path, so it moves to its own lane (#57).
+
 ## v0.19.0 (2026-12-19): Implement note normalization on the host notes seam
 
 - Add `fix --key fix_normalize_notes`: plan the whole-sidecar NFC pass

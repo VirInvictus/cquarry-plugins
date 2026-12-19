@@ -323,6 +323,13 @@ def renumber(context, argv):
                     book_id, label, series, row["index"]
                 )
             )
+        elif (
+            (row.get("original_series") or "") == series
+            and row.get("original_index") is not None
+            and row["index"] != row["original_index"]
+        ):
+            # The series is unchanged; only the index moves.
+            actions.append(context.plan.plan_set_series_index(book_id, row["index"]))
         else:
             actions.append(context.plan.plan_set_series(book_id, series, row["index"]))
 

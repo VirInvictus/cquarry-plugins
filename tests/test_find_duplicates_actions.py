@@ -667,6 +667,32 @@ class TestActions(PluginTestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("9999", err)
 
+    def test_merge_keeps_the_keepers_own_format_on_collision(self) -> None:
+        _seed_library(
+            self.scratch, [("Keeper", ["Author"], None), ("Source", ["Author"], None)]
+        )
+        conn = self._db()
+        keeper, dup = [
+            row[0] for row in conn.execute("SELECT id FROM books ORDER BY id")
+        ]
+        conn.close()
+        keeper_payload = b"the keeper's own epub"
+        source_payload = b"the source epub payload"
+        keeper_epub = _install_format(
+            self.scratch, keeper, "EPUB", keeper_payload, stem="Kep"
+        )
+        source_epub = _install_format(self.scratch, dup, "EPUB", source_payload)
+        code, out = self._run(
+            ["merge", "--keeper", str(keeper), "--ids", str(dup)], apply=True
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(keeper_epub.read_bytes(), keeper_payload)
+        self.assertEqual(source_epub.read_bytes(), source_payload)
+        with self._context(False) as context:
+            formats = context.format_paths(keeper)
+        self.assertIn("EPUB", formats)
+        self.assertEqual(Path(formats["EPUB"]).read_bytes(), keeper_payload)
+
     def test_merge_rolls_back_copied_files_on_apply_failure(self) -> None:
         _seed_library(
             self.scratch,

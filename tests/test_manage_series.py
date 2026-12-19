@@ -8,7 +8,12 @@ from pathlib import Path
 from unittest import TestCase, mock, skipUnless
 
 from manage_series import plugin
-from tests._harness import PluginTestCase, ensure_custom_column_schema, verify
+from tests._harness import (
+    PluginTestCase,
+    db_connect,
+    ensure_custom_column_schema,
+    verify,
+)
 
 
 class TestManageSeries(PluginTestCase):
@@ -57,6 +62,52 @@ class TestManageSeries(PluginTestCase):
             self.assertEqual(books["Empty slot"]["series_index"], 3.1)
             self.assertEqual(books["Empty slot"]["formats"], [])
             self.assertEqual(books["Scratch One"]["series_index"], 4)
+
+    def test_index_only_renumber_moves_indices_through_the_seam(self):
+        # Books already in the target series move indices only, riding
+        # plan_set_series_index instead of re-setting the whole series.
+        with db_connect(self.scratch) as conn:
+            conn.execute("INSERT INTO series (name) VALUES ('Cycle')")
+            sid = conn.execute("SELECT id FROM series WHERE name = 'Cycle'").fetchone()[
+                0
+            ]
+            for bid, idx in ((1, 1.0), (2, 2.0)):
+                conn.execute(
+                    "INSERT INTO books_series_link (book, series) VALUES (?, ?)",
+                    (bid, sid),
+                )
+                conn.execute(
+                    "UPDATE books SET series_index = ? WHERE id = ?", (idx, bid)
+                )
+        plan = self.tmp / "plan-idx.json"
+        plan.write_text(
+            json.dumps([{"id": 1, "indent": 0}, {"id": 2, "indent": 0}]),
+            encoding="utf-8",
+        )
+        args = [
+            "renumber",
+            "--plan",
+            str(plan),
+            "--series",
+            "Cycle",
+            "--start",
+            "3",
+            "--format",
+            "json",
+        ]
+        rc, out, err = self.run_verb(args)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(
+            [(row["id"], row["index"]) for row in json.loads(out)["books"]],
+            [(1, 3), (2, 4)],
+        )
+        rc, out, err = self.run_verb(args, apply=True)
+        self.assertEqual(rc, 0, out + err)
+        with self.make_context() as context:
+            books = {row["title"]: row for row in context.db.get_all_books()}
+            self.assertEqual(books["Scratch One"]["series"], "Cycle")
+            self.assertEqual(books["Scratch One"]["series_index"], 3)
+            self.assertEqual(books["Scratch Two"]["series_index"], 4)
 
     def test_search_orders_only_selected_books(self):
         rc, out, err = self.run_verb(
