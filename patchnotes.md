@@ -7,9 +7,13 @@
   constraints, and annotations_fts instead of the lightweight fixture
   schema (#69).
 - Fixture adaptations the real schema forced: raw test connections
-  register Calibre's trigger UDFs, the stable-library-uuid tests update
-  the real `library_id` row, and the truncation staleness test pins the
-  scan timestamp the real column now defaults (#69).
+  register Calibre's trigger UDFs; the stable-library-uuid tests update
+  the real `library_id` row; the `conversion_options` creates are
+  idempotent against the real table; the language-aware title-sort
+  fixture writes its sort through a non-title update (the v28 insert
+  trigger rewrites sort through the default UDF); and the truncation
+  staleness test pins the scan timestamp the real column now defaults
+  (#69).
 
 ## v0.20.0 (2026-12-19): Delegate path construction and adopt scoped plan seams
 
