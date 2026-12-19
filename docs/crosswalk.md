@@ -176,7 +176,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | `cleanup_opf_files` (save-to-disk orphan cleanup) | declined | On upstream's own warning: never run against the calibre library itself. Recorded. |
 | `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Atomic stdlib MOBI EXTH updater in `quality_check/mobi_exth.py` (shifts PalmDB offsets, preserves existing EXTH/DRM/title, rolls back on apply failure) plus `plan_refresh_format_size`. |
 | `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | Exclusion list carried verbatim; writable fields apply through `PlanGate` (including `title` and writable text custom columns). Built-in tag and series renames respect `--ids` and `--search`. Editable custom series are normalized with their existing indices. Read-only columns are deferred. |
-| `fix_normalize_notes` (NFC over category notes; calibre >= 7 notes API) | deferred | Needs a Calibre-compatible category-note writer (CalibreQuarry #113). |
+| `fix_normalize_notes` (NFC over category notes; calibre >= 7 notes API) | ported | The whole-sidecar NFC pass plans through `PlanGate.plan_notes` and applies through `WriteGate.apply_notes` (the engine's calibre-debug dispatch behind the snapshot rail). `normalize_colnames` stays off: upstream's fix normalizes note docs, not colnames. An absent or already-normalized sidecar is an honest no-op (CalibreQuarry #113). |
 
 ### Config and exclusions
 

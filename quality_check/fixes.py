@@ -27,6 +27,7 @@ FIX_KEYS = (
     "check_fix_book_paths",
     "fix_mobi_asin",
     "fix_normalize_fields",
+    "fix_normalize_notes",
 )
 SELECTION_ONLY_FIXES = frozenset(
     {
@@ -142,6 +143,8 @@ def fix(context, argv: list[str]) -> int:
         return _run_fix_mobi_asin(
             context, args, ids, db, books_by_id, effective_write=effective_write
         )
+    if args.key == "fix_normalize_notes":
+        return _run_fix_normalize_notes(context, args, effective_write=effective_write)
 
     actions, lines, deferred = _plan_fix(context, args, ids, db, books_by_id)
 
@@ -209,6 +212,120 @@ def fix(context, argv: list[str]) -> int:
             "actions": [label for label, _act in actions],
             "applied": code == 0,
             "deferred": deferred,
+            "dry_run": False,
+            "exit_code": code,
+            "key": args.key,
+            "plan_lines": lines,
+        },
+    ):
+        return 2
+    if args.format != "json":
+        if code == 0:
+            print(f"applied {len(actions)} fix action(s)")
+    return code
+
+
+def _preview_notes(reader, op) -> list[dict]:
+    """Rail-free preview rows through the engine's NotesWriter read seam.
+
+    WriteGate.dry_run_notes is apply-time only (the dry-run context
+    refuses context.write), so the verb previews over its own read
+    connection like the host's preview_notes_write does."""
+    from cquarry.writenotes import NotesWriter
+
+    writer = NotesWriter(reader)
+    plan = writer.plan_notes(
+        normalize_colnames=op.normalize_colnames,
+        nfc_normalize_docs=op.nfc_normalize_docs,
+        set_notes=list(op.set_notes) or None,
+        repoints=list(op.repoints) or None,
+        gc_resources=op.gc_resources,
+    )
+    return writer.dry_run(plan)
+
+
+def _run_fix_normalize_notes(context, args, *, effective_write: bool) -> int:
+    """NFC-normalize every stored note doc through the host's notes seam.
+
+    Upstream's fix is a whole-library pass over the notes sidecar, so
+    --ids and --search do not narrow it. An absent or already-normalized
+    sidecar is an honest no-op; the apply-time snapshot, closed-Calibre
+    guard, and verification reporting belong to WriteGate.apply_notes."""
+    json_mode = args.quiet or args.format == "json"
+    op = context.plan.plan_notes(nfc_normalize_docs=True)
+    try:
+        rows = _preview_notes(context.db, op)
+    except ImportError:
+        print(
+            "ERROR: the notes write seam needs cquarry >= 2.15.0 (the"
+            " opt-in cquarry.writenotes tier); the installed engine is older",
+            file=sys.stderr,
+        )
+        return 2
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    actions = [f"{row['target']}: {row['effect']}" for row in rows]
+    lines = [f"  note {action}" for action in actions]
+    if not effective_write:
+        if _emit_json(
+            context,
+            args,
+            {
+                "action_count": len(actions),
+                "actions": actions,
+                "applied": False,
+                "deferred": [],
+                "dry_run": True,
+                "exit_code": 0,
+                "key": args.key,
+                "plan_lines": lines,
+            },
+        ):
+            return 2
+        if args.format == "json":
+            return 0
+        print("DRY RUN: fix plan (--apply executes)")
+        if not args.quiet:
+            for line in lines:
+                print(line)
+        print(f"plan: {len(actions)} action(s)")
+        return 0
+
+    if args.format == "text" and not args.quiet:
+        for line in lines:
+            print(line)
+    if not actions:
+        if _emit_json(
+            context,
+            args,
+            {
+                "action_count": 0,
+                "actions": [],
+                "applied": False,
+                "deferred": [],
+                "dry_run": False,
+                "exit_code": 0,
+                "key": args.key,
+                "plan_lines": lines,
+            },
+        ):
+            return 2
+        if args.format != "json":
+            print("nothing to apply")
+        return 0
+
+    code = context.write.apply_notes(
+        context.db_path, op, backup_dir=context.backup_dir, quiet=json_mode
+    )
+    if _emit_json(
+        context,
+        args,
+        {
+            "action_count": len(actions),
+            "actions": actions,
+            "applied": code == 0,
+            "deferred": [],
             "dry_run": False,
             "exit_code": code,
             "key": args.key,
