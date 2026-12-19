@@ -39,5 +39,5 @@ jobs:
       - if: matrix.dependencies == 'published'
         run: pip install calibrequarry
       - if: matrix.dependencies == 'minimum-engine'
-        run: pip install cquarry==2.13.0 calibrequarry==4.21.0
+        run: pip install cquarry==2.15.0 calibrequarry==4.21.0
       - run: python -m unittest discover -s tests
