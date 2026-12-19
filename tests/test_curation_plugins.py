@@ -148,7 +148,7 @@ class TestCurationPlugins(PluginTestCase):
     def test_conversion_profiles_report_the_blob_size(self):
         with db_connect(self.scratch) as con:
             con.execute(
-                "CREATE TABLE conversion_options (book INTEGER, format TEXT, data BLOB)"
+                "CREATE TABLE IF NOT EXISTS conversion_options (book INTEGER, format TEXT, data BLOB)"
             )
             con.executemany(
                 "INSERT INTO conversion_options(format, book, data) VALUES (?, ?, ?)",
@@ -182,10 +182,10 @@ class TestCurationPlugins(PluginTestCase):
                 "INSERT INTO comments(book, text) VALUES (1, '<p>**bad**</p>'), (2, '<p>Good.</p>')"
             )
             conn.execute(
-                "CREATE TABLE conversion_options (book INTEGER, format TEXT, data BLOB)"
+                "CREATE TABLE IF NOT EXISTS conversion_options (book INTEGER, format TEXT, data BLOB)"
             )
             conn.executemany(
-                "INSERT INTO conversion_options VALUES (?, 'PIPE', ?)",
+                "INSERT INTO conversion_options (book, format, data) VALUES (?, 'PIPE', ?)",
                 [(1, b"one"), (2, b"two")],
             )
         file = self.tmp / "report.json"
@@ -321,7 +321,7 @@ class TestCurationPlugins(PluginTestCase):
             )
             con.execute(
                 "INSERT OR REPLACE INTO books_pages_link "
-                "(book, pages, format, format_size, needs_scan) VALUES (1, 12, 'PDF', 8, 1)"
+                "(book, pages, format, format_size, timestamp, needs_scan) VALUES (1, 12, 'PDF', 8, '2100-01-01 00:00:00', 1)"
             )
         result = CompletedProcess(["pdfinfo"], 0, stdout="Pages: 4\n")
         with mock.patch("subprocess.run", return_value=result) as run:

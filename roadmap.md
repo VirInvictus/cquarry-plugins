@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.20.0.
+What is done, what is next. Updated as of v0.20.1.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.20.0)
+## Completed phases (v0.1.0 - v0.20.1)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -133,9 +133,13 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       path construction to the engine, move merge format installs onto the
       engine's journalled add-format-file action, and adopt
       `plan_set_series_index` for index-only renumbers (#57). The suite's
-      scratch libraries still build through the host's lightweight fixture
-      DDL; only the verify probes run on authentic v28 `create_library()`
-      libraries, so the write battery's fixture switch stays a lane.
+      scratch libraries build through authentic v28 `create_library()`
+      since v0.20.1.
+
+- [x] **Authentic fixtures (v0.20.1, 2026-12-19)**: Build the suite's
+      scratch libraries through `cquarry.write.create_library()` so the
+      WriteGate and PlanGate battery runs on real v28 triggers and
+      constraints (#69). Closes the fixture lane from #57.
 
 ## Deferred & next lanes
 

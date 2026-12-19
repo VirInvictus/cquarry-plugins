@@ -6,7 +6,6 @@ import contextlib
 import io
 import json
 import shutil
-import sqlite3
 import struct
 import subprocess
 import tempfile
@@ -18,6 +17,7 @@ from unittest import mock
 
 from tests._harness import (
     ENGINE_AVAILABLE,
+    connect_udfs,
     HOST_AVAILABLE,
     REPO,
     PluginTestCase,
@@ -249,6 +249,13 @@ class TestCheckVerb(PluginTestCase):
                 "INSERT INTO books_languages_link (book, lang_code) VALUES (?, ?)",
                 (bid, lid),
             )
+            # The v28 insert trigger rewrites sort through the default
+            # title_sort UDF; real libraries hold language-aware sorts,
+            # so write it the way the GUI layer does (a non-title update
+            # does not refire the trigger).
+            conn.execute(
+                "UPDATE books SET sort = 'Petit Prince, Le' WHERE id = ?", (bid,)
+            )
         _code, out = self._check(
             ["check", "--family", "metadata", "--ids", str(bid), "--format", "json"]
         )
@@ -288,7 +295,7 @@ class TestCheckVerb(PluginTestCase):
             _make_epub(self.tmp / "b.epub", docs, opf_extras=extras)
             shutil.copy(self.tmp / "b.epub", self.tmp / "src.epub")
         # install the format at the engine's layout
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         row = conn.execute("SELECT path FROM books WHERE id = ?", (book_id,)).fetchone()
         conn.execute(
             "INSERT INTO data (book, format, uncompressed_size, name)"
@@ -742,7 +749,7 @@ class TestFixAndSearch(PluginTestCase):
             )
         self.assertEqual(code, 0)
         self.assertIn("DRY RUN", buffer.getvalue())
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         name = conn.execute(
             "SELECT a.name FROM books_authors_link bl"
             " JOIN authors a ON a.id = bl.author WHERE bl.book = ?",
@@ -759,7 +766,7 @@ class TestFixAndSearch(PluginTestCase):
                 ["fix", "--key", "fix_swap_author_names", "--ids", str(bid)],
             )
         self.assertEqual(code, 0)
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         name = conn.execute(
             "SELECT a.name FROM books_authors_link bl"
             " JOIN authors a ON a.id = bl.author WHERE bl.book = ?",
@@ -776,7 +783,7 @@ class TestFixAndSearch(PluginTestCase):
         d = self.tmp / "lib" / "p"
         d.mkdir(parents=True)
         shutil.copy(self.tmp / "b.epub", d / "E.epub")
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         conn.execute(
             "INSERT INTO data (book, format, uncompressed_size, name)"
             " VALUES (?, 'EPUB', 10, 'E')",
@@ -862,7 +869,7 @@ class TestFixAndSearch(PluginTestCase):
                 ["fix", "--key", "fix_reformat_initials", "--ids", str(bid)],
             )
         self.assertEqual(code, 0)
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         name = conn.execute(
             "SELECT a.name FROM books_authors_link bl"
             " JOIN authors a ON a.id = bl.author WHERE bl.book = ?",
@@ -872,7 +879,7 @@ class TestFixAndSearch(PluginTestCase):
         self.assertEqual(name, "Brandon Sanderson")
 
     def test_fix_author_sort_and_title_sort_compute_and_apply(self) -> None:
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         conn.execute(
             "INSERT INTO books (title, sort, author_sort, path, uuid)"
             " VALUES ('The Way of Kings', 'WRONG', 'WRONG', 'p2', 'u2')"
@@ -901,7 +908,7 @@ class TestFixAndSearch(PluginTestCase):
             )
         self.assertEqual(code_a, 0)
         self.assertEqual(code_t, 0)
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         row = conn.execute(
             "SELECT sort, author_sort FROM books WHERE id = ?", (bid,)
         ).fetchone()
@@ -912,7 +919,7 @@ class TestFixAndSearch(PluginTestCase):
     def test_mobi_family_all_four_checks(self) -> None:
         b_ok = self._seed_author("Mobi Good")
         b_bad = self._seed_author("Mobi Bad")
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         conn.execute("UPDATE books SET path = 'm_ok' WHERE id = ?", (b_ok,))
         conn.execute("UPDATE books SET path = 'm_bad' WHERE id = ?", (b_bad,))
         good_bytes = _make_mobi(
@@ -945,7 +952,7 @@ class TestFixAndSearch(PluginTestCase):
         self.assertIn(f"check_mobi_clipping_limit: 1 book(s) [#{b_bad}]", out)
 
     def test_series_gaps_pubdate_and_author_sort_link_order(self) -> None:
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         conn.execute("INSERT INTO series (name) VALUES ('GapSeries')")
         sid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
         conn.execute(
@@ -996,7 +1003,7 @@ class TestFixAndSearch(PluginTestCase):
 
     def test_covers_family_is_wired(self) -> None:
         bid = self._seed_author("Cover Book")
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         conn.execute(
             "UPDATE books SET has_cover = 1, path = 'cov_dir' WHERE id = ?", (bid,)
         )
@@ -1030,7 +1037,7 @@ class TestFixAndSearch(PluginTestCase):
 
     def test_search_epub_zip_scope_all_matches_and_invalid_regex(self) -> None:
         bid = self._seed_author("Search Book")
-        conn = sqlite3.connect(self.scratch)
+        conn = connect_udfs(self.scratch)
         conn.execute("UPDATE books SET path = 'srch' WHERE id = ?", (bid,))
         conn.execute(
             "INSERT INTO data (book, format, uncompressed_size, name)"
@@ -1697,8 +1704,7 @@ class TestFixAndSearch(PluginTestCase):
     def test_legacy_exclusion_reads_and_removes_via_stable_library_key(self) -> None:
         book_id = self._seed_author("Author")
         with db_connect(self.scratch) as conn:
-            conn.execute("CREATE TABLE library_id (uuid TEXT)")
-            conn.execute("INSERT INTO library_id VALUES ('stable-library')")
+            conn.execute("UPDATE library_id SET uuid = 'stable-library'")
         ctx = self._context(False)
         check = "check_cover_no_cover"
         legacy = str(self.scratch.resolve())
