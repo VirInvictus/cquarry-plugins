@@ -10,10 +10,10 @@ class TestCLIConventions(PluginTestCase):
     def test_mixed_id_aliases_and_json_file_keep_the_quiet_report(self):
         with db_connect(self.scratch) as conn:
             conn.execute(
-                "CREATE TABLE conversion_options (book INTEGER, format TEXT, data BLOB)"
+                "CREATE TABLE IF NOT EXISTS conversion_options (book INTEGER, format TEXT, data BLOB)"
             )
             conn.executemany(
-                "INSERT INTO conversion_options VALUES (?, 'PIPE', 'fixture')",
+                "INSERT INTO conversion_options (book, format, data) VALUES (?, 'PIPE', 'fixture')",
                 [(1,), (2,)],
             )
         report = self.tmp / "conversion.json"

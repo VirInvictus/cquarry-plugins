@@ -7,7 +7,6 @@ import contextlib
 import io
 import json
 import os
-import sqlite3
 import unittest
 import warnings
 from pathlib import Path
@@ -15,6 +14,7 @@ from unittest import mock
 
 from tests._harness import (
     HOST_AVAILABLE,
+    connect_udfs,
     REPO,
     PluginTestCase,
     db_connect,
@@ -109,7 +109,7 @@ class TestActions(PluginTestCase):
         return code, out
 
     def _db(self):
-        return sqlite3.connect(self.scratch)
+        return connect_udfs(self.scratch)
 
     def test_merge_dry_run_touches_nothing(self) -> None:
         _seed_library(

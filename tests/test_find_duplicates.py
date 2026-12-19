@@ -515,8 +515,7 @@ class TestVerbs(PluginTestCase):
     def test_legacy_exemptions_follow_uuid_after_edit(self) -> None:
         self._seed([("Same Title", ["Author"], None)] * 2)
         with db_connect(self.scratch) as conn:
-            conn.execute("CREATE TABLE library_id (uuid TEXT)")
-            conn.execute("INSERT INTO library_id VALUES ('stable-library')")
+            conn.execute("UPDATE library_id SET uuid = 'stable-library'")
             ids = [row[0] for row in conn.execute("SELECT id FROM books ORDER BY id")]
         ctx = self._context()
         legacy = str(self.scratch.resolve())

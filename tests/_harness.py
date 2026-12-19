@@ -98,8 +98,18 @@ def load_plugin(plugin_name: str, alias: str | None = None):
 
 @contextlib.contextmanager
 def db_connect(db_path: Path):
-    """Context-managed SQLite connection that commits on clean exit and always closes."""
+    """Context-managed SQLite connection that commits on clean exit and always closes.
+
+    Registers the UDFs Calibre's v28 schema triggers invoke (title_sort,
+    uuid4), so raw fixture writes through a plain sqlite3 connection can
+    touch ``books`` without tripping "no such function" errors."""
     conn = sqlite3.connect(db_path)
+    try:
+        from cquarry._write_tx import register_udfs
+
+        register_udfs(conn)
+    except ImportError:
+        pass
     try:
         yield conn
         conn.commit()
@@ -164,6 +174,50 @@ def find_syntax_warnings(root: Path = REPO) -> list[tuple[Path, str]]:
     return found
 
 
+def build_authentic_scratch(root: Path) -> Path:
+    """Seed an authentic v28 ``create_library()`` with the suite's scratch
+    shape: Scratch One (id 1, Scratch, Author, isbn 9780140445688) and
+    Scratch Two (id 2), written through the engine's own writer so the
+    WriteGate/PlanGate battery runs on real Calibre triggers, NOT NULL
+    constraints, and annotations_fts."""
+    from cquarry.write import WritableCalibreDB, create_library
+
+    root = Path(root)
+    if root.exists():
+        # A scratch is disposable: rebuild over any prior run.
+        shutil.rmtree(root, ignore_errors=True)
+    db_path = Path(create_library(root))
+    with WritableCalibreDB(db_path) as db, db.batch():
+        db.add_book(
+            "Scratch One",
+            ["Scratch, Author"],
+            identifiers={"isbn": "9780140445688"},
+            timestamp="2026-01-01 00:00:00+00:00",
+            pubdate="2026-01-01 00:00:00+00:00",
+        )
+        db.add_book(
+            "Scratch Two",
+            ["Unknown"],
+            timestamp="2026-01-02 00:00:00+00:00",
+            pubdate="2026-01-02 00:00:00+00:00",
+        )
+    return db_path
+
+
+def connect_udfs(db_path: Path) -> sqlite3.Connection:
+    """A plain connection with Calibre's trigger UDFs registered, for the
+    manual commit/close fixture style (v28 triggers invoke title_sort and
+    uuid4 on books writes)."""
+    conn = sqlite3.connect(db_path)
+    try:
+        from cquarry._write_tx import register_udfs
+
+        register_udfs(conn)
+    except ImportError:
+        pass
+    return conn
+
+
 class PluginTestCase(unittest.TestCase):
     """Base test case providing an isolated CQUARRY_PLUGIN_HOME, out-of-tree
     backup_dir, and scratch Calibre library."""
@@ -187,7 +241,7 @@ class PluginTestCase(unittest.TestCase):
         self.enterContext(
             mock.patch("cquarry_cli.guards.calibre_running", return_value=False)
         )
-        self.scratch = build_scratch(self.tmp / "lib")
+        self.scratch = build_authentic_scratch(self.tmp / "lib")
         if self.CLEAR_SCRATCH:
             clear_scratch(self.scratch)
 
