@@ -1,5 +1,11 @@
 # Patchnotes
 
+## v0.21.3 (2026-12-21): Exercise real Calibre workers in CI
+
+- Install native Calibre in the required published-dependencies job, check
+  its executables, and run the real Count Pages, Modify EPUB, and Manage
+  Series worker tests against disposable fixtures (#83).
+
 ## v0.21.2 (2026-12-20): Correct page metrics and EPUB ISBN discovery
 
 - Report missing requested measurements per book, including words for comics,

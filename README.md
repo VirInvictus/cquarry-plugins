@@ -144,6 +144,22 @@ the lock) before running plugins or `--against` cross-library scans.
   option, and fix mapped to its CLI twin.
 - `docs/upstream-sync.md`: dated upstream windows against kiwidude68.
 
+## Tests
+
+The required `test (published)` CI job installs the native Calibre package
+and checks that its executables run before exercising the real Count Pages,
+Modify EPUB, and Manage Series workers. To run the same suite locally, use
+Python 3.14 or newer with CalibreQuarry and Calibre installed, and close
+Calibre before running the scratch-library integration tests.
+
+```sh
+calibre-debug --version && calibredb --version
+CALIBRE_CONFIG_DIRECTORY="$(mktemp -d)" QT_QPA_PLATFORM=offscreen \
+  PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -v -s tests
+```
+
+The normal suite skips Calibre-dependent tests when the executables are absent.
+
 ## Contributing and support
 
 See the [shared contribution guidance](https://github.com/VirInvictus/.github/blob/main/CONTRIBUTING.md). Report reproducible plugin defects in this repository's [issue tracker](https://github.com/VirInvictus/cquarry-plugins/issues); include host and plugin versions and a sanitized reproduction. Preserve upstream attribution and the host/plugin licensing boundary.
