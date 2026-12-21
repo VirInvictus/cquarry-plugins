@@ -6,7 +6,22 @@ Sample catalogued books for metadata and file-integrity defects.
 cquarry plugin run --library METADATA_DB spot_check scan [--n N] [--seed N] [--report PATH] [--bundle PATH] [--review] [--batch N] [--review-prefix PATH] [--ledger PATH] [--include-reviewed]
 ```
 
-Output files must be outside the library. Use `scan --worklist` for existing BAD verdicts and `scan --record FILE --against IDS --ledger PATH` to record a complete review. A scan returns the hard-failure count, capped at 99. Report and review paths are checked before output begins.
+Output files must be outside the library. Use `scan --worklist` for existing
+BAD verdicts. For each review chunk, replace `VERDICTS_FILE` in the printed
+command with the file containing that chunk's verdicts. The command includes
+the same library and ledger, and pairs the verdicts with the chunk's IDs.
+
+```sh
+cquarry plugin run --library 'Library/metadata.db' spot_check scan \
+  --record 'reviews/chunk 1.tsv' --against 'reviews/spot_review.001.ids' \
+  --ledger 'reviews/my ledger.tsv'
+```
+
+Enter one verdict per book ID. Duplicate IDs are rejected before the
+ledger is written. Tab-separated verdicts can include tabs in the note.
+
+A scan returns the hard-failure count, capped at 99. Report and review paths
+are checked before output begins.
 
 This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's spot_check.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/spot_check.py).

@@ -125,7 +125,7 @@ The ported framework is the same loop with the report as the surface.
 | `check_title_sort` / `check_author_sort` (stored vs computed) | ported | Sort computation via the host (cquarry's author-sort and title-sort semantics are the engine's own). |
 | `check_isbn` (checksum fails) | ported | The ported checksum formulas. |
 | `check_pubdate` (== import timestamp default) | ported | Carried. |
-| `check_dup_isbn` / `check_dup_series` (grouping > 1) | ported | Carried. |
+| `check_dup_isbn` / `check_dup_series` (grouping > 1) | ported | CLI report keys: `check_dup_isbn` and `check_duplicate_series`. |
 | `check_series_gaps` (missing integers in 1..max-1; max >= 1000 skipped) | ported | Carried. |
 | `check_series_pubdate` (index-ascending vs pubdate; index < 1 = anthologies ignored) | ported | Carried. |
 | `check_excess_tags` (unique count minus exclusions > `maxTags` default 5) | ported | Config carried. |
@@ -158,7 +158,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 
 | Surface | Disposition | Notes |
 |---|---|---|
-| Regex search with scopes (html / plaintext / css / opf / ncx / zip), `ignore_case` default True, show-all-matches with 25-char context, first-match-stop | ported | A plugin verb; scope semantics carried (`check_epub.py:256-293`). |
+| Regex search with scopes (html / plaintext / css / opf / ncx / zip), `ignore_case` default True, show-all-matches with 25-char context, first-match-stop | ported | The CLI defaults to case-insensitive matching and exposes `--case-sensitive`. Scope semantics are carried (`check_epub.py:256-293`). |
 | "Does not contain" (`exclude_matches`; flags books the expression matched NOTHING in; disables show-all) | ported | Carried (the 1.15.0 feature; negative lookahead does not work, this does). |
 | EPUB search representation and file errors | ported | HTML and plaintext are searched separately when both are selected. Unreadable members are reported on stderr and the scan continues. |
 | History: gprefs `previous_finds`, deduped newest-first, `searchHistoryLength` default 10 | substituted | Host cache storage, newest distinct patterns first, capped at ten. View with `search-epub --history`. |
@@ -174,7 +174,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | `check_fix_book_size` (stored size vs filesystem; `format_metadata(update_db=True)`) | ported | Upstream requires calibre >= 5.9's API; the port's equivalent is the host's format-metadata rescan; floor note in the manifest when pinned. |
 | `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported | `quality_check` reports folder drift and applies the repair through `PlanGate.plan_update_path` and `WriteGate`. |
 | `cleanup_opf_files` (save-to-disk orphan cleanup) | declined | On upstream's own warning: never run against the calibre library itself. Recorded. |
-| `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Atomic stdlib MOBI EXTH updater in `quality_check/mobi_exth.py` (shifts PalmDB offsets, preserves existing EXTH/DRM/title, rolls back on apply failure) plus `plan_refresh_format_size`. |
+| `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Atomic stdlib MOBI EXTH updater in `quality_check/mobi_exth.py` stages the update and calls `PlanGate.plan_replace_format`. WriteGate verifies the source digest and applies the replacement and size update. |
 | `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | Exclusion list carried verbatim; writable fields apply through `PlanGate` (including `title` and writable text custom columns). Built-in tag and series renames respect `--ids` and `--search`. Editable custom series are normalized with their existing indices. Read-only columns are deferred. |
 | `fix_normalize_notes` (NFC over category notes; calibre >= 7 notes API) | ported | The whole-sidecar NFC pass plans through `PlanGate.plan_notes` and applies through `WriteGate.apply_notes` (the engine's calibre-debug dispatch behind the snapshot rail). `normalize_colnames` stays off: upstream's fix normalizes note docs, not colnames. An absent or already-normalized sidecar is an honest no-op (CalibreQuarry #113). |
 
@@ -197,7 +197,7 @@ and word-breaking semantics.
 | Estimate over selected books, preferences-based format selection, or preferred output | `estimate --ids/--search --preferred-format`; reports the format used and any unsupported or unreadable input |
 | Paragraph APNX, calibre viewer, Adobe Digital Editions, custom characters per page (`statistics.py`) | `estimate --algorithm paragraphs/viewer/ade/chars --chars-per-page`; helper runs the matching upstream calculation |
 | Exact PDF, CBR, CBZ page counts | `estimate` chooses the native page-count path for those formats |
-| Standard or ICU word count | `estimate --metrics words --icu-words`; default uses calibre's standard counter |
+| Standard or ICU word count | `estimate --metrics words` uses ICU by default. The standard counter runs with `--no-icu-words` or when ICU returns no count. |
 | Flesch Reading Ease (including German), Flesch-Kincaid grade, Gunning Fog | `estimate --metrics ease,grade,fog`, using the upstream tokenizer and formulae with the operator-supplied pinned English model |
 | Six page-download providers; selected provider or ordered configured providers; try all sources | `download --source` (repeatable), `--all-sources`; network calls use the host gate |
 | Optional word and readability estimates alongside downloaded pages | `download --metrics` combines the downloaded page count with local statistics |

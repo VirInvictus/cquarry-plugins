@@ -185,6 +185,50 @@ class TestCheckVerb(PluginTestCase):
         self.assertIn("check_dup_isbn", out)
         del _re
 
+    def test_prepared_metadata_checks_use_selected_books_and_report_keys(self):
+        ids = [
+            self._seed(title, isbn="9780140445688")
+            for title in ("First", "Duplicate", "Third", "Outside")
+        ]
+        first, duplicate, third, outside = ids
+        with db_connect(self.scratch) as conn:
+            series = conn.execute(
+                "INSERT INTO series(name) VALUES ('Example Series') RETURNING id"
+            ).fetchone()[0]
+            conn.executemany(
+                "INSERT INTO books_series_link(book, series) VALUES (?, ?)",
+                [(book_id, series) for book_id in ids],
+            )
+            conn.executemany(
+                "UPDATE books SET series_index = ?, pubdate = ? WHERE id = ?",
+                [
+                    (1, "2020-01-01", first),
+                    (1, "2020-01-01", duplicate),
+                    (3, "2018-01-01", third),
+                    (2, "2019-01-01", outside),
+                ],
+            )
+        selected = ids[:3]
+        rc, out, err = self.run_verb(
+            [
+                "check",
+                "--family",
+                "metadata",
+                "--ids",
+                ",".join(map(str, selected)),
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(rc, 1, err)
+        payload = json.loads(out)
+        self.assertEqual(payload["scope"], 3)
+        results = payload["results"]
+        self.assertEqual(results["check_dup_isbn"], selected)
+        self.assertEqual(results["check_duplicate_series"], [first, duplicate])
+        self.assertEqual(results["check_series_gaps"], selected)
+        self.assertEqual(results["check_series_pubdate"], selected)
+
     def test_clean_book_has_no_metadata_defects(self) -> None:
         with db_connect(self.scratch) as conn:
             conn.execute(
@@ -777,7 +821,7 @@ class TestFixAndSearch(PluginTestCase):
 
     def test_search_epub_scope_html(self) -> None:
         bid = self._seed_author("Someone")
-        docs = {"ch1": "<html><body><p>the magic word is xylophone</p></body></html>"}
+        docs = {"ch1": "<html><body><p>the magic word is Xylophone</p></body></html>"}
         with zipfile.ZipFile(self.tmp / "b.epub", "w") as z:
             z.writestr("ch1.xhtml", docs["ch1"])
         d = self.tmp / "lib" / "p"
@@ -791,15 +835,23 @@ class TestFixAndSearch(PluginTestCase):
         )
         conn.commit()
         conn.close()
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            code = run_plugin_verb(
-                self._manifest(),
-                self._context(True),
-                ["search-epub", "--pattern", "xylophone", "--ids", str(bid)],
-            )
-        self.assertEqual(code, 0)
-        self.assertIn("1 book(s) flagged", buffer.getvalue())
+        rc, help_text, err = self.run_verb(["search-epub", "--help"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("--case-sensitive", help_text)
+        self.assertIn("default is case-insensitive", help_text)
+        self.assertNotIn("--ignore-case", help_text)
+        for flags, expected in (
+            ([], 1),
+            (["--ignore-case"], 1),
+            (["--case-sensitive"], 0),
+            (["--ignore-case", "--case-sensitive"], 0),
+        ):
+            with self.subTest(flags=flags):
+                rc, output, err = self.run_verb(
+                    ["search-epub", "--pattern", "xylophone", "--ids", str(bid), *flags]
+                )
+                self.assertEqual(rc, 0, err)
+                self.assertIn(f"{expected} book(s) flagged", output)
 
     def test_combined_search_views_and_corrupt_member_continuation(self):
         damaged = self._seed_author("First")

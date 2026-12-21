@@ -66,8 +66,9 @@ Verbs:
   narrow the whole-library pass, and an absent or already-normalized
   sidecar is a no-op.
   `cleanup_opf_files` stays declined per upstream's warning.
-- `search-epub --pattern REGEX [--scope html,plaintext,css,opf,ncx,zip] [--ignore-case|--case-sensitive] [--all-matches] [--exclude-matches] [--ids ID,... | --search QUERY] [--format text|json]`:
+- `search-epub --pattern REGEX [--scope html,plaintext,css,opf,ncx,zip] [--case-sensitive] [--all-matches] [--exclude-matches] [--ids ID,... | --search QUERY] [--format text|json]`:
   saved-regex content and archive-entry search with 25-character context.
+  Matching is case-insensitive by default.
   `search-epub --history` lists up to ten distinct recent search patterns,
   newest first.
 - `exclude --list [--check KEY] | --check KEY --add ID | --check KEY --remove ID [--format text|json]`:

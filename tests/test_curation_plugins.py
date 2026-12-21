@@ -1,15 +1,23 @@
 """Host-loaded coverage for the companion curation tools."""
 
 import contextlib
+import datetime
 import io
 import json
+import shlex
 import zipfile
 from struct import pack
 from base64 import b64decode
 from subprocess import CompletedProcess
 from unittest import mock
 
-from tests._harness import PluginTestCase, db_connect, load_plugin, write_epub_fixture
+from tests._harness import (
+    PluginTestCase,
+    build_authentic_scratch,
+    db_connect,
+    load_plugin,
+    write_epub_fixture,
+)
 
 
 class TestCurationPlugins(PluginTestCase):
@@ -499,6 +507,101 @@ class TestCurationPlugins(PluginTestCase):
                 self.assertEqual(plugin.check_file(fmt, path), [f"FILE_MISSING:{fmt}"])
                 path.write_bytes(b"fixture")
                 self.assertEqual(plugin.check_file(fmt, path), [])
+
+    def test_spot_check_rejects_duplicates_and_round_trips_ledger_notes(self):
+        ledger = self.tmp / "ledger.tsv"
+        legacy = "1\tBAD\tOK\tOK\tlegacy note\t2025-01-01\n"
+        ledger.write_text(legacy)
+        against = self.tmp / "chunk.ids"
+        against.write_text("2\n")
+        verdicts = self.tmp / "verdicts.tsv"
+        args = ("--record", verdicts, "--against", against, "--ledger", ledger)
+        for second in ("OK", "BAD"):
+            with self.subTest(second=second):
+                verdicts.write_text(f"2\tBAD\tOK\tOK\n2\t{second}\tOK\tOK\n")
+                rc, _, err = self.run_scan("spot_check", *args)
+                self.assertEqual(rc, 1, err)
+                self.assertIn("line 2: duplicate book id 2", err)
+                self.assertEqual(ledger.read_text(), legacy)
+
+        verdicts.write_text("2\tBAD\tOK\tOK\tFirst word\tsecond word\t\n")
+        rc, _, err = self.run_scan("spot_check", *args)
+        self.assertEqual(rc, 0, err)
+        plugin = load_plugin("spot_check")
+        loaded = plugin.load_ledger(ledger)
+        self.assertEqual(loaded[1]["note"], "legacy note")
+        self.assertEqual(loaded[1]["reviewed"], "2025-01-01")
+        self.assertEqual(loaded[2]["note"], "First word\tsecond word\t")
+        self.assertEqual(loaded[2]["reviewed"], datetime.date.today().isoformat())
+        rc, out, err = self.run_scan("spot_check", "--worklist", "--ledger", ledger)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("First word\tsecond word", out)
+
+        verdicts.write_text("2,BAD,OK,OK,another,note\n")
+        rc, _, err = self.run_scan("spot_check", *args)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(plugin.load_ledger(ledger)[2]["note"], "another,note")
+
+    def test_spot_check_prints_a_scoped_import_command_for_every_chunk(self):
+        self.scratch = build_authentic_scratch(self.tmp / "selected library")
+        output = self.tmp / "reviewer's directory"
+        output.mkdir()
+        ledger = output / "my ledger.tsv"
+        prefix = output / "review chunk"
+        rc, out, err = self.run_scan(
+            "spot_check",
+            "--n",
+            2,
+            "--review",
+            "--batch",
+            1,
+            "--report",
+            output / "scan.tsv",
+            "--bundle",
+            output / "bundle.txt",
+            "--review-prefix",
+            prefix,
+            "--ledger",
+            ledger,
+        )
+        self.assertEqual(rc, 0, err)
+        commands = [
+            shlex.split(line.strip())
+            for line in out.splitlines()
+            if line.strip().startswith("cquarry plugin run ")
+        ]
+        self.assertEqual(len(commands), 2, out)
+        for number, command in enumerate(commands, 1):
+            ids = prefix.with_name(f"{prefix.name}.{number:03d}.ids")
+            self.assertEqual(
+                command[:7],
+                [
+                    "cquarry",
+                    "plugin",
+                    "run",
+                    "--library",
+                    str(self.scratch),
+                    "spot_check",
+                    "scan",
+                ],
+            )
+            self.assertEqual(
+                command[7:],
+                [
+                    "--record",
+                    "VERDICTS_FILE",
+                    "--against",
+                    str(ids),
+                    "--ledger",
+                    str(ledger),
+                ],
+            )
+            verdicts = self.tmp / f"verdicts {number}.tsv"
+            verdicts.write_text(f"{ids.read_text().strip()},OK,OK,OK\n")
+            command[8] = str(verdicts)
+            rc, _, err = self.run_scan("spot_check", *command[7:])
+            self.assertEqual(rc, 0, err)
+        self.assertEqual(set(load_plugin("spot_check").load_ledger(ledger)), {1, 2})
 
     def test_spot_check_writes_reports_and_review_ids(self):
         report = self.tmp / "report.tsv"

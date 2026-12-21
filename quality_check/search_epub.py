@@ -82,8 +82,12 @@ def search_epub(context, argv: list[str]) -> int:
     parser.add_argument(
         "--scope", default="html", help="comma list from html,plaintext,css,opf,ncx,zip"
     )
-    parser.add_argument("--ignore-case", action="store_true", default=True)
-    parser.add_argument("--case-sensitive", action="store_true")
+    parser.add_argument("--ignore-case", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--case-sensitive",
+        action="store_true",
+        help="match case exactly (the default is case-insensitive)",
+    )
     parser.add_argument("--all-matches", action="store_true")
     parser.add_argument(
         "--exclude-matches",

@@ -36,8 +36,8 @@ for any verb. For `estimate` or `download`, use `--preferred-format FORMAT`
 to try one format first and `--input-order FORMAT,...` to order the next
 choices. The remaining supported formats still serve as fallbacks.
 `--chars-per-page N` sets the denominator for the `chars` algorithm
-(default 1500); `--icu-words` is the default, and `--no-icu-words`
-disables it. `--overwrite` is the default for metric writes;
+(default 1500). Word counts use ICU by default. The standard counter runs
+with `--no-icu-words` or when ICU returns no count. `--overwrite` is the default for metric writes;
 `--no-overwrite` fills missing values only. `--update-if-unchanged`
 also plans actions for values that already match. On `download`,
 `--all-sources` tries the supported providers in order until one returns

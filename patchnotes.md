@@ -1,5 +1,19 @@
 # Patchnotes
 
+## v0.22.0 (2026-12-21): Improve review imports and Quality Check dispatch
+
+- Refuse duplicate Spot Check verdict IDs and round-trip tabbed notes in
+  existing ledgers (#76).
+- Print a shell-quoted import command for each review chunk with its real
+  IDs path, library, and ledger (#82).
+- Keep Quality Check EPUB search case-insensitive by default, document
+  `--case-sensitive`, and continue accepting the hidden legacy
+  `--ignore-case` flag (#87).
+- Dispatch every metadata check through its registry entry, including the
+  four checks that use bulk-prepared data (#88).
+- Align the parity crosswalk with current report keys, guarded MOBI repair,
+  and the Count Pages ICU default and fallback (#81).
+
 ## v0.21.3 (2026-12-21): Exercise real Calibre workers in CI
 
 - Install native Calibre in the required published-dependencies job, check
