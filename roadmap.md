@@ -1,14 +1,11 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.21.3. The plugin system is Phase 21 of the
+Updated as of v0.22.0. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
 ## Active
 
-- [ ] Make Spot Check review imports reliable and easy to invoke (#76, #82).
-- [ ] Reconcile the parity crosswalk and simplify Quality Check help and
-      metadata dispatch (#81, #87, #88).
 - [ ] Plan and export standalone EPUB batches (#85).
 
 ## Deferred
@@ -36,3 +33,4 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.20.0–v0.21.0 | 2026-12-19 | Adopt journalled format installs, scoped custom-column renames, and authentic Calibre v28 fixtures. |
 | v0.21.1–v0.21.2 | 2026-12-20 | Guard plugin writes and selectors. Fix Count Pages metrics and declared-package ISBN discovery. |
 | v0.21.3 | 2026-12-21 | Run the real Calibre workers in the required published-dependencies CI job. |
+| v0.22.0 | 2026-12-21 | Preserve Spot Check verdicts and notes, print scoped review imports, and reconcile Quality Check help, dispatch, and parity documentation. |

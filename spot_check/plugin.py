@@ -50,6 +50,7 @@ import html
 import posixpath
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -396,15 +397,19 @@ def load_ledger(path: Path) -> dict[int, dict[str, str]]:
         for i, line in enumerate(fh):
             if i == 0 and line.startswith("id\t"):
                 continue
-            parts = line.rstrip("\r\n").split("\t")
+            parts = line.rstrip("\r\n").split("\t", 4)
             if len(parts) < 4 or not parts[0].strip().isdigit():
                 continue
+            # The date is the last field. Everything in between belongs to
+            # the note, including tabs written by earlier versions.
+            tail = parts[4] if len(parts) > 4 else ""
+            note, separator, reviewed = tail.rpartition("\t")
             out[int(parts[0])] = {
                 "title": parts[1].strip().upper(),
                 "author": parts[2].strip().upper(),
                 "comment": parts[3].strip().upper(),
-                "note": parts[4] if len(parts) > 4 else "",
-                "reviewed": parts[5] if len(parts) > 5 else "",
+                "note": note if separator else tail,
+                "reviewed": reviewed if separator else "",
             }
     return out
 
@@ -421,8 +426,9 @@ def parse_verdicts(path: Path) -> tuple[dict[int, dict[str, str]], list[str]]:
             # maxsplit keeps a free-text note intact even when it contains the
             # delimiter ("wrong author, should be Jane Doe" is one note, not
             # a note plus a silently dropped tail).
-            parts = line.split("\t", 4) if "\t" in line else line.split(",", 4)
-            parts = [p.strip() for p in parts]
+            separator = re.search(r"[\t,]", line)
+            parts = line.split(separator[0], 4) if separator else [line]
+            parts[:4] = [field.strip() for field in parts[:4]]
             if parts and parts[0].lower() == "id":
                 continue
             if len(parts) < 4:
@@ -431,6 +437,10 @@ def parse_verdicts(path: Path) -> tuple[dict[int, dict[str, str]], list[str]]:
             if not parts[0].isdigit():
                 errors.append(f"line {lineno}: {parts[0]!r} is not a book id")
                 continue
+            book_id = int(parts[0])
+            if book_id in out:
+                errors.append(f"line {lineno}: duplicate book id {book_id}")
+                continue
             v = {}
             for field, cell in zip(VERDICT_FIELDS, parts[1:4]):
                 c = cell.upper()
@@ -438,7 +448,7 @@ def parse_verdicts(path: Path) -> tuple[dict[int, dict[str, str]], list[str]]:
                     errors.append(f"line {lineno}: {field} is {cell!r}, want OK or BAD")
                 v[field] = c
             v["note"] = parts[4] if len(parts) > 4 else ""
-            out[int(parts[0])] = v
+            out[book_id] = v
     return out, errors
 
 
@@ -760,9 +770,27 @@ def _scan(context, argv: list[str]) -> int:
             print(
                 "\nJudge each block on three axes and write a verdict file with rows\n"
                 "  <id>\\t<title OK|BAD>\\t<author OK|BAD>\\t<comment OK|BAD>\\t<note>\n"
-                f"then: cquarry plugin run spot_check scan --record verdicts.tsv --against "
-                f"{written[0].with_suffix('.ids').name}"
+                "Replace VERDICTS_FILE in each command with the verdict file for that chunk."
             )
+            for chunk in written:
+                command = shlex.join(
+                    [
+                        "cquarry",
+                        "plugin",
+                        "run",
+                        "--library",
+                        str(Path(context.db_path).resolve()),
+                        "spot_check",
+                        "scan",
+                        "--record",
+                        "VERDICTS_FILE",
+                        "--against",
+                        str(chunk.with_suffix(".ids").resolve()),
+                        "--ledger",
+                        str(ledger_path.resolve()),
+                    ]
+                )
+                print(f"  {command}")
 
     print(f"flagged: {flagged}/{n} ({hard_failures} hard failures)")
     print(f"report: {args.report}\nbundle: {args.bundle}")

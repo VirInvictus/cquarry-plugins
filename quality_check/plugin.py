@@ -19,7 +19,7 @@ Verbs (all dry-run safe; fixes demand --apply):
   fix --key KEY [--ids ID,... | --search QUERY] [--initials-mode A.B.]
         [--dry-run] [--format text|json]
   search-epub --pattern P [--scope html,plaintext,css,opf,ncx,zip]
-        [--ignore-case|--case-sensitive] [--all-matches] [--exclude-matches]
+        [--case-sensitive] [--all-matches] [--exclude-matches]
         [--ids ID,... | --search QUERY] [--format text|json]
   exclude --check KEY --add ID | --list [--check KEY] | --remove ID --check KEY
         [--format text|json]
@@ -144,10 +144,18 @@ METADATA_CHECKS = {
     "check_title_case": lambda db, bid, **kw: checks_db.check_title_case(
         db, bid, book=kw.get("book")
     ),
-    "check_dup_isbn": lambda db, bid, **kw: False,
-    "check_duplicate_series": lambda db, bid, **kw: False,
-    "check_series_gaps": lambda db, bid, **kw: False,
-    "check_series_pubdate": lambda db, bid, **kw: False,
+    "check_dup_isbn": lambda db, bid, **kw: checks_db.check_duplicate_isbn(
+        db, bid, kw["isbn_groups"], book=kw.get("book")
+    ),
+    "check_duplicate_series": lambda db, bid, **kw: checks_db.check_duplicate_series(
+        db, bid, kw["series_groups"], book=kw.get("book")
+    ),
+    "check_series_gaps": lambda db, bid, **kw: checks_db.check_series_gaps(
+        db, bid, kw["series_ints"], book=kw.get("book")
+    ),
+    "check_series_pubdate": lambda db, bid, **kw: checks_db.check_series_pubdate_order(
+        db, bid, kw["series_disordered"]
+    ),
 }
 
 MOBI_CHECKS = {
@@ -163,14 +171,6 @@ MOBI_CHECKS = {
     "check_mobi_clipping_limit": lambda db, bid, **kw: (
         checks_db.check_mobi_clipping_limit(db, bid, exth_by_fmt=kw.get("exth_by_fmt"))
     ),
-}
-
-FAMILIES = {
-    "metadata": METADATA_CHECKS,
-    "missing": {},  # the saved-search family runs separately
-    "covers": {},  # the cover checks run with their mode flags
-    "mobi": MOBI_CHECKS,
-    "epub": EPUB_CHECKS,
 }
 
 
@@ -282,6 +282,10 @@ def check(context, argv: list[str]) -> int:
             "comments_map": comments_map,
             "ts_order": ts_order,
             "ts_articles": ts_articles,
+            "isbn_groups": isbn_groups,
+            "series_groups": series_groups,
+            "series_ints": series_ints,
+            "series_disordered": series_disordered,
         }
         for key, fn in METADATA_CHECKS.items():
             excluded = exclusions_by_check.get(key, set())
@@ -289,24 +293,7 @@ def check(context, argv: list[str]) -> int:
             for book_id in sorted_targets:
                 book = books_by_id.get(book_id)
                 try:
-                    if key in ("check_dup_isbn", "check_duplicate_isbn"):
-                        hit = checks_db.check_duplicate_isbn(
-                            db, book_id, isbn_groups, book=book
-                        )
-                    elif key == "check_duplicate_series":
-                        hit = checks_db.check_duplicate_series(
-                            db, book_id, series_groups, book=book
-                        )
-                    elif key == "check_series_gaps":
-                        hit = checks_db.check_series_gaps(
-                            db, book_id, series_ints, book=book
-                        )
-                    elif key == "check_series_pubdate":
-                        hit = checks_db.check_series_pubdate_order(
-                            db, book_id, series_disordered
-                        )
-                    else:
-                        hit = fn(db, book_id, book=book, **base_kw)
+                    hit = fn(db, book_id, book=book, **base_kw)
                 except Exception as exc:
                     errors.append(f"{key} #{book_id}: {exc!r}")
                     continue

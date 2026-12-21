@@ -117,12 +117,15 @@ supplied blank search before planning. Audit ISBNs applies the selected search s
 before tag filtering and sampling. Audit ISBNs uses the EPUB container's
 declared package for extensionless content and falls back to the first OPF
 when there is no usable declaration. Quality Check reports failing checks in its
-report and searches HTML and plaintext independently when both are selected.
+report. EPUB search matches case-insensitively by default and searches HTML
+and plaintext independently when both are selected.
 A damaged EPUB produces a per-book finding, failure, or skip according to the
 plugin's report contract. Extract ISBN compares valid ISBNs in canonical
 ISBN-13 form and upgrades an equivalent stored ISBN-10 only by explicit
 request through the write gate. Spot Check validates its report and review paths
-before opening them.
+before opening them. Review output includes one import command per chunk
+with the selected library, ledger, and IDs path. Import requires one verdict
+per emitted book ID and preserves tabs in ledger notes.
 Quality Check requires CalibreQuarry 4.21.0 or newer. Cover Aspect requires
 cquarry 2.1.5 or newer and Quality Check cquarry 2.13.0 or newer; both skip
 unusable cover paths. `fix_normalize_notes` runs the whole-sidecar NFC pass
