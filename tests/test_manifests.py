@@ -75,6 +75,7 @@ class TestManifestContract(unittest.TestCase):
                 self.assertEqual(manifest["schema"], 1)
                 self.assertIsInstance(manifest["api_version"], int)
                 self.assertGreaterEqual(manifest["api_version"], 1)
+                self.assertIsInstance(manifest["version"], str)
                 self.assertRegex(manifest["version"], VERSION_RE)
                 self.assertEqual(manifest["license"], "GPL-3.0-only")
                 self.assertRegex(manifest["entry"], ENTRY_RE)

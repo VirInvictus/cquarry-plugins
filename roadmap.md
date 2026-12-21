@@ -1,12 +1,12 @@
 # cquarry-plugins Roadmap
 
-What is done, what is next. Updated as of v0.21.0.
+What is done, what is next. Updated as of v0.21.1.
 
 The lane this repository serves is Phase 21 of CalibreQuarry's roadmap (the
 CalibreQuarry plugin system lane). The host ships first; these plugins prove
 it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
 
-## Completed phases (v0.1.0 - v0.21.0)
+## Completed phases (v0.1.0 - v0.21.1)
 
 - [x] **Phase 0: skeleton (v0.1.0)**: house layout, GPL-3 LICENSE, manifests,
       manifest lint suite, version-sync pin, SHA-pinned CI,
@@ -148,6 +148,10 @@ it. Ship order: `extract_isbn`, then `find_duplicates`, then `quality_check`.
       verb; both plugins require cquarry 2.13.0 (#68). Non-normalized
       text keeps the per-book gated write; read-only columns stay
       deferred.
+
+- [x] **Write and search safeguards (v0.21.1, 2026-12-20)**: Refuse unsafe
+      merge and preset paths, cancel interrupted identifier writes, and
+      validate search selection (#74, #75, #78, #79, #86).
 
 ## Deferred & next lanes
 

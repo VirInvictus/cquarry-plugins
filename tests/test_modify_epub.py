@@ -76,6 +76,44 @@ class TestModifyEPUB(PluginTestCase):
             any("probe 'modify --search id:0" in line for line in report.lines)
         )
 
+    def test_saved_preset_must_have_its_own_path(self):
+        epub = self.tmp / "source.epub"
+        _make_epub(epub, ["<p>Fixture.</p>"])
+        original = epub.read_bytes()
+        alias = self.tmp / "alias.json"
+        alias.hardlink_to(epub)
+        args = ["modify", "--file", str(epub), "--remove-os-artifacts"]
+        with mock.patch(
+            "cquarry_cli.plugins.gates.PluginContext.open_output",
+            side_effect=AssertionError("colliding preset opened for writing"),
+        ) as open_output:
+            for apply in (False, True):
+                for destination in (epub, alias):
+                    with self.subTest(apply=apply, destination=destination):
+                        rc, _, err = self.run_verb(
+                            [*args, "--save-preset", str(destination)],
+                            apply=apply,
+                        )
+                        self.assertEqual(rc, 2, err)
+                        self.assertIn("preset output needs a separate path", err)
+            open_output.assert_not_called()
+
+        preset = self.tmp / "preset.json"
+        # An empty catalogued selection can save options without a worker.
+        rc, _, err = self.run_verb(
+            [
+                "modify",
+                "--search",
+                "id:0",
+                "--remove-os-artifacts",
+                "--save-preset",
+                str(preset),
+            ],
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(json.loads(preset.read_text())["remove_os_artifacts"])
+        self.assertEqual(epub.read_bytes(), original)
+
     def test_missing_cover_and_drm_report_per_book_failures(self):
         book_id = self._catalogued_epub(encryption_algorithm="urn:example:drm")
         with (

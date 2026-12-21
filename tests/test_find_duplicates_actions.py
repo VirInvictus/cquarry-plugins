@@ -701,6 +701,42 @@ class TestActions(PluginTestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("9999", err)
 
+    def test_merge_refuses_when_only_the_source_has_a_readable_format(self):
+        _seed_library(
+            self.scratch, [("Keeper", ["Author"], None), ("Source", ["Author"], None)]
+        )
+        with self._context(False) as context:
+            keeper_id, source_id = sorted(context.db.all_ids())
+        source = _install_format(self.scratch, source_id, "EPUB", b"source EPUB")
+        keeper = _install_format(self.scratch, keeper_id, "EPUB", b"keeper EPUB")
+        keeper.unlink()
+        with mock.patch(
+            "cquarry_cli.plugins.gates.WriteGate.apply",
+            side_effect=AssertionError("merge with an unusable keeper reached apply"),
+        ) as write:
+            for apply in (False, True):
+                with self.subTest(apply=apply):
+                    rc, _, err = self.run_verb(
+                        [
+                            "merge",
+                            "--keeper",
+                            str(keeper_id),
+                            "--id",
+                            str(source_id),
+                            "--trash",
+                            "--format",
+                            "json",
+                        ],
+                        apply=apply,
+                    )
+                    self.assertEqual(rc, 1, err)
+                    self.assertIn(f"keeper #{keeper_id} has no readable EPUB file", err)
+                    self.assertIn(f"source #{source_id}", err)
+            write.assert_not_called()
+        self.assertEqual(source.read_bytes(), b"source EPUB")
+        with self._context(False) as context:
+            self.assertEqual(set(context.db.all_ids()), {keeper_id, source_id})
+
     def test_merge_keeps_the_keepers_own_format_on_collision(self) -> None:
         _seed_library(
             self.scratch, [("Keeper", ["Author"], None), ("Source", ["Author"], None)]
