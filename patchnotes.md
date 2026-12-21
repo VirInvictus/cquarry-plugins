@@ -1,5 +1,12 @@
 # Patchnotes
 
+## v0.23.0 (2026-12-21): Add planned standalone EPUB batch exports
+
+- Repeat `--file` with `--export-dir` to preview an ordered batch of
+  standalone EPUBs and export changed books as new files. Check every
+  destination before starting, preserve inputs and existing destinations,
+  and report each planned, completed, skipped, or failed file (#85).
+
 ## v0.22.0 (2026-12-21): Improve review imports and Quality Check dispatch
 
 - Refuse duplicate Spot Check verdict IDs and round-trip tabbed notes in

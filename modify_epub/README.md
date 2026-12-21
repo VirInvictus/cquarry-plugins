@@ -37,3 +37,28 @@ standalone input. These edits can use `--cover IMAGE` for cover replacement.
 Metadata and jacket updates use catalogued books. The original-preservation
 flags apply only in library mode. Standalone use prints a warning when
 either flag is passed.
+
+## Standalone batch exports
+
+Repeat `--file` with `--export-dir` to preview a batch of standalone EPUBs.
+Use the same command with the host's `--apply` and `--backup-dir` flags to
+export changed books.
+
+```sh
+cquarry plugin run --library METADATA_DB modify_epub modify \
+  --file 'staging/Book One.epub' --file 'staging/Book Two.epub' \
+  --export-dir reviewed --remove-calibre-bookmarks --format json
+```
+
+Each export uses the input's basename inside the export directory. All
+paths are checked before any EPUB is processed. An input or destination
+inside a Calibre library, a duplicate or existing destination, or a
+conflicting report or preset path is a usage error (exit 2). Use
+`--output` only with the single-file form.
+
+The report lists every input and destination in command order. Changed
+books are `planned` in preview and `completed` after export. Unchanged
+books are `skipped`. A `failed` row includes an error, and the other
+inputs are still processed. Any file failure gives exit 1. Preview
+writes no EPUBs, and apply preserves the input files and any destination
+that appears after the initial path checks.

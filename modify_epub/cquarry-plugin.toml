@@ -1,11 +1,11 @@
 schema = 1
 name = "modify_epub"
-version = "0.2.1"
+version = "0.3.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
 entry = "plugin:register"
-description = "Preview or apply upstream Modify EPUB transformations to catalogued books."
+description = "Preview or apply upstream Modify EPUB transformations to catalogued and standalone EPUBs."
 
 [requires]
 cquarry = ">=2.1.5"
