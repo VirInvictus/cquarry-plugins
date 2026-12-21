@@ -186,13 +186,30 @@ def _opf_declared_docs(zf) -> set[str]:
     (the Ice Hunt build names all 39 of them Text/html_split_NNN), and
     a suffix filter alone skips every one of them."""
     import posixpath
+    import xml.etree.ElementTree as ET
     from urllib.parse import unquote
 
-    opf_names = [n for n in zf.namelist() if n.lower().endswith(".opf")]
-    if not opf_names:
+    names = zf.namelist()
+    try:
+        container = ET.fromstring(zf.read("META-INF/container.xml"))
+    except KeyError, ET.ParseError:
+        package = None
+    else:
+        package = next(
+            (
+                path
+                for rootfile in container.iter()
+                if rootfile.tag.rsplit("}", 1)[-1] == "rootfile"
+                and (path := rootfile.get("full-path")) in names
+            ),
+            None,
+        )
+    if package is None:
+        package = next((name for name in names if name.lower().endswith(".opf")), None)
+    if package is None:
         return set()
-    opf_dir = posixpath.dirname(opf_names[0])
-    text = zf.read(opf_names[0]).decode("utf-8", "replace")
+    opf_dir = posixpath.dirname(package)
+    text = zf.read(package).decode("utf-8", "replace")
     declared: set[str] = set()
     for tag in re.findall(r"<item\b[^>]*>", text):
         mhref = re.search(r'href\s*=\s*["\']([^"\']+)["\']', tag)

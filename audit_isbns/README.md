@@ -8,6 +8,11 @@ cquarry plugin run --library METADATA_DB audit_isbns scan [--ids IDS | --search 
 
 Poppler and DjVuLibre tools are optional for PDF and DjVu. Exit 1 indicates a finding or unreadable book. `--id` and `--ids` are repeatable aliases. Use `--search` to scope the audit by Calibre expression. The optional JSON report must be outside the library.
 
+For EPUBs, use the package named in `META-INF/container.xml` to identify
+extensionless HTML chapters. Without a usable declaration, the scan falls
+back to the first OPF in the archive and still recognizes ordinary HTML
+chapter extensions.
+
 This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's audit_isbns.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/audit_isbns.py).
 The source is MIT-licensed. See [LICENSE.source](LICENSE.source).

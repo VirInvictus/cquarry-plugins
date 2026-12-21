@@ -274,6 +274,38 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)[0]["verdict"], "CONFIRMED")
 
+    def test_isbn_audit_uses_declared_package_for_extensionless_pages(self):
+        for auxiliary in (False, True):
+            with self.subTest(auxiliary=auxiliary):
+
+                def build(path):
+                    with zipfile.ZipFile(path, "w") as book:
+                        if auxiliary:
+                            book.writestr("auxiliary.opf", "<package/>")
+                        book.writestr(
+                            "META-INF/container.xml",
+                            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                            '<rootfiles><rootfile full-path="Primary/book.opf"/></rootfiles></container>',
+                        )
+                        book.writestr(
+                            "Primary/book.opf",
+                            '<package><manifest><item href="copyright" '
+                            'media-type="application/xhtml+xml"/></manifest></package>',
+                        )
+                        book.writestr(
+                            "Primary/copyright",
+                            "<p>Copyright 2026. ISBN 9780140445688</p>",
+                        )
+
+                with db_connect(self.scratch) as con:
+                    con.execute("DELETE FROM data WHERE book = 1 AND format = 'EPUB'")
+                self.put_format(1, "epub", build)
+                rc, out, err = self.run_scan(
+                    "audit_isbns", "--id", "1", "--format", "json"
+                )
+                self.assertEqual(rc, 0, out + err)
+                self.assertEqual(json.loads(out)[0]["verdict"], "CONFIRMED")
+
     def test_isbn_audit_scans_each_extracted_window_once(self):
         self.put_format(
             1,

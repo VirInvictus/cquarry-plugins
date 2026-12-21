@@ -1,5 +1,15 @@
 # Patchnotes
 
+## v0.21.2 (2026-12-20): Correct page metrics and EPUB ISBN discovery
+
+- Report missing requested measurements per book, including words for comics,
+  and cancel the selection's writes while showing available values (#77).
+- Refuse nonnumeric Count Pages write destinations before lookup or
+  measurement. Editable integer and float mappings remain supported (#80).
+- Discover extensionless Audit ISBNs chapters using the declared EPUB
+  package even when another OPF comes first in the archive (#89).
+- Put active and deferred work before the compact roadmap history (#84).
+
 ## v0.21.1 (2026-12-20): Guard plugin writes and search selection
 
 - Refuse a Find Duplicates merge if it would discard a source EPUB or other

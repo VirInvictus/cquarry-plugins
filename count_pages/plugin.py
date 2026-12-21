@@ -148,8 +148,11 @@ def _columns(context, raw, *, writable=False):
         column = context.db.find_custom_column(f"#{label}")
         if column is None:
             raise ValueError(f"unknown custom column #{label}")
-        if writable and (not column["editable"] or column["datatype"] == "composite"):
-            raise ValueError(f"custom column #{label} is not editable")
+        if writable:
+            if not column["editable"] or column["datatype"] == "composite":
+                raise ValueError(f"custom column #{label} is not editable")
+            if column["datatype"] not in ("int", "float"):
+                raise ValueError(f"custom column #{label} must be integer or float")
         if column["label"] in labels:
             raise ValueError(f"column #{label} is mapped more than once")
         labels.add(column["label"])
@@ -402,6 +405,16 @@ def _measure(context, argv, *, download):
                 continue
             values.update(result["metrics"])
             row["format"] = fmt
+            missing = [
+                metric for metric in jobs[job_index]["metrics"] if metric not in values
+            ]
+            if missing:
+                message = (
+                    f"{fmt} did not provide requested metrics: {', '.join(missing)}"
+                )
+                row["error"] = (
+                    f"{row['error']}. {message}" if "error" in row else message
+                )
         row["metrics"] = values
         if "error" in row:
             continue

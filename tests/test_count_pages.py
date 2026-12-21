@@ -91,6 +91,37 @@ class TestCountPages(PluginTestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn(message, err)
 
+    def test_measurement_rejects_non_numeric_targets_before_work(self):
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            writer.create_custom_column("flag", "Flag", "bool")
+            writer.create_custom_column("words", "Text", "text")
+        with (
+            offline_network(),
+            mock.patch(
+                "cquarry_cli.plugins.gates.PluginContext.format_paths",
+                side_effect=AssertionError(
+                    "format lookups before validating the column"
+                ),
+            ),
+        ):
+            for verb in ("estimate", "download"):
+                for label in ("flag", "words"):
+                    for apply in (False, True):
+                        with self.subTest(verb=verb, label=label, apply=apply):
+                            rc, _, err = self.run_verb(
+                                [verb, "--id", "1", "--column", f"pages={label}"],
+                                apply=apply,
+                                capabilities=("read", "write", "network"),
+                            )
+                            self.assertEqual(rc, 2, err)
+                            self.assertIn(f"#{label} must be integer or float", err)
+        with self.make_context() as context:
+            self.assertIsNone(context.db.field(1, "#flag"))
+            self.assertIsNone(context.db.field(1, "#words"))
+        self.assertEqual(list(self.backup_dir.iterdir()), [])
+
     def test_totals_excludes_boolean_custom_column_values(self):
         from cquarry.write import WritableCalibreDB
 
@@ -283,3 +314,74 @@ class TestCountPages(PluginTestCase):
         self.assertEqual(rc, 1, output + err)
         self.assertIn("error", json.loads(output)["books"][1])
         self.assertEqual(json.loads(output)["books"][0]["metrics"], {"pages": 2})
+
+    @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
+    def test_real_calibre_worker_marks_missing_comic_metrics_as_row_errors(self):
+        from cquarry.write import WritableCalibreDB
+
+        comic = self.tmp / "comic.cbz"
+        with zipfile.ZipFile(comic, "w") as archive:
+            archive.writestr("0001.png", b"page")
+        text = self.tmp / "book.txt"
+        text.write_text("This is a text-capable book with measurable words.")
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            writer.create_custom_column("pages", "Pages", "int")
+            comic_id = writer.add_book("Comic", ["Example"], formats=[comic])
+            text_id = writer.add_book("Text", ["Example"], formats=[text])
+
+        for metrics, expected in (("words", {}), ("pages,words", {"pages": 1})):
+            with self.subTest(metrics=metrics):
+                rc, out, err = self.run_verb(
+                    [
+                        "estimate",
+                        "--ids",
+                        str(comic_id),
+                        "--metrics",
+                        metrics,
+                        "--column",
+                        "pages=pages",
+                        "--format",
+                        "json",
+                    ],
+                    apply=True,
+                )
+                self.assertEqual(rc, 1, out + err)
+                report = json.loads(out)
+                self.assertEqual(report["planned_actions"], 0)
+                self.assertEqual(report["books"][0]["metrics"], expected)
+                self.assertIn(
+                    "CBZ did not provide requested metrics: words",
+                    report["books"][0]["error"],
+                )
+        self.assertEqual(list(self.backup_dir.iterdir()), [])
+        with self.make_context() as context:
+            self.assertIsNone(context.db.field(comic_id, "#pages"))
+
+        rc, out, err = self.run_verb(
+            [
+                "estimate",
+                "--ids",
+                str(comic_id),
+                "--column",
+                "pages=pages",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 0, out + err)
+        with self.make_context() as context:
+            self.assertEqual(context.db.field(comic_id, "#pages"), 1)
+        rc, out, err = self.run_verb(
+            [
+                "estimate",
+                "--ids",
+                str(text_id),
+                "--metrics",
+                "words",
+                "--format",
+                "json",
+            ],
+        )
+        self.assertEqual(rc, 0, out + err)
+        self.assertGreater(json.loads(out)["books"][0]["metrics"]["words"], 0)
