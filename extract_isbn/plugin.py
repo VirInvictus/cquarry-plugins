@@ -508,6 +508,8 @@ def scan(context, argv: list[str]) -> int:
     books_by_id = {b["id"]: b for b in db.get_all_books()}
     if search is not None:
         try:
+            if not search.strip():
+                raise ValueError("--search may not be blank")
             targets = set(db.search(search))
         except (ValueError, ParseException) as exc:
             print(f"ERROR: invalid --search: {exc}", file=sys.stderr)

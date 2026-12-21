@@ -660,6 +660,7 @@ def _scan(context, argv: list[str]) -> int:
     writes: list[tuple[int, str, str]] = []
     failed_ids: list[int] = []
     aborted = False
+    interrupted = False
     misses = 0
 
     def finish(code, *, applied=False, report_stream=None):
@@ -675,6 +676,7 @@ def _scan(context, argv: list[str]) -> int:
                     "misses_written": misses,
                     "dry_run": not applying,
                     "aborted": aborted,
+                    "interrupted": interrupted,
                     "applied": applied,
                 },
                 indent=2,
@@ -702,6 +704,8 @@ def _scan(context, argv: list[str]) -> int:
         )
 
     try:
+        if args.search is not None and not args.search.strip():
+            raise ValueError("--search may not be blank")
         ids = (
             context.db.search(args.search)
             if args.search is not None
@@ -923,15 +927,19 @@ def _scan(context, argv: list[str]) -> int:
                 )
 
     except KeyboardInterrupt:
-        ui.tqdm.write(
-            ui.warn("\ninterrupted; progress cached, re-run to resume"), file=sys.stderr
-        )
+        aborted = interrupted = True
     finally:
         if not args.no_cache:
             save_cache(context, cache_path, cache)
 
     if not machine:
         report(results, quiet, want_ddc=want_ddc)
+    if interrupted:
+        message = "interrupted; canceled identifier writes"
+        if not args.no_cache:
+            message += "; responses cached for retry"
+        print(ui.warn(message), file=sys.stderr)
+        return finish(130)
     misses = write_misses_worklist(
         context, results, misses_path, mode, refresh=args.refresh
     )

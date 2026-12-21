@@ -25,7 +25,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 |---|---|
 | `schema` | Manifest schema version; the host refuses values it does not know, fail-closed. |
 | `name` | Plugin name; must equal the directory name. Unique across a source. |
-| `version` | The plugin's own SemVer, independent of this repository's VERSION. It tracks changes to the plugin's payload and CLI. |
+| `version` | The plugin's own SemVer, independent of this repository's VERSION. It tracks changes to the plugin's payload and CLI, including behavior fixes. |
 | `api_version` | The host plugin-API contract the plugin targets (integer). The plugins in this source target 4. |
 | `license` | SPDX expression; `GPL-3.0-only` for every plugin in this repo. |
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
@@ -79,14 +79,16 @@ progress or detail while retaining results and errors.
 Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
 requires the host's usual apply and backup rails. Duplicate merges copy
 formats and register them only after WriteGate has checked that Calibre is
-closed and taken the backup. In-library `search --prefer` ranks the report
+closed and taken the backup. A merge refuses a readable source format when
+the keeper registers that format but lacks a readable file. In-library `search --prefer` ranks the report
 and suggests a keeper. Merge requires an explicit keeper ID. The original read-only
 curation tools acquire their library data from the host context. Their
 explicitly requested reports and Spot Check ledger writes use guarded paths
 outside the library. Quiet text output from the cover, truncation, and
 conversion audits carries distinct book IDs. Library Codes, Compress PDF,
 Comments Census, and Conversion Overrides can emit JSON on stdout. Library Codes uses the bounded
-network gate and plans identifier changes before apply. Existing
+network gate and plans identifier changes before apply. An interrupted lookup
+cancels identifier writes and retains responses when caching is enabled. Existing
 classification codes are preserved
 unless the operator requests a refresh. Compress PDF stages and verifies each
 replacement before handing it to the host. The host preserves the first
@@ -110,7 +112,8 @@ rename seam with their indices retained; non-normalized text keeps the
 per-book gated write.
 Book ID selectors accept repeatable `--id` and `--ids` spellings and
 comma-separated IDs. Where a verb offers `--search`, searching and selecting
-by ID are mutually exclusive. Audit ISBNs applies the selected search scope
+by ID are mutually exclusive. Write-capable selectors reject an explicitly
+supplied blank search before planning. Audit ISBNs applies the selected search scope
 before tag filtering and sampling. Quality Check reports failing checks in its
 report and searches HTML and plaintext independently when both are selected.
 A damaged EPUB produces a per-book finding, failure, or skip according to the
@@ -136,7 +139,8 @@ external algorithm marker and an empty source format.
 
 Modify EPUB uses the same subprocess boundary. The candidate must pass
 archive checks before the format plan can reach the guarded write path. A
-book failure cancels a catalogued batch. JSON output stays on stdout, with
+book failure cancels a catalogued batch. Preset output stays separate from the
+standalone EPUB paths, cover, and stylesheet. JSON output stays on stdout, with
 write status on stderr.
 
 Manage Series applies explicit ordered rows through the series, custom

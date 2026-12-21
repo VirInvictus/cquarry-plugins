@@ -215,7 +215,21 @@ def _ids(context, args):
             raise ValueError("--ids needs comma-separated integers") from exc
     if args.search is None or not args.search.strip():
         raise ValueError("select books with --ids or a nonblank --search")
-    return sorted(context.db.search(args.search))
+    from cquarry.search import ParseException
+
+    try:
+        return sorted(context.db.search(args.search))
+    except ParseException as exc:
+        raise ValueError(f"invalid --search: {exc}") from exc
+
+
+def _same_path(first: Path, second: Path) -> bool:
+    if first == second:
+        return True
+    try:
+        return first.samefile(second)
+    except FileNotFoundError:
+        return False
 
 
 def _json_report(context, args, payload, *, ensure_ascii=True):
@@ -361,13 +375,21 @@ def modify(context, argv):
                 args.save_preset,
                 args.extra_css,
             )
-            if resolved in {item.expanduser().resolve() for item in protected if item}:
+            if any(
+                _same_path(resolved, item.expanduser().resolve())
+                for item in protected
+                if item is not None
+            ):
                 raise ValueError(
                     "the JSON report needs a separate path from inputs and other outputs"
                 )
         if args.file is None and (args.output or args.cover):
             parser.error("--output and --cover require a standalone --file")
-        selected = _ids(context, args) if args.file is None else []
+        try:
+            selected = _ids(context, args) if args.file is None else []
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
         preset = (
             json.loads(args.preset.expanduser().read_text(encoding="utf-8"))
             if args.preset
@@ -412,11 +434,20 @@ def modify(context, argv):
         if target.is_relative_to(context.library_dir):
             parser.error("the preset output must be outside the library")
         try:
+            if any(
+                _same_path(target, item.expanduser().resolve())
+                for item in (args.file, args.output, args.cover, args.extra_css)
+                if item is not None
+            ):
+                raise ValueError(
+                    "the preset output needs a separate path from the EPUB, cover and stylesheet"
+                )
             with context.open_output(target) as (stream, _):
                 json.dump(options, stream, indent=2)
                 stream.write("\n")
         except (OSError, ValueError) as exc:
-            parser.error(str(exc))
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
     executable = shutil.which("calibre-debug")
     if executable is None and (args.file is not None or selected):
         print("ERROR: calibre-debug is required for Modify EPUB.", file=sys.stderr)

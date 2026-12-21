@@ -246,6 +246,8 @@ def collect_books(db, id_filter: set[int] | None = None):
 
 
 def scan(context, argv: list[str]) -> int:
+    from cquarry.search import ParseException
+
     parser = argparse.ArgumentParser(
         prog="cquarry plugin run content_duplicates scan",
         allow_abbrev=False,
@@ -311,7 +313,7 @@ def scan(context, argv: list[str]) -> int:
     if args.search:
         try:
             id_filter = set(context.db.search(args.search))
-        except ValueError as exc:
+        except (ValueError, ParseException) as exc:
             print(
                 f"ERROR: could not parse the search expression: {exc}", file=sys.stderr
             )

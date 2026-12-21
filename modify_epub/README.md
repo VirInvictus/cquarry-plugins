@@ -18,8 +18,10 @@ cquarry plugin run --library METADATA_DB --apply --backup-dir BACKUPS modify_epu
 
 Select the operations as flags or load a JSON `--preset` mapping upstream
 option names such as `"remove_os_artifacts"` to booleans. Explicit flags
-override the preset. Use `--save-preset FILE` to save the selected options. Use `--extra-css` for the stylesheet, margin flags
-for conversion overrides, and `--output-profile` for cover/jacket rendering.
+override the preset. Use `--save-preset FILE` to save the selected options.
+The preset destination must be separate from the EPUB input and output, cover,
+and stylesheet. Use `--extra-css` for the stylesheet, margin flags for
+conversion overrides, and `--output-profile` for cover/jacket rendering.
 The original EPUB stays in place during preview. Apply keeps the first
 `ORIGINAL_EPUB` by default. Use `--no-save-original` to opt out.
 

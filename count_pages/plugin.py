@@ -126,7 +126,12 @@ def _selection(context, args):
     elif args.search is not None:
         if not args.search.strip():
             raise ValueError("--search may not be blank")
-        ids = context.db.search(args.search)
+        from cquarry.search import ParseException
+
+        try:
+            ids = context.db.search(args.search)
+        except ParseException as exc:
+            raise ValueError(f"invalid --search: {exc}") from exc
     else:
         ids = context.db.all_ids()
     return sorted(ids)

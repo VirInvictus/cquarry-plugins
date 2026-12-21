@@ -60,7 +60,9 @@ earliest-mtime copy of each byte-identical format), `delete (--ids ID,... |
 --search QUERY) [--trash] [--format text|json]` (upstream's Delete key), and
 `rename --kind --from --to [--format text|json]` (the entity rename behind the
 variations report; `--kind` also accepts `#label` for editable normalized
-custom columns, which the engine refuses otherwise). By default, merge and delete remove database rows only.
+custom columns, which the engine refuses otherwise). A merge refuses to
+absorb a readable source format if the keeper's matching row points at an
+unreadable or missing file. Repair the keeper's format entry and retry. By default, merge and delete remove database rows only.
 Pass `--trash` with `--apply` to move removed book directories to Calibre's
 recoverable `.caltrash`. Merge copies any missing formats into the keeper
 only after the host checks that Calibre is closed and takes a backup.

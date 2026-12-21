@@ -1,5 +1,18 @@
 # Patchnotes
 
+## v0.21.1 (2026-12-20): Guard plugin writes and search selection
+
+- Refuse a Find Duplicates merge if it would discard a source EPUB or other
+  format while the keeper registers that format without a readable file (#74).
+- Validate Modify EPUB preset output against the standalone input, export,
+  cover, and stylesheet before opening it (#75).
+- Cancel Library Codes identifier writes on Ctrl+C, report the interruption,
+  and keep collected responses available when caching is enabled (#78).
+- Return usage errors for malformed searches in Content Duplicates, Count
+  Pages, Manage Series, and Modify EPUB (#79).
+- Refuse explicitly blank searches on write-capable selectors and retain
+  deliberate whole-library defaults when the selector is omitted (#86).
+
 ## v0.21.0 (2026-12-19): Adopt scoped custom-column renames
 
 - Normalize editable custom columns through scoped `plan_rename_entity`:

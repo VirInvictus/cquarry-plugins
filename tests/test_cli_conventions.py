@@ -34,6 +34,67 @@ class TestCLIConventions(PluginTestCase):
         self.assertIn(rc, (0, 1), err)
         self.assertEqual([row["id"] for row in json.loads(out)], [1])
 
+    def test_malformed_search_is_a_usage_error(self):
+        cases = (
+            ("content_duplicates", ["scan"]),
+            ("count_pages", ["estimate"]),
+            ("count_pages", ["download"]),
+            ("count_pages", ["totals"]),
+            ("manage_series", ["renumber", "--series", "Example"]),
+            ("modify_epub", ["modify", "--remove-os-artifacts"]),
+        )
+        with offline_network(), mock.patch("shutil.which", return_value=None):
+            for plugin, argv in cases:
+                with self.subTest(plugin=plugin, verb=argv[0]):
+                    rc, _, err = self.run_verb(
+                        [*argv, "--search", "("],
+                        plugin_name=plugin,
+                    )
+                    self.assertEqual(rc, 2, err)
+                    self.assertIn("search", err)
+                    self.assertNotIn("Traceback", err)
+
+    def test_write_selectors_refuse_blank_search_without_querying(self):
+        cases = (
+            ("find_duplicates", ["delete"]),
+            ("find_duplicates", ["remove-duplicate-formats"]),
+            ("quality_check", ["fix", "--key", "fix_swap_author_names"]),
+            ("extract_isbn", ["scan"]),
+            ("library_codes", ["scan"]),
+            ("count_pages", ["estimate"]),
+            ("count_pages", ["download"]),
+            ("manage_series", ["renumber", "--series", "Example"]),
+            ("modify_epub", ["modify", "--remove-os-artifacts"]),
+        )
+        with (
+            offline_network(),
+            mock.patch(
+                "cquarry.db.CalibreDB.search",
+                side_effect=AssertionError("blank search reached the engine"),
+            ) as search,
+            mock.patch(
+                "cquarry_cli.plugins.gates.WriteGate.apply",
+                side_effect=AssertionError("invalid selection reached apply"),
+            ) as write,
+        ):
+            for plugin, argv in cases:
+                for apply in (False, True):
+                    for blank in ("", " \t "):
+                        with self.subTest(
+                            plugin=plugin, argv=argv, apply=apply, blank=blank
+                        ):
+                            rc, _, err = self.run_verb(
+                                [*argv, "--search", blank],
+                                plugin_name=plugin,
+                                apply=apply,
+                                capabilities=("read", "write", "network"),
+                            )
+                            self.assertEqual(rc, 2, err)
+                            self.assertIn("--search", err)
+            search.assert_not_called()
+            write.assert_not_called()
+        self.assertEqual(list(self.backup_dir.iterdir()), [])
+
     def test_report_verbs_use_the_same_json_for_file_and_stdout(self):
         pdf = self.tmp / "fixture.pdf"
         pdf.write_bytes(b"%PDF-1.4")

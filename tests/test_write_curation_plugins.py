@@ -252,6 +252,58 @@ class TestLibraryCodes(PluginTestCase):
                 self.assertEqual(exit_info.exception.code, 2)
                 self.assertIn("outside the library", stderr.getvalue())
 
+    def test_interrupted_lookup_cancels_apply_and_preserves_enabled_cache(self):
+        with db_connect(self.scratch) as db:
+            db.execute(
+                "INSERT INTO identifiers(book, type, val) VALUES (2, 'isbn', '9780140328721')"
+            )
+        cache = self.tmp / "responses.json"
+        args = ["scan", "--ids", "1,2", "--format", "json", "--delay", "0"]
+        capabilities = ("read", "write", "network")
+        for cache_args in (["--no-cache"], ["--cache", str(cache)]):
+            with (
+                self.subTest(cache_args=cache_args),
+                offline_network(),
+                mock.patch("time.sleep"),
+                mock.patch(
+                    "urllib.request.OpenerDirector.open",
+                    side_effect=[io.BytesIO(SRU_RESPONSE), KeyboardInterrupt()],
+                ),
+                mock.patch(
+                    "cquarry_cli.plugins.gates.WriteGate.apply",
+                    side_effect=AssertionError("interrupted lookup reached apply"),
+                ) as write,
+            ):
+                rc, out, err = self.run_verb(
+                    [*args, *cache_args], apply=True, capabilities=capabilities
+                )
+                self.assertEqual(rc, 130, err)
+                result = json.loads(out)
+                self.assertTrue(result["interrupted"])
+                self.assertTrue(result["aborted"])
+                self.assertFalse(result["applied"])
+                self.assertEqual([row["book"] for row in result["writes"]], [1])
+                self.assertEqual("cached" in err, cache_args[0] == "--cache")
+                write.assert_not_called()
+        self.assertEqual(list(self.backup_dir.iterdir()), [])
+        with db_connect(self.scratch) as db:
+            self.assertFalse(
+                db.execute("SELECT 1 FROM identifiers WHERE type = 'lcc'").fetchall()
+            )
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                return_value=io.BytesIO(SRU_RESPONSE),
+            ) as request,
+        ):
+            rc, out, err = self.run_verb(
+                [*args, "--cache", str(cache)], apply=True, capabilities=capabilities
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertTrue(json.loads(out)["applied"])
+            request.assert_called_once()
+
     def test_transport_failure_limit_stops_isbn_and_fallback_queries(self):
         plugin = load_plugin("library_codes")
         threshold = plugin.ABORT_AFTER_CONSECUTIVE_FAILURES

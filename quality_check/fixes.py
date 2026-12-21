@@ -115,8 +115,7 @@ def fix(context, argv: list[str]) -> int:
         return parse_code
 
     db = context.db
-    books_by_id = {b["id"]: b for b in db.get_all_books()}
-    if args.key in SELECTION_ONLY_FIXES and not args.ids and not args.search:
+    if args.key in SELECTION_ONLY_FIXES and not args.ids and args.search is None:
         print(
             "ERROR: fix needs --ids or --search (upstream's selection-only scope)",
             file=sys.stderr,
@@ -129,14 +128,19 @@ def fix(context, argv: list[str]) -> int:
                 print("ERROR: --ids must name at least one book id", file=sys.stderr)
                 return 2
         elif args.search is not None:
+            if not args.search.strip():
+                raise ValueError("--search may not be blank")
             ids = sorted(set(db.search(args.search)))
         else:
-            ids = sorted(books_by_id)
+            ids = None
     except (ValueError, ParseException) as exc:
         selector = "--search" if args.search is not None else "--ids"
         print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
 
+    books_by_id = {b["id"]: b for b in db.get_all_books()}
+    if ids is None:
+        ids = sorted(books_by_id)
     effective_write = context.can_write and not args.dry_run
     if args.key == "fix_mobi_asin":
         return _run_fix_mobi_asin(

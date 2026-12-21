@@ -76,7 +76,12 @@ def _input_rows(context, args):
             raise ValueError("--ids needs comma-separated book IDs") from exc
     if not args.search.strip():
         raise ValueError("--search must not be blank")
-    return [{"id": book_id} for book_id in sorted(context.db.search(args.search))]
+    from cquarry.search import ParseException
+
+    try:
+        return [{"id": book_id} for book_id in sorted(context.db.search(args.search))]
+    except ParseException as exc:
+        raise ValueError(f"invalid --search: {exc}") from exc
 
 
 def _index_indent(index):

@@ -49,6 +49,16 @@ def _book_row(db, book_id):
     return db.get_book(book_id, include_comments=True)
 
 
+def _readable_format(path: Path) -> bool:
+    try:
+        if path.is_file():
+            with path.open("rb") as stream:
+                return bool(stream.read(1))
+    except OSError:
+        pass
+    return False
+
+
 def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
     """Return the actions, report lines, format installs, and found source count.
 
@@ -62,7 +72,8 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
     keeper_row = _book_row(db, keeper)
     if keeper_row is None:
         return None, [], [], 0
-    keeper_formats = set(db.get_formats(keeper).keys())
+    registered_formats = db.get_formats(keeper)
+    keeper_formats = set(registered_formats)
     format_actions: list = []
     scalar_actions: list = []
     remove_actions: list = []
@@ -88,10 +99,21 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
         lines.append(f"  source #{source} {source_row['title']!r}:")
         source_formats = db.get_formats(source)
         for fmt, detail in source_formats.items():
+            src_path = Path(detail["path"])
             if fmt in keeper_formats:
+                registered = registered_formats.get(fmt)
+                if (
+                    registered is not None
+                    and not _readable_format(Path(registered["path"]))
+                    and _readable_format(src_path)
+                ):
+                    raise ValueError(
+                        f"keeper #{keeper} has no readable {fmt} file; "
+                        f"source #{source} has a usable copy. Repair the keeper's "
+                        "format entry before merging."
+                    )
                 lines.append(f"    {fmt}: keeper already carries it, format stays")
                 continue
-            src_path = Path(detail["path"])
             if not src_path.exists():
                 lines.append(f"    {fmt}: FILE MISSING ({src_path}), skipped")
                 continue
@@ -239,9 +261,13 @@ def merge(context, argv: list[str]) -> int:
         )
         return 2
     json_mode = args.quiet or args.format == "json"
-    actions, lines, copies, found_sources = _plan_merge(
-        context, args.keeper, sources, fields, trash=args.trash, quiet=json_mode
-    )
+    try:
+        actions, lines, copies, found_sources = _plan_merge(
+            context, args.keeper, sources, fields, trash=args.trash, quiet=json_mode
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     if actions is None:
         print(f"ERROR: keeper book #{args.keeper} not found", file=sys.stderr)
         return 1
@@ -321,12 +347,14 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
-    if not args.ids and not args.search:
+    if not args.ids and args.search is None:
         print(
             "ERROR: remove-duplicate-formats needs --ids or --search", file=sys.stderr
         )
         return 2
     try:
+        if args.search is not None and not args.search.strip():
+            raise ValueError("--search may not be blank")
         ids = (
             _parse_ids(args.ids)
             if args.ids
@@ -443,11 +471,13 @@ def delete_books(context, argv: list[str]) -> int:
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
-    if not args.ids and not args.search:
+    if not args.ids and args.search is None:
         print("ERROR: delete needs --ids or --search", file=sys.stderr)
         return 2
     db = context.db
     try:
+        if args.search is not None and not args.search.strip():
+            raise ValueError("--search may not be blank")
         ids = _parse_ids(args.ids) if args.ids else sorted(set(db.search(args.search)))
     except (ValueError, ParseException) as exc:
         selector = "--search" if args.search is not None else "--ids"
