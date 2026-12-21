@@ -67,8 +67,9 @@ cquarry 1.33.0 or newer, and Compress PDF requires cquarry 2.1.5 or newer.
 
 - [Count Pages](count_pages/) estimates or downloads page counts and
   reports word and readability metrics, with optional gated writes.
-- [Modify EPUB](modify_epub/) previews or applies the upstream transforms
-  and preserves the first original EPUB on apply by default.
+- [Modify EPUB](modify_epub/) previews or applies upstream transforms. It
+  preserves the first original for catalogued books by default and can
+  export batches of standalone EPUBs.
 - [Manage Series](manage_series/) previews ordered and fractional indices,
   with optional edits and empty series entries.
 

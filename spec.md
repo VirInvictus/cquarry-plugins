@@ -30,7 +30,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `license` | SPDX expression; `GPL-3.0-only` for every plugin in this repo. |
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
 | `entry` | `module:function` registration hook the host imports and calls from the plugin directory. |
-| `description` | One human line. |
+| `description` | A single, nonempty line summarizing the plugin's supported work. |
 | `[requires]` | Minimum host and engine versions. Plugins that depend on catalogue, cover, or guarded format fixes declare the engine floor described below. |
 | `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. |
 | `[verify]` | Optional `probes` list of plugin verb and argument strings. The host runs each as a dry run against a fresh scratch library, never against the live library. Modify EPUB uses an empty selection so the probe can run without Calibre. |
@@ -147,7 +147,12 @@ Modify EPUB uses the same subprocess boundary. The candidate must pass
 archive checks before the format plan can reach the guarded write path. A
 book failure cancels a catalogued batch. Preset output stays separate from the
 standalone EPUB paths, cover, and stylesheet. JSON output stays on stdout, with
-write status on stderr.
+write status on stderr. Standalone batch export maps each repeated
+`--file` to its basename under `--export-dir`. It checks the full mapping
+and rejects existing or duplicate destinations before processing. Preview
+and apply report each input and destination in order. Apply writes new EPUBs
+only for changed files, preserves the source files, and continues after
+individual failures, returning exit 1 if any occur.
 
 Manage Series applies explicit ordered rows through the series, custom
 series, and empty-book actions. Conflicting indices require an explicit

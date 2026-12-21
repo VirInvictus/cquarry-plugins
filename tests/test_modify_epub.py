@@ -311,6 +311,173 @@ class TestModifyEPUB(PluginTestCase):
             original = context.format_paths(book_id)["ORIGINAL_EPUB"]
             self.assertEqual(original.read_bytes(), source.read_bytes())
 
+    def test_batch_export_refuses_collisions_before_any_output(self):
+        first = self.tmp / "first" / "book.epub"
+        second = self.tmp / "second" / "book.epub"
+        other = self.tmp / "other.epub"
+        for path in (first, second, other):
+            path.parent.mkdir(exist_ok=True)
+            _make_epub(path, ["<p>Fixture.</p>"])
+        export_dir = self.tmp / "exports"
+        export_dir.mkdir()
+        existing = export_dir / other.name
+        existing.write_bytes(b"already here")
+        preset = self.tmp / "options.json"
+        report = self.tmp / "report.json"
+
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run") as worker,
+            mock.patch(
+                "cquarry_cli.plugins.gates.PluginContext.open_output",
+                side_effect=AssertionError("invalid batch opened an output"),
+            ) as open_output,
+        ):
+            cases = (
+                (second, preset, report, "duplicate export destination"),
+                (other, preset, report, "export destination already exists"),
+                (None, export_dir / first.name, report, "overlaps an EPUB export"),
+                (None, preset, export_dir / first.name, "overlaps an EPUB export"),
+                (None, preset, None, "use --ids"),
+            )
+            for second_input, preset_path, report_path, expected in cases:
+                with self.subTest(expected=expected):
+                    target = (
+                        export_dir if report_path else self.scratch.parent / "exports"
+                    )
+                    args = [
+                        "modify",
+                        "--file",
+                        str(first),
+                        "--export-dir",
+                        str(target),
+                        "--remove-calibre-bookmarks",
+                        "--save-preset",
+                        str(preset_path),
+                    ]
+                    if second_input is not None:
+                        args.extend(["--file", str(second_input)])
+                    if report_path is not None:
+                        args.extend(["--json", str(report_path)])
+                    for apply in (False, True):
+                        rc, out, err = self.run_verb(args, apply=apply)
+                        self.assertEqual(rc, 2, out + err)
+                        self.assertIn(expected, err)
+            worker.assert_not_called()
+            open_output.assert_not_called()
+
+        self.assertEqual(list(export_dir.iterdir()), [existing])
+        self.assertEqual(existing.read_bytes(), b"already here")
+        self.assertFalse(preset.exists())
+        self.assertFalse(report.exists())
+
+    def test_batch_export_never_replaces_a_destination_created_after_planning(self):
+        original = self.tmp / "book.epub"
+        export_dir = self.tmp / "exports"
+        export_dir.mkdir()
+        _make_epub(original, ["<p>Fixture.</p>"])
+        before = original.read_bytes()
+        destination = export_dir / original.name
+
+        def worker(argv, **kwargs):
+            destination.write_bytes(b"newly created destination")
+            Path(argv[-1]).write_text(json.dumps({"changed": True}))
+            return CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run", side_effect=worker),
+        ):
+            rc, out, err = self.run_verb(
+                [
+                    "modify",
+                    "--file",
+                    str(original),
+                    "--export-dir",
+                    str(export_dir),
+                    "--remove-calibre-bookmarks",
+                    "--format",
+                    "json",
+                ],
+                apply=True,
+            )
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual(json.loads(out)["files"][0]["status"], "failed")
+        self.assertEqual(original.read_bytes(), before)
+        self.assertEqual(destination.read_bytes(), b"newly created destination")
+
+    @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
+    def test_standalone_batch_preview_and_partial_apply(self):
+        first, bad, plain, last = (
+            self.tmp / f"{name}.epub"
+            for name in ("First book", "broken", "unchanged", "last")
+        )
+        artifact = "META-INF/calibre_bookmarks.txt"
+        for path in (first, plain, last):
+            _make_epub(
+                path,
+                [
+                    "<html xmlns='http://www.w3.org/1999/xhtml'><body>Fixture.</body></html>"
+                ],
+            )
+        for path in (first, last):
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr(artifact, "bookmark")
+        bad.write_bytes(b"damaged EPUB fixture")
+        files = (first, bad, plain, last)
+        originals = {path: path.read_bytes() for path in files}
+        export_dir = self.tmp / "batch exports"
+        report_file = self.tmp / "batch report.json"
+        args = [
+            "modify",
+            "--file",
+            str(first),
+            "--file",
+            str(bad),
+            "--file",
+            str(plain),
+            "--file",
+            str(last),
+            "--export-dir",
+            str(export_dir),
+            "--remove-calibre-bookmarks",
+            "--format",
+            "json",
+            "--json",
+            str(report_file),
+        ]
+        for apply, changed_status in ((False, "planned"), (True, "completed")):
+            with self.subTest(apply=apply):
+                rc, out, err = self.run_verb(args, apply=apply)
+                self.assertEqual(rc, 1, out + err)
+                payload = json.loads(out)
+                self.assertEqual(payload, json.loads(report_file.read_text()))
+                self.assertEqual(payload["dry_run"], not apply)
+                rows = payload["files"]
+                self.assertEqual(
+                    [row["path"] for row in rows], [str(path) for path in files]
+                )
+                self.assertEqual(
+                    [row["output"] for row in rows],
+                    [str(export_dir / path.name) for path in files],
+                )
+                self.assertEqual(
+                    [row["status"] for row in rows],
+                    [changed_status, "failed", "skipped", changed_status],
+                )
+                self.assertTrue(rows[1]["error"])
+                if not apply:
+                    self.assertFalse(export_dir.exists())
+
+        self.assertEqual(
+            {p.name for p in export_dir.iterdir()}, {first.name, last.name}
+        )
+        for path in (first, last):
+            with zipfile.ZipFile(export_dir / path.name) as archive:
+                self.assertNotIn(artifact, archive.namelist())
+        for path, before in originals.items():
+            self.assertEqual(path.read_bytes(), before)
+
     @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
     def test_standalone_export_leaves_input_untouched(self):
         source = self.tmp / "standalone.epub"
@@ -353,4 +520,28 @@ class TestModifyEPUB(PluginTestCase):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(source.read_bytes(), before)
         with zipfile.ZipFile(output) as archive:
+            self.assertNotIn(artifact, archive.namelist())
+
+        rc, out, err = self.run_verb(
+            [
+                "modify",
+                "--file",
+                str(source),
+                "--preset",
+                str(preset),
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(
+            json.loads(out),
+            {
+                "path": str(source),
+                "output": str(source),
+                "changed": True,
+            },
+        )
+        with zipfile.ZipFile(source) as archive:
             self.assertNotIn(artifact, archive.namelist())

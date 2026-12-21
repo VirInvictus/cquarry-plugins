@@ -232,6 +232,7 @@ spelling follows `dialogs.py` and the order follows `modify.py`.
 | Remove iTunes files, Calibre bookmarks, OS artifacts, unused images | `--remove-itunes-files`, `--remove-calibre-bookmarks`, `--remove-os-artifacts`, `--remove-unused-images` |
 | Load/save selected options; inspect processing results | JSON `--preset` and `--save-preset` files; text and JSON results |
 | Upstream standalone `me.py` input, output, and cover | `modify --file INPUT [--output OUTPUT] [--cover IMAGE]` outside libraries; metadata and jacket updates require a catalogued book |
+| Standalone batch export (CLI extension) | Repeat `--file` with `--export-dir` to preview the full mapping and export changed books as new files, with a result per input |
 | Confirmation, background processing, retain original format | Dry-run/apply, foreground transform, and first `ORIGINAL_EPUB` through the WriteGate |
 | Dialog layouts, buttons, shortcuts, help windows, toolbar, row marking | Declined: GUI-only controls; CLI arguments and reports provide their operations |
 

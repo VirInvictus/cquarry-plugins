@@ -83,6 +83,7 @@ class TestManifestContract(unittest.TestCase):
                 self.assertTrue((REPO / plugin_dir / f"{module}.py").is_file())
                 self.assertIsInstance(manifest["description"], str)
                 self.assertTrue(manifest["description"].strip())
+                self.assertEqual(len(manifest["description"].splitlines()), 1)
 
     def test_capabilities_are_known_and_nonempty(self) -> None:
         for plugin_dir in PLUGIN_DIRS:
