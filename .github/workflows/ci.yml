@@ -40,4 +40,16 @@ jobs:
         run: pip install calibrequarry
       - if: matrix.dependencies == 'minimum-engine'
         run: pip install cquarry==2.15.0 calibrequarry==4.21.0
-      - run: python -m unittest discover -s tests
+      - name: Install and check the real Calibre workers
+        if: matrix.dependencies == 'published'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends calibre
+          calibre-debug --version
+          calibredb --version
+      - name: Run the plugin suite
+        env:
+          CALIBRE_CONFIG_DIRECTORY: ${{ runner.temp }}/calibre-config
+          PYTHONDONTWRITEBYTECODE: "1"
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -v -s tests
