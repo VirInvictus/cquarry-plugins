@@ -1,6 +1,6 @@
 schema = 1
 name = "audit_isbns"
-version = "0.3.0"
+version = "0.3.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]

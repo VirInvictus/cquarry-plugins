@@ -114,7 +114,9 @@ Book ID selectors accept repeatable `--id` and `--ids` spellings and
 comma-separated IDs. Where a verb offers `--search`, searching and selecting
 by ID are mutually exclusive. Write-capable selectors reject an explicitly
 supplied blank search before planning. Audit ISBNs applies the selected search scope
-before tag filtering and sampling. Quality Check reports failing checks in its
+before tag filtering and sampling. Audit ISBNs uses the EPUB container's
+declared package for extensionless content and falls back to the first OPF
+when there is no usable declaration. Quality Check reports failing checks in its
 report and searches HTML and plaintext independently when both are selected.
 A damaged EPUB produces a per-book finding, failure, or skip according to the
 plugin's report contract. Extract ISBN compares valid ISBNs in canonical
@@ -133,8 +135,9 @@ Count Pages keeps its handler stdlib-only and calls the installed Calibre
 CLI for the upstream calculation algorithms. One worker handles the local
 measurements for a selection and returns a result or error for each input. Plugins acquire library metadata through the
 host and route all catalog changes through its normal write gates. Count
-Pages validates writable metric columns before measuring, and a row error
-cancels all writes in the selection. Downloaded native counts record an
+Pages validates editable integer or float metric columns before measuring.
+Unavailable requested metrics are row errors. A row error cancels all
+writes in the selection. Downloaded native counts record an
 external algorithm marker and an empty source format.
 
 Modify EPUB uses the same subprocess boundary. The candidate must pass

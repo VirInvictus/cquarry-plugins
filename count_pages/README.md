@@ -23,10 +23,13 @@ cquarry plugin run --library METADATA_DB count_pages totals --native-pages --col
 Estimate runs the upstream algorithms using the existing `calibre-debug`
 executable. It accepts `paragraphs`, `viewer`, `ade`, and `chars`, and reads
 native PDF and comic page counts. Use a repeatable `--column METRIC=LABEL`
-or `--native-pages` to plan writes. Column targets must be editable.
+or `--native-pages` to plan writes. Column targets must be editable integer
+or float columns.
 Use the host's `--apply` and `--backup-dir` before the plugin name to execute.
 If any selected book returns an error, the run reports it and cancels all
-writes. `totals` ignores boolean values.
+writes. Requesting an unavailable metric, such as words for a comic, is a
+book error. The report still shows any metrics available for that book.
+`totals` ignores boolean values.
 
 Select books by `--ids` or `--search QUERY` and choose `--format text|json`
 for any verb. For `estimate` or `download`, use `--preferred-format FORMAT`
