@@ -114,6 +114,114 @@ class TestModifyEPUB(PluginTestCase):
         self.assertTrue(json.loads(preset.read_text())["remove_os_artifacts"])
         self.assertEqual(epub.read_bytes(), original)
 
+    def test_invalid_standalone_invocations_do_not_save_presets(self):
+        source = self.tmp / "source.epub"
+        source.touch()
+        existing = self.tmp / "existing.epub"
+        existing.write_bytes(b"existing")
+        preset = self.tmp / "preset.json"
+        cases = (
+            (source, ["--output", str(existing)], "new file"),
+            (source, ["--output", str(source)], "new file"),
+            (source, ["--update-metadata"], "need library metadata"),
+            (self.scratch.parent / "library.epub", [], "use --ids"),
+        )
+        for epub, extra, expected in cases:
+            with (
+                self.subTest(epub=epub, extra=extra),
+                mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+                mock.patch("subprocess.run") as worker,
+                mock.patch(
+                    "cquarry_cli.plugins.gates.PluginContext.open_output"
+                ) as writer,
+            ):
+                rc, out, err = self.run_verb(
+                    [
+                        "modify",
+                        "--file",
+                        str(epub),
+                        "--remove-os-artifacts",
+                        "--save-preset",
+                        str(preset),
+                        *extra,
+                    ]
+                )
+                self.assertEqual(rc, 2, out + err)
+                self.assertIn(expected, err)
+                worker.assert_not_called()
+                writer.assert_not_called()
+        self.assertFalse(preset.exists())
+
+    def test_standalone_install_failure_does_not_publish_a_success_report(self):
+        source = self.tmp / "source.epub"
+        _make_epub(source, ["<p>Fixture.</p>"])
+        destination = self.tmp / "output.epub"
+        report = self.tmp / "report.json"
+
+        def worker(argv, **kwargs):
+            Path(argv[-1]).write_text(json.dumps({"changed": True}))
+            return CompletedProcess(argv, 0)
+
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run", side_effect=worker),
+            mock.patch(
+                "os.link", side_effect=FileExistsError("destination already exists")
+            ),
+        ):
+            rc, out, err = self.run_verb(
+                [
+                    "modify",
+                    "--file",
+                    str(source),
+                    "--remove-os-artifacts",
+                    "--output",
+                    str(destination),
+                    "--json",
+                    str(report),
+                    "--format",
+                    "json",
+                ],
+                apply=True,
+            )
+        self.assertEqual(rc, 1, err)
+        self.assertIn("destination already exists", err)
+        self.assertEqual(out, "")
+        self.assertFalse(report.exists())
+        self.assertFalse(destination.exists())
+
+    def test_single_and_batch_exports_work_without_hard_links(self):
+        source = self.tmp / "source.epub"
+        _make_epub(source, ["<p>Fixture.</p>"])
+        single = self.tmp / "output.epub"
+        batch = self.tmp / "batch"
+
+        def worker(argv, **kwargs):
+            Path(argv[-1]).write_text(json.dumps({"changed": True}))
+            return CompletedProcess(argv, 0)
+
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run", side_effect=worker),
+            mock.patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "link")),
+        ):
+            for option, path in (("--output", single), ("--export-dir", batch)):
+                with self.subTest(option=option):
+                    rc, out, err = self.run_verb(
+                        [
+                            "modify",
+                            "--file",
+                            str(source),
+                            "--remove-os-artifacts",
+                            option,
+                            str(path),
+                        ],
+                        apply=True,
+                    )
+                    self.assertEqual(rc, 0, out + err)
+        self.assertEqual(single.read_bytes(), source.read_bytes())
+        self.assertEqual((batch / source.name).read_bytes(), source.read_bytes())
+
     def test_missing_cover_and_drm_report_per_book_failures(self):
         book_id = self._catalogued_epub(encryption_algorithm="urn:example:drm")
         with (

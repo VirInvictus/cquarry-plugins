@@ -123,7 +123,7 @@ def fix(context, argv: list[str]) -> int:
         return 2
     try:
         if args.ids is not None:
-            ids = _parse_ids(args.ids)
+            ids = list(dict.fromkeys(_parse_ids(args.ids)))
             if not ids:
                 print("ERROR: --ids must name at least one book id", file=sys.stderr)
                 return 2
@@ -559,13 +559,19 @@ def _plan_fix(context, args, ids, db, books_by_id):
                 )
 
         elif key == "fix_ascii_authors":
-            new_authors = [checks_db._decode_ascii(a) for a in authors]
+            new_authors = []
+            for author in authors:
+                decoded = checks_db._decode_ascii(author)
+                if not decoded.strip() and decoded != author:
+                    deferred.append(f"#{book_id} {author!r} has no ASCII form")
+                    decoded = author
+                new_authors.append(decoded)
             if new_authors != authors:
                 actions.append(
                     context.plan.plan_set_authors(book_id, new_authors, quiet=quiet)
                 )
                 lines.append(f"  #{book_id}: ascii -> {new_authors}")
-            else:
+            elif all(author.isascii() for author in authors):
                 lines.append(f"  #{book_id}: authors already ASCII")
 
         elif key == "fix_author_sort":
@@ -720,11 +726,11 @@ def _plan_fix(context, args, ids, db, books_by_id):
                 val = db.field(book_id, label)
                 if not val:
                     continue
-                if not col["editable"]:
-                    deferred.append(f"#{book_id} {label} non-NFC (column is read-only)")
-                    continue
                 norm_val = _normalize_nfc(val)
                 if val == norm_val:
+                    continue
+                if not col["editable"]:
+                    deferred.append(f"#{book_id} {label} non-NFC (column is read-only)")
                     continue
                 datatype = col["datatype"].lower()
                 renamable = datatype == "series" or (

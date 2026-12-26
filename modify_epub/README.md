@@ -19,8 +19,8 @@ cquarry plugin run --library METADATA_DB --apply --backup-dir BACKUPS modify_epu
 Select the operations as flags or load a JSON `--preset` mapping upstream
 option names such as `"remove_os_artifacts"` to booleans. Explicit flags
 override the preset. Use `--save-preset FILE` to save the selected options.
-The preset destination must be separate from the EPUB input and output, cover,
-and stylesheet. Use `--extra-css` for the stylesheet, margin flags for
+The preset destination must be outside the library and separate from the EPUB
+input and output, cover, and stylesheet. Use `--extra-css` for the stylesheet, margin flags for
 conversion overrides, and `--output-profile` for cover/jacket rendering.
 The original EPUB stays in place during preview. Apply keeps the first
 `ORIGINAL_EPUB` by default. Use `--no-save-original` to opt out.
@@ -33,7 +33,9 @@ library and uses an empty selection, so it does not need Calibre.
 
 For a standalone EPUB outside the library, use `--file INPUT` and optionally
 `--output NEW_FILE`. Applying without `--output` atomically replaces the
-standalone input. These edits can use `--cover IMAGE` for cover replacement.
+standalone input. With `--output`, the path must be new and the source stays
+in place. A standalone apply reports success after installing the output.
+These edits can use `--cover IMAGE` for cover replacement.
 Metadata and jacket updates use catalogued books. The original-preservation
 flags apply only in library mode. Standalone use prints a warning when
 either flag is passed.

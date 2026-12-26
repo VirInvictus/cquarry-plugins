@@ -19,10 +19,13 @@ cquarry plugin run --library METADATA_DB --apply --backup-dir BACKUPS compress_p
 
 `inspect [PATH]` accepts a PDF file or a directory. It defaults to the
 library directory and applies `--min-size-mb` only to directory scans.
+Choose a separate JSON report path, including when a PDF falls below the
+inspection threshold.
 
 Compression defaults to a dry run. Ghostscript writes a temporary file, and Poppler's
 `pdfinfo`, when present, verifies that the page count is unchanged. A conversion
 that cannot be verified or uses more space is refused. Applying to a library
 format preserves the first `ORIGINAL_PDF` and updates its registered size. Use
-`--out-dir` to preview or export a standalone PDF. The destination must be
-a new path outside the library.
+`--out-dir` to preview or export a standalone PDF. The export directory must
+be a directory or a new path. The exported PDF always needs a new filename
+outside the library, including on filesystems without hard links.

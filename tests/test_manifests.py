@@ -35,7 +35,7 @@ PLUGIN_DIRS = sorted(
 )
 CAPABILITIES = {"read", "write", "network"}
 DERIVATIONS = {"port", "clean-room", "original"}
-VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+VERSION_RE = re.compile(r"^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}$")
 FLOOR_RE = re.compile(r"^>=\d+(\.\d+){0,2}$")
 ENTRY_RE = re.compile(
     r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$"

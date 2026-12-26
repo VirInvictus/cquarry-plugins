@@ -57,7 +57,7 @@ Verbs:
   covers the whole library. Editable custom series and normalized text
   columns normalize through scoped entity renames that retain their
   indices, non-normalized text keeps the per-book gated write, and
-  read-only columns are reported as deferred), and
+  non-NFC values in read-only columns are reported as deferred), and
   `check_fix_book_paths` (preview or apply folder and format-name repair
   through WriteGate). MOBI EXTH repair stages a copy and applies it through
   the same gate, which verifies the original and updates the stored size.
@@ -66,6 +66,9 @@ Verbs:
   narrow the whole-library pass, and an absent or already-normalized
   sidecar is a no-op.
   `cleanup_opf_files` stays declined per upstream's warning.
+  Fixes process each book once. ASCII author repair defers names without a
+  nonblank ASCII form. Initials formatting keeps honorifics, suffixes,
+  and punctuation.
 - `search-epub --pattern REGEX [--scope html,plaintext,css,opf,ncx,zip] [--case-sensitive] [--all-matches] [--exclude-matches] [--ids ID,... | --search QUERY] [--format text|json]`:
   saved-regex content and archive-entry search with 25-character context.
   Matching is case-insensitive by default.

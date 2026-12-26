@@ -1,5 +1,21 @@
 # Patchnotes
 
+## v0.23.1 (2026-12-26): Prevent unsafe plugin writes and misleading export results
+
+- Plan each duplicate-format removal and book deletion once. Skip unreadable
+  formats and fill unset publication dates from real dates during merges (#100).
+- Preserve authors whose names have no ASCII approximation. Keep honorifics,
+  suffixes, and punctuation intact when reformatting initials, report only
+  non-NFC read-only values as deferred, and process each selected book once (#101).
+- Keep Spot Check outputs outside the library, protect the verdict and ID
+  inputs during ledger import, and reject directories passed as ledger files (#102).
+- Validate standalone EPUB paths and options before saving presets. Publish a
+  success report only after installation succeeds. Explicit `--output`
+  requires a new file. Omit it for an in-place edit (#103).
+- Protect inspected PDFs below the size threshold and reject invalid export
+  directories during preview. EPUB and PDF exports can create new files on
+  filesystems without hard links while preserving existing destinations (#103, #107).
+
 ## v0.23.0 (2026-12-21): Add planned standalone EPUB batch exports
 
 - Repeat `--file` with `--export-dir` to preview an ordered batch of

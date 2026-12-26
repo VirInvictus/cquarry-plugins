@@ -51,6 +51,8 @@ IGNORE_INITIAL_TOKENS = frozenset(
         "ph.d.",
     ]
 )
+_INITIAL_TOKEN = re.compile(r"(?:[A-Za-z]\.)+[A-Za-z]?|[A-Z]{1,2}\.?")
+_COMPOUND_INITIAL = re.compile(r"[A-Z]\.?-[A-Z]\.?", re.ASCII)
 
 
 def _decode_ascii(text: str) -> str:
@@ -116,50 +118,37 @@ def compute_author_sort(db, book_id: int, book: dict | None = None) -> str:
 
 
 def _initials_format(author: str, mode: str = "A.B.") -> str:
-    """Upstream helpers.get_formatted_author_initials: reformat only actual
-    initial tokens (dotted tokens or 1-2 char uppercase tokens) into the
-    target mode while preserving full given names and surnames intact."""
-    parts = author.split()
+    """Format initial tokens while preserving name words and punctuation."""
+    separator = " " if mode in ("A. B.", "A B") else ""
+    dot = "." if mode in ("A.B.", "A. B.") else ""
     new_parts: list[str] = []
     append_to_previous = False
-    for tok in parts:
-        if not tok:
-            continue
-        handled = False
-        # Ignore honorifics/suffixes unless ALL-CAPS (e.g. JR is initials, Jr is not).
-        if tok.lower() in IGNORE_INITIAL_TOKENS and tok.upper() != tok:
-            pass
-        elif tok.lower() in ("ii", "iii"):
-            pass
-        elif tok.isnumeric():
-            pass
-        elif "." in tok or (tok.upper() == tok and len(tok) <= 2):
-            letters = tok.replace(".", "")
-            if letters:
-                if mode == "A.B.":
-                    new_tok = "".join(c + "." for c in letters)
-                    if append_to_previous:
-                        new_parts[-1] = new_parts[-1] + new_tok
-                    else:
-                        new_parts.append(new_tok)
-                        append_to_previous = True
-                elif mode == "A. B.":
-                    new_tok = " ".join(c + "." for c in letters)
-                    new_parts.append(new_tok)
-                elif mode == "A B":
-                    new_tok = " ".join(letters)
-                    new_parts.append(new_tok)
-                elif mode == "AB":
-                    new_tok = letters
-                    if append_to_previous:
-                        new_parts[-1] = new_parts[-1] + new_tok
-                    else:
-                        new_parts.append(new_tok)
-                        append_to_previous = True
-                handled = True
-        if not handled:
-            new_parts.append(tok)
+    for token in author.split():
+        core = token.removesuffix(",")
+        suffix = token[len(core) :]
+        lower = core.lower()
+        compound = _COMPOUND_INITIAL.fullmatch(core) is not None
+        if (
+            lower.rstrip(".")
+            in ("mr", "mrs", "ms", "prof", "ii", "iii", "iv", "vi", "ix", "xi")
+            or (lower in IGNORE_INITIAL_TOKENS and core.upper() != core)
+            or (not compound and not _INITIAL_TOKEN.fullmatch(core))
+        ):
+            new_parts.append(token)
             append_to_previous = False
+            continue
+        formatted = (
+            "-".join(
+                separator.join(letter + dot for letter in part.replace(".", ""))
+                for part in core.split("-")
+            )
+            + suffix
+        )
+        if append_to_previous and not compound:
+            new_parts[-1] += formatted
+        else:
+            new_parts.append(formatted)
+        append_to_previous = not separator and not compound and not suffix
     return " ".join(new_parts)
 
 

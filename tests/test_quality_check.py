@@ -460,6 +460,20 @@ class TestQualityCheckUnits(unittest.TestCase):
         self.assertEqual(fmt("J.A. Bloggs", "A. B."), "J. A. Bloggs")
         self.assertEqual(fmt("J.A. Bloggs", "A B"), "J A Bloggs")
         self.assertEqual(fmt("J. A. Bloggs", "AB"), "JA Bloggs")
+        for name in (
+            "Mrs. Gaskell",
+            "Mr. Bean",
+            "Ms. Marvel",
+            "Charles IV",
+            "St.John",
+            "Jr., John",
+            "J.R.R. Tolkien",
+            "J.-P. Sartre",
+            "J.R., Smith",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(fmt(name), name)
+        self.assertEqual(fmt("J.-P., Sartre", "AB"), "J-P, Sartre")
 
     def test_titlecase_calibre_parity(self) -> None:
         tc = plugin.checks_db._titlecase
@@ -818,6 +832,47 @@ class TestFixAndSearch(PluginTestCase):
         ).fetchone()[0]
         conn.close()
         self.assertEqual(name, "A. Bronte")
+
+    def test_fix_ascii_authors_defers_names_without_an_ascii_form(self) -> None:
+        bid = self._seed_author("王 小明")
+        rc, out, err = self.run_verb(
+            ["fix", "--key", "fix_ascii_authors", "--ids", str(bid), "--format", "json"]
+        )
+        self.assertEqual(rc, 0, err)
+        report = json.loads(out)
+        self.assertEqual(report["action_count"], 0)
+        self.assertEqual(len(report["deferred"]), 1)
+        self.assertIn("王 小明", report["deferred"][0])
+
+    def test_fix_normalize_fields_defers_only_readonly_values_that_need_nfc(self):
+        bid = self._seed_author("Example")
+        with self._context(False) as context:
+            db = context.db
+            columns = {"label": "note", "editable": False, "datatype": "text"}
+            for value, expected in (
+                ("Café", []),
+                ("Cafe\u0301", [f"#{bid} #note non-NFC (column is read-only)"]),
+            ):
+                with (
+                    self.subTest(value=value),
+                    mock.patch.object(
+                        type(db), "get_custom_columns", return_value={1: columns}
+                    ),
+                    mock.patch.object(type(db), "field", return_value=value),
+                ):
+                    rc, out, err = self.run_verb(
+                        [
+                            "fix",
+                            "--key",
+                            "fix_normalize_fields",
+                            "--ids",
+                            str(bid),
+                            "--format",
+                            "json",
+                        ]
+                    )
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(json.loads(out)["deferred"], expected)
 
     def test_search_epub_scope_html(self) -> None:
         bid = self._seed_author("Someone")
@@ -1232,7 +1287,15 @@ class TestFixAndSearch(PluginTestCase):
 
         # Dry run touches nothing on disk
         code_d, out_d, _ = self.run_verb(
-            ["fix", "--key", "fix_mobi_asin", "--ids", str(bid), "--format", "json"],
+            [
+                "fix",
+                "--key",
+                "fix_mobi_asin",
+                "--ids",
+                f"{bid},{bid}",
+                "--format",
+                "json",
+            ],
             apply=False,
         )
         self.assertEqual(code_d, 0)

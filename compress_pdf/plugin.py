@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -234,13 +235,20 @@ def inspect_one(path: Path, brief: bool = False) -> dict:
     return f
 
 
-def inspect_path(target: Path, min_size_mb: int, *, machine: bool = False):
+def inspect_path(
+    target: Path,
+    min_size_mb: int,
+    *,
+    machine: bool = False,
+    report_path: Path | None = None,
+):
     """Inspect a single PDF or every PDF in a directory tree above the size threshold."""
     if target.is_file():
         features = inspect_one(target, brief=machine)
         return [{"path": str(target), **features}]
     min_bytes = min_size_mb * (1 << 20)
     pdfs: list[tuple[int, Path]] = []
+    report_stat = report_path.stat() if report_path and report_path.is_file() else None
     candidates = list(target.rglob("*.pdf", case_sensitive=False))
     if not machine:
         candidates = ui.tqdm(candidates, desc=ui.info("Finding PDFs"))
@@ -248,9 +256,12 @@ def inspect_path(target: Path, min_size_mb: int, *, machine: bool = False):
         if not p.is_file():
             continue
         try:
-            sz = p.stat().st_size
+            input_stat = p.stat()
         except OSError:
             continue
+        if report_stat is not None and os.path.samestat(input_stat, report_stat):
+            raise ValueError("the JSON report path names an input PDF")
+        sz = input_stat.st_size
         if sz >= min_bytes:
             pdfs.append((sz, p))
     pdfs.sort(reverse=True)
@@ -345,14 +356,13 @@ def inspect(context, argv: list[str]) -> int:
     try:
         _check_json_path(context, args.json, target)
         files = inspect_path(
-            target, args.min_size_mb, machine=args.quiet or args.format == "json"
+            target,
+            args.min_size_mb,
+            machine=args.quiet or args.format == "json",
+            report_path=args.json.expanduser().resolve() if args.json else None,
         )
         report = json.dumps({"files": files}, indent=2)
         if args.json:
-            if args.json.expanduser().resolve() in {
-                Path(item["path"]).resolve() for item in files
-            }:
-                raise ValueError("the JSON report path names a PDF being inspected")
             with context.open_output(args.json) as (stream, _):
                 print(report, file=stream)
     except (OSError, ValueError) as exc:
@@ -366,13 +376,45 @@ def inspect(context, argv: list[str]) -> int:
 
 
 def _export_file(candidate: Path, destination: Path) -> None:
+    if destination.parent.resolve() != destination.parent:
+        raise ValueError("the export directory changed after planning")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=destination.parent) as stage:
         with candidate.open("rb") as source:
             shutil.copyfileobj(source, stage)
         stage.flush()
         os.fsync(stage.fileno())
-        os.link(stage.name, destination)
+        try:
+            os.link(stage.name, destination)
+        except OSError as exc:
+            if exc.errno not in (errno.EOPNOTSUPP, errno.EPERM, errno.EXDEV):
+                raise
+            fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, "wb") as output, open(stage.name, "rb") as source:
+                    shutil.copyfileobj(source, output)
+                    output.flush()
+                    os.fsync(output.fileno())
+            except BaseException:
+                destination.unlink(missing_ok=True)
+                raise
+
+
+def _plan_export(context, args, original):
+    path = args.out_dir.expanduser().absolute()
+    ancestor = next(
+        entry for entry in (path, *path.parents) if entry.exists(follow_symlinks=False)
+    )
+    if not ancestor.is_dir():
+        raise ValueError(f"export directory has a non-directory path: {ancestor}")
+    export = path.resolve() / original.name
+    if export.is_relative_to(context.library_dir.resolve()) or export.exists(
+        follow_symlinks=False
+    ):
+        raise ValueError(
+            f"export requires an unused path outside the library: {export}"
+        )
+    return export
 
 
 def compress(context, argv: list[str]) -> int:
@@ -391,12 +433,10 @@ def compress(context, argv: list[str]) -> int:
     parser.add_argument("--quiet", action="store_true", help="suppress detailed output")
     args = parser.parse_args(argv)
     original = args.path.expanduser().resolve()
-    export = (
-        (args.out_dir.expanduser().resolve() / original.name) if args.out_dir else None
-    )
     result = {"path": str(original), "status": "error"}
     machine = args.format == "json"
     try:
+        export = _plan_export(context, args, original) if args.out_dir else None
         _check_json_path(context, args.json, original, export)
         report_output = (
             context.open_output(args.json)
@@ -411,7 +451,7 @@ def compress(context, argv: list[str]) -> int:
             )
             with output:
                 try:
-                    code = _compress(context, args, result)
+                    code = _compress(context, args, result, original, export)
                 except OSError as exc:
                     print(f"ERROR: {exc}", file=sys.stderr)
                     result["error"] = str(exc)
@@ -427,26 +467,12 @@ def compress(context, argv: list[str]) -> int:
     return code
 
 
-def _compress(context, args, report) -> int:
-    original = args.path.expanduser().resolve()
+def _compress(context, args, report, original, export) -> int:
     if not original.is_file() or original.suffix.lower() != ".pdf":
         print(f"ERROR: expected a readable PDF: {original}", file=sys.stderr)
         return 2
-    export = None
     book_id = None
-    if args.out_dir:
-        export = args.out_dir.expanduser().resolve() / original.name
-        if (
-            export.is_relative_to(context.library_dir.resolve())
-            or export.is_symlink()
-            or export.exists()
-        ):
-            print(
-                f"ERROR: export requires an unused path outside the library: {export}",
-                file=sys.stderr,
-            )
-            return 2
-    else:
+    if export is None:
         book_id = context.db.find_book_by_path(str(original))
         catalogued = (
             context.format_paths(book_id).get("PDF") if book_id is not None else None

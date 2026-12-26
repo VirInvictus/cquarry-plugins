@@ -25,7 +25,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 |---|---|
 | `schema` | Manifest schema version; the host refuses values it does not know, fail-closed. |
 | `name` | Plugin name; must equal the directory name. Unique across a source. |
-| `version` | The plugin's own SemVer, independent of this repository's VERSION. It tracks changes to the plugin's payload and CLI, including behavior fixes. |
+| `version` | The plugin's own numeric SemVer core, independent of this repository's VERSION and the upstream version. It tracks changes to the plugin's payload and CLI, including behavior fixes. |
 | `api_version` | The host plugin-API contract the plugin targets (integer). The plugins in this source target 4. |
 | `license` | SPDX expression; `GPL-3.0-only` for every plugin in this repo. |
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
@@ -79,7 +79,9 @@ progress or detail while retaining results and errors.
 Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
 requires the host's usual apply and backup rails. Duplicate merges copy
 formats and register them only after WriteGate has checked that Calibre is
-closed and taken the backup. A merge refuses a readable source format when
+closed and taken the backup. A merge fills an unset publication date only
+from a dated source. Duplicate-format removal and deletion process each ID
+once, and unreadable formats are skipped during hashing. A merge refuses a readable source format when
 the keeper registers that format but lacks a readable file. In-library `search --prefer` ranks the report
 and suggests a keeper. Merge requires an explicit keeper ID. The original read-only
 curation tools acquire their library data from the host context. Their
@@ -94,7 +96,10 @@ unless the operator requests a refresh. Compress PDF stages and verifies each
 replacement before handing it to the host. The host preserves the first
 original, synchronizes format and matching page-cache sizes, and refuses
 out-of-date plans. Compress PDF requires a catalogued PDF or an explicit new
-export destination outside the library in both preview and apply. Library
+export destination outside the library in both preview and apply. The
+inspection report cannot replace a scoped PDF even when it was filtered by size.
+PDF and EPUB exports create new files when hard links are unavailable and
+refuse a destination that already exists. Library
 Codes and Compress PDF require CalibreQuarry 3.103.0 or newer. Library Codes
 requires cquarry 1.33.0 or newer, and Compress PDF requires cquarry 2.1.5
 or newer.
@@ -103,6 +108,9 @@ Quality Check repairs drifted book folders through the host's planning
 and write gates. MOBI EXTH repairs use scratch copies and a guarded atomic
 replacement that refuses a stale source and updates the registered size.
 JSON apply keeps the report on stdout.
+Each fix processes a selected book once. ASCII author repair defers a name
+when no nonblank ASCII approximation is available. Initials repair preserves
+honorifics, suffixes, and punctuation.
 For NFC normalization, `--ids` and `--search` limit built-in tag and series
 renames to the selected books through `PlanGate.plan_rename_entity`.
 Unselected books retain their entity links and series indices. Without a
@@ -123,7 +131,8 @@ A damaged EPUB produces a per-book finding, failure, or skip according to the
 plugin's report contract. Extract ISBN compares valid ISBNs in canonical
 ISBN-13 form and upgrades an equivalent stored ISBN-10 only by explicit
 request through the write gate. Spot Check validates its report and review paths
-before opening them. Review output includes one import command per chunk
+before opening them. The ledger must be a separate file outside the library
+when importing verdicts. Review output includes one import command per chunk
 with the selected library, ledger, and IDs path. Import requires one verdict
 per emitted book ID and preserves tabs in ledger notes.
 Quality Check requires CalibreQuarry 4.21.0 or newer. Cover Aspect requires
@@ -146,8 +155,10 @@ external algorithm marker and an empty source format.
 Modify EPUB uses the same subprocess boundary. The candidate must pass
 archive checks before the format plan can reach the guarded write path. A
 book failure cancels a catalogued batch. Preset output stays separate from the
-standalone EPUB paths, cover, and stylesheet. JSON output stays on stdout, with
-write status on stderr. Standalone batch export maps each repeated
+standalone EPUB paths, cover, and stylesheet. Standalone paths and options
+are validated before saving the preset. Single-file apply reports success
+after installation, and an explicit `--output` requires a new file. JSON
+output stays on stdout, with write status on stderr. Standalone batch export maps each repeated
 `--file` to its basename under `--export-dir`. It checks the full mapping
 and rejects existing or duplicate destinations before processing. Preview
 and apply report each input and destination in order. Apply writes new EPUBs

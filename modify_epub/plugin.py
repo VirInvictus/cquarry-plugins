@@ -2,11 +2,13 @@
 
 import argparse
 import contextlib
+import errno
 import hashlib
 import json
 import math
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -266,9 +268,27 @@ def _validate_standalone_options(options, cover):
         raise ValueError(
             "--insert-replace-cover requires --cover with a standalone EPUB"
         )
+    if cover is not None and not cover.expanduser().is_file():
+        raise ValueError("--cover needs a readable image file")
+
+
+def _plan_standalone(context, args):
+    original = args.file[0].expanduser().resolve()
+    destination = original
+    if args.output is not None:
+        path = args.output.expanduser()
+        destination = _export_directory(path.parent) / path.name
+        if destination == original or destination.exists(follow_symlinks=False):
+            raise ValueError("the standalone output must be a new file")
+    _validate_standalone_paths(context, original, destination)
+    if not original.is_file():
+        raise ValueError("input is not a regular EPUB file")
+    return original, destination
 
 
 def _install_standalone(candidate, digest, original, destination):
+    if destination.parent.resolve() != destination.parent:
+        raise ValueError("the export directory changed after planning")
     with original.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
             raise ValueError("the EPUB changed after planning")
@@ -281,22 +301,29 @@ def _install_standalone(candidate, digest, original, destination):
             os.fsync(stream.fileno())
         if destination != original:
             # Publish atomically without replacing a file created after planning.
-            os.link(staged, destination)
+            try:
+                os.link(staged, destination)
+            except OSError as exc:
+                if exc.errno not in (errno.EOPNOTSUPP, errno.EPERM, errno.EXDEV):
+                    raise
+                mode = stat.S_IMODE(staged.stat().st_mode)
+                fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    with os.fdopen(fd, "wb") as output, staged.open("rb") as source:
+                        shutil.copyfileobj(source, output)
+                        output.flush()
+                        os.fchmod(output.fileno(), mode)
+                        os.fsync(output.fileno())
+                except BaseException:
+                    destination.unlink(missing_ok=True)
+                    raise
         else:
             os.replace(staged, original)
 
 
-def _standalone(context, args, parser, executable, options, conversion):
-    original = args.file[0].expanduser().resolve()
-    destination = args.output.expanduser().resolve() if args.output else original
-    try:
-        _validate_standalone_paths(context, original, destination)
-        _validate_standalone_options(options, args.cover)
-        if destination != original and destination.exists():
-            raise ValueError("the standalone output must be a new file")
-    except ValueError as exc:
-        parser.error(str(exc))
-
+def _standalone(context, args, paths, executable, options, conversion):
+    original, destination = paths
+    error_code = 1
     try:
         with TemporaryDirectory(prefix="cquarry-modify-epub-") as tmp:
             candidate, digest, changed = _prepare(
@@ -308,29 +335,35 @@ def _standalone(context, args, parser, executable, options, conversion):
                 options,
                 conversion,
             )
-            report_code = _json_report(
-                context,
-                args,
+            payload = json.dumps(
                 {"path": str(original), "output": str(destination), "changed": changed},
             )
-            if report_code:
-                return report_code
-            if args.format != "json":
-                print(f"{original}: {'changed' if changed else 'unchanged'}")
-            if not context.dry_run and changed:
-                _install_standalone(candidate, digest, original, destination)
+            error_code = 2
+            output = (
+                context.open_output(args.json)
+                if args.json
+                else contextlib.nullcontext((None, None))
+            )
+            with output as (report, _):
+                if report is not None:
+                    print(payload, file=report)
+                    report.flush()
+                if not context.dry_run and changed:
+                    error_code = 1
+                    _install_standalone(candidate, digest, original, destination)
+                    error_code = 2
     except _EPUB_ERRORS as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
+        return error_code
+    if args.format == "json":
+        print(payload)
+    else:
+        print(f"{original}: {'changed' if changed else 'unchanged'}")
     return 0
 
 
-def _plan_exports(context, args):
-    if not args.file or args.output is not None:
-        raise ValueError(
-            "--export-dir requires --file and cannot be used with --output"
-        )
-    directory = args.export_dir.expanduser().resolve()
+def _export_directory(directory):
+    directory = directory.expanduser().absolute()
     ancestor = next(
         (
             path
@@ -341,6 +374,15 @@ def _plan_exports(context, args):
     )
     if ancestor is None or not ancestor.is_dir():
         raise ValueError(f"export directory has a non-directory path: {directory}")
+    return directory.resolve()
+
+
+def _plan_exports(context, args):
+    if not args.file or args.output is not None:
+        raise ValueError(
+            "--export-dir requires --file and cannot be used with --output"
+        )
+    directory = _export_directory(args.export_dir)
 
     inputs = [(path.name, path.expanduser().resolve()) for path in args.file]
     originals = {original for _, original in inputs}
@@ -401,10 +443,6 @@ def _batch_export(context, args, exports, executable, options, conversion):
                         elif context.dry_run:
                             row["status"] = "planned"
                         else:
-                            if destination.parent.resolve() != destination.parent:
-                                raise ValueError(
-                                    "the export directory changed after planning"
-                                )
                             _install_standalone(
                                 candidate, digest, original, destination
                             )
@@ -492,13 +530,14 @@ def modify(context, argv):
         exports = _plan_exports(context, args) if args.export_dir is not None else []
         if not exports and len(args.file) > 1:
             raise ValueError("repeating --file requires --export-dir")
+        standalone = (
+            _plan_standalone(context, args) if args.file and not exports else None
+        )
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     epub_paths = (
-        [path for pair in exports for path in pair]
-        if exports
-        else [*args.file, args.output]
+        [path for pair in exports for path in pair] if exports else standalone or ()
     )
 
     try:
@@ -571,17 +610,22 @@ def modify(context, argv):
         parser.error("select at least one EPUB operation")
     if options["append_extra_css"] and not args.extra_css:
         parser.error("--append-extra-css requires --extra-css FILE")
-    if exports:
+    if args.file:
         try:
             _validate_standalone_options(options, args.cover)
         except ValueError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2
+    target = None
     if args.save_preset:
-        target = args.save_preset.expanduser().resolve()
-        if target.is_relative_to(context.library_dir):
-            parser.error("the preset output must be outside the library")
         try:
+            path = args.save_preset.expanduser()
+            target = path.resolve()
+            library = context.library_dir.resolve()
+            if target.is_relative_to(library) or (
+                path.parent.resolve() / path.name
+            ).is_relative_to(library):
+                raise ValueError("the preset output must be outside the library")
             if any(
                 _same_path(target, item.expanduser().resolve())
                 for item in (*epub_paths, args.cover, args.extra_css)
@@ -590,9 +634,6 @@ def modify(context, argv):
                 raise ValueError(
                     "the preset output needs a separate path from the EPUB, cover and stylesheet"
                 )
-            with context.open_output(target) as (stream, _):
-                json.dump(options, stream, indent=2)
-                stream.write("\n")
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2
@@ -600,6 +641,14 @@ def modify(context, argv):
     if executable is None and (args.file or selected):
         print("ERROR: calibre-debug is required for Modify EPUB.", file=sys.stderr)
         return 2
+    if target is not None:
+        try:
+            with context.open_output(target) as (stream, _):
+                json.dump(options, stream, indent=2)
+                stream.write("\n")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
 
     if args.file:
         if args.save_original is not None:
@@ -611,7 +660,7 @@ def modify(context, argv):
             return _batch_export(
                 context, args, exports, executable, options, conversion
             )
-        return _standalone(context, args, parser, executable, options, conversion)
+        return _standalone(context, args, standalone, executable, options, conversion)
 
     actions = []
     results = []

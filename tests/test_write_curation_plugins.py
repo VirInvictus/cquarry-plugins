@@ -396,6 +396,42 @@ class TestLibraryCodes(PluginTestCase):
 class TestCompressPDF(PluginTestCase):
     PLUGIN_NAME = "compress_pdf"
 
+    def test_inspect_never_selects_an_existing_pdf_as_its_report(self):
+        folder = self.tmp / "documents"
+        folder.mkdir()
+        pdf = folder / "small.PDF"
+        pdf.write_bytes(b"%PDF-1.4")
+        with (
+            mock.patch("subprocess.check_output") as probe,
+            mock.patch("cquarry_cli.plugins.gates.PluginContext.open_output") as writer,
+        ):
+            rc, _, err = self.run_verb(
+                ["inspect", str(folder), "--min-size-mb", "50", "--json", str(pdf)]
+            )
+            self.assertEqual(rc, 2, err)
+            probe.assert_not_called()
+            writer.assert_not_called()
+        self.assertEqual(pdf.read_bytes(), b"%PDF-1.4")
+
+    def test_export_preflights_directory_in_preview_and_apply(self):
+        pdf = self.tmp / "file.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        non_directory = self.tmp / "out"
+        non_directory.touch()
+        with mock.patch(
+            "subprocess.run", side_effect=AssertionError("started worker")
+        ) as worker:
+            for apply in (False, True):
+                for out_dir in (non_directory, non_directory / "nested"):
+                    with self.subTest(apply=apply, out_dir=out_dir):
+                        rc, _, err = self.run_verb(
+                            ["compress", str(pdf), "--out-dir", str(out_dir)],
+                            apply=apply,
+                        )
+                        self.assertEqual(rc, 2, err)
+                        self.assertIn("non-directory", err)
+            worker.assert_not_called()
+
     def test_uncatalogued_pdf_needs_export_directory_in_preview_and_apply(self):
         pdf = self.tmp / "standalone.pdf"
         pdf.write_bytes(b"%PDF-1.4")
@@ -534,7 +570,12 @@ class TestCompressPDF(PluginTestCase):
             self.assertIn("No size reduction", out)
             self.assertFalse(exported.exists())
             replacement = new_pdf
-            rc, out, err = self.run_verb([*export_args, "--format", "json"], apply=True)
+            with mock.patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "link")):
+                rc, out, err = self.run_verb(
+                    [*export_args, "--format", "json"], apply=True
+                )
+                refused, _, refusal = self.run_verb(export_args, apply=True)
+            self.assertEqual(refused, 2, refusal)
             self.assertEqual(rc, 0, out + err)
             self.assertEqual(json.loads(out)["status"], "exported")
             self.assertEqual(json.loads(out)["output"], str(exported))

@@ -364,6 +364,79 @@ class TestActions(PluginTestCase):
         conn.close()
         self.assertEqual(remaining, [3])  # book 4's duplicate format removed
 
+    def test_write_plans_use_each_selected_book_once(self) -> None:
+        _seed_library(self.scratch, [("One Copy", ["Author"], None)])
+        with self._context(False) as context:
+            (bid,) = context.db.all_ids()
+        original = _install_format(self.scratch, bid, "EPUB", b"only copy")
+        selectors = (["--ids", f"{bid},{bid}"], ["--id", str(bid), "--id", str(bid)])
+        for selection in selectors:
+            with self.subTest(selection=selection):
+                code, out, err = self.run_verb(
+                    ["remove-duplicate-formats", *selection, "--output-format", "json"]
+                )
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(out)["removals"], [])
+                code, out, err = self.run_verb(
+                    ["delete", *selection, "--format", "json"]
+                )
+                self.assertEqual(code, 0, err)
+                self.assertEqual(
+                    [row["book_id"] for row in json.loads(out)["targets"]], [bid]
+                )
+        self.assertEqual(original.read_bytes(), b"only copy")
+
+    def test_remove_duplicate_formats_skips_an_unreadable_hash(self) -> None:
+        _seed_library(self.scratch, [("Unreadable", ["Author"], None)])
+        with self._context(False) as context:
+            (bid,) = context.db.all_ids()
+        unreadable = _install_format(self.scratch, bid, "EPUB", b"format")
+        path_open = Path.open
+
+        def open_file(path, *args, **kwargs):
+            if path == unreadable:
+                raise PermissionError("unreadable")
+            return path_open(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", open_file):
+            code, out = self._run(["remove-duplicate-formats", "--ids", str(bid)])
+        self.assertEqual(code, 0)
+        self.assertIn("no byte-identical format duplicates", out)
+
+    def test_merge_fills_an_unset_publication_date_from_the_first_real_date(
+        self,
+    ) -> None:
+        _seed_library(
+            self.scratch,
+            [(title, ["Author"], None) for title in ("Keeper", "Undated", "Dated")],
+        )
+        with self._context(False) as context:
+            keeper, undated, dated = sorted(context.db.all_ids())
+        sentinel = "0101-01-01 00:00:00+00:00"
+        with db_connect(self.scratch) as conn:
+            conn.executemany(
+                "UPDATE books SET pubdate = ? WHERE id = ?",
+                [(sentinel, keeper), (sentinel, undated), ("1997-03-09", dated)],
+            )
+        code, out = self._run(
+            [
+                "merge",
+                "--keeper",
+                str(keeper),
+                "--ids",
+                f"{undated},{dated}",
+                "--fields",
+                "pubdate",
+            ],
+            apply=True,
+        )
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("fill from source -> '0101", out)
+        with self._context(False) as context:
+            self.assertTrue(
+                context.db.get_book(keeper)["pubdate"].startswith("1997-03-09")
+            )
+
     def test_delete_removes_named_rows(self) -> None:
         _seed_library(
             self.scratch,

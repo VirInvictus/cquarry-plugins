@@ -392,6 +392,8 @@ def load_ledger(path: Path) -> dict[int, dict[str, str]]:
     """Read the verdict ledger. Missing file is an empty ledger, not an error."""
     out: dict[int, dict[str, str]] = {}
     if not path.is_file():
+        if path.exists():
+            raise ValueError(f"verdict ledger needs a file path: {path}")
         return out
     with open(path, encoding="utf-8") as fh:
         for i, line in enumerate(fh):
@@ -462,6 +464,17 @@ def record_verdicts(
     this has bitten repeatedly on agent output. Nothing is written unless the
     ids reconcile.
     """
+    ledger_target = _validate_report_path(context, ledger_path)
+    for source in (verdict_path, ids_path):
+        if source is not None and (
+            ledger_target == source.resolve()
+            or (
+                ledger_target.is_file()
+                and source.is_file()
+                and ledger_target.samefile(source)
+            )
+        ):
+            raise ValueError("the ledger, verdicts, and IDs need separate paths")
     verdicts, errors = parse_verdicts(verdict_path)
     if errors:
         print(f"REFUSED: {len(errors)} malformed line(s):", file=sys.stderr)
@@ -578,7 +591,10 @@ def emit_worklist(ledger_path: Path) -> int:
 def _validate_report_path(context, path: Path) -> Path:
     path = path.expanduser()
     resolved = path.resolve()
-    if resolved.is_relative_to(context.library_dir.resolve()):
+    library = context.library_dir.resolve()
+    if resolved.is_relative_to(library) or (
+        path.parent.resolve() / path.name
+    ).is_relative_to(library):
         raise ValueError(f"report destination is inside the library: {path}")
     if path.is_symlink() and not path.exists():
         raise ValueError(f"report destination is a broken symlink: {path}")

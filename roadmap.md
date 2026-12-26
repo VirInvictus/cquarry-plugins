@@ -31,3 +31,4 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.21.3 | 2026-12-21 | Run the real Calibre workers in the required published-dependencies CI job. |
 | v0.22.0 | 2026-12-21 | Preserve Spot Check verdicts and notes, print scoped review imports, and reconcile Quality Check help, dispatch, and parity documentation. |
 | v0.23.0 | 2026-12-21 | Plan and export standalone EPUB batches with collision checks and per-file reports. |
+| v0.23.1 | 2026-12-26 | Make duplicate and author write plans safe and validate Spot Check, EPUB, and PDF destinations before writing. |

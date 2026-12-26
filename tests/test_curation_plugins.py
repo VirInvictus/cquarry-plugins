@@ -508,6 +508,38 @@ class TestCurationPlugins(PluginTestCase):
                 path.write_bytes(b"fixture")
                 self.assertEqual(plugin.check_file(fmt, path), [])
 
+    def test_spot_check_requires_a_separate_ledger_file(self):
+        ids = self.tmp / "chunk.ids"
+        verdicts = self.tmp / "verdicts.tsv"
+        ids.write_text("1\n")
+        verdicts.write_text("1\tOK\tOK\tOK\n")
+        for path in (ids, verdicts, self.scratch.parent / "ledger.tsv"):
+            with (
+                self.subTest(path=path),
+                mock.patch(
+                    "cquarry_cli.plugins.gates.PluginContext.open_output",
+                    side_effect=AssertionError("invalid ledger opened"),
+                ) as output,
+            ):
+                rc, _, err = self.run_scan(
+                    "spot_check",
+                    "--record",
+                    verdicts,
+                    "--against",
+                    ids,
+                    "--ledger",
+                    path,
+                )
+                self.assertEqual(rc, 2, err)
+                output.assert_not_called()
+        rc, _, err = self.run_scan("spot_check", "--worklist", "--ledger", self.tmp)
+        self.assertEqual(rc, 2, err)
+        rc, out, err = self.run_scan(
+            "spot_check", "--worklist", "--ledger", self.tmp / "missing.tsv"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertIn("0 book(s) reviewed", out)
+
     def test_spot_check_rejects_duplicates_and_round_trips_ledger_notes(self):
         ledger = self.tmp / "ledger.tsv"
         legacy = "1\tBAD\tOK\tOK\tlegacy note\t2025-01-01\n"

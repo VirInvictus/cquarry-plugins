@@ -59,6 +59,12 @@ def _readable_format(path: Path) -> bool:
     return False
 
 
+def _has_scalar_value(field, value) -> bool:
+    if field == "pubdate" and str(value).startswith(("0100-01-01", "0101-01-01")):
+        return False
+    return bool(value)
+
+
 def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
     """Return the actions, report lines, format installs, and found source count.
 
@@ -162,7 +168,9 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
                         cur_scalars["rating"] = source_value
                         lines.append(f"    rating: fill from source -> {stars:g} stars")
             elif field in cur_scalars:
-                if not cur_scalars[field] and source_value:
+                if not _has_scalar_value(
+                    field, cur_scalars[field]
+                ) and _has_scalar_value(field, source_value):
                     scalar_actions.append(
                         _field_action(context, keeper, field, source_value)
                     )
@@ -356,7 +364,7 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
         if args.search is not None and not args.search.strip():
             raise ValueError("--search may not be blank")
         ids = (
-            _parse_ids(args.ids)
+            list(dict.fromkeys(_parse_ids(args.ids)))
             if args.ids
             else sorted(set(context.db.search(args.search)))
         )
@@ -375,7 +383,11 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
                 continue
     by_sha: dict = defaultdict(list)
     for book_id, fmt, path, mtime in entries:
-        by_sha[_sha_of(path)].append((mtime, book_id, fmt, path))
+        try:
+            digest = _sha_of(path)
+        except OSError:
+            continue
+        by_sha[digest].append((mtime, book_id, fmt, path))
     actions: list = []
     lines: list[str] = []
     removals: list[dict] = []
@@ -478,7 +490,11 @@ def delete_books(context, argv: list[str]) -> int:
     try:
         if args.search is not None and not args.search.strip():
             raise ValueError("--search may not be blank")
-        ids = _parse_ids(args.ids) if args.ids else sorted(set(db.search(args.search)))
+        ids = (
+            list(dict.fromkeys(_parse_ids(args.ids)))
+            if args.ids
+            else sorted(set(db.search(args.search)))
+        )
     except (ValueError, ParseException) as exc:
         selector = "--search" if args.search is not None else "--ids"
         print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)

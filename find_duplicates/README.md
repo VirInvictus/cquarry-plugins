@@ -66,6 +66,9 @@ unreadable or missing file. Repair the keeper's format entry and retry. By defau
 Pass `--trash` with `--apply` to move removed book directories to Calibre's
 recoverable `.caltrash`. Merge copies any missing formats into the keeper
 only after the host checks that Calibre is closed and takes a backup.
+Merge fills a missing publication date from a dated source. Deletion and
+duplicate-format removal consider each book ID once, and duplicate-format
+removal skips files it cannot hash.
 
 ## Locking note (`cquarry >= 1.29.9`)
 

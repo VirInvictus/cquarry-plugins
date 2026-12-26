@@ -19,6 +19,8 @@ cquarry plugin run --library 'Library/metadata.db' spot_check scan \
 
 Enter one verdict per book ID. Duplicate IDs are rejected before the
 ledger is written. Tab-separated verdicts can include tabs in the note.
+Use a separate ledger file outside the library, away from the verdict
+and IDs files.
 
 A scan returns the hard-failure count, capped at 99. Report and review paths
 are checked before output begins.

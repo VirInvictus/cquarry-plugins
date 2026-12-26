@@ -79,7 +79,7 @@ reports. The guarded merge still requires an explicit keeper ID.
 | Variations reports (authors/series/publisher/tags over similar/soundex/fuzzy) + bulk rename via `db.rename_*` (`variation_algorithms.py:25-138`; `dialogs.py:618-1034`) | ported | The variation report; rename through the WriteGate as a gated bulk-rename verb. The session-only "Ignore" button becomes a declined row (upstream does not persist it either; recorded). |
 | Merge: **not implemented upstream**; delegated to calibre's GUI merge, the plugin only prunes dead ids afterward (`duplicates.py:634-690`) | extension | The port implements merge semantics behind the WriteGate (move formats into the kept row, chosen metadata merge, remove absorbed rows) because there is no GUI to delegate to; the recorded parity extension. |
 | Row deletion: not implemented upstream (the GUI Delete key) | extension | Gated delete verb, same class as merge; dry-run default names every removal. |
-| Binary-format auto-removal: keep the earliest-timestamp copy, `remove_format` the same-size same-sha rest (`duplicates.py:762-788`) | ported | Behind the WriteGate; `autoDeleteBinaryDups` default False carried. |
+| Binary-format auto-removal: keep the earliest-timestamp copy, `remove_format` the same-size same-sha rest (`duplicates.py:762-788`) | ported | Behind the WriteGate. The plan considers each selected ID once and skips unreadable files. `autoDeleteBinaryDups` default False carried. |
 | Mark-as-exempt (group or all remaining) with confirmations (`duplicates.py:374-425`) | ported | An exempt verb; no confirmation dialog (the dry run is the review). |
 | Exemption persistence: per-library `db.prefs` namespaced `FindDuplicatesPlugin/settings` (`bookExemptions`, `authorExemptions`, schema 1.7; legacy global-JSON migration) (`config.py:23-123`) | substituted | Host persistent config keyed by library UUID with legacy path fallback. Upstream stores INSIDE the library DB; the CQ store is separate, so GUI-plugin and CQ-plugin exemption sets are independent (the recorded coexistence answer: they do not co-mingle). |
 | Cross-library mode: read-only second db, exemptions NOT applied, three comparison paths (author / binary / title-identifier), `marked:library_duplicate` surfacing, save-log (`duplicates.py:791-1110`) | ported | Second root opened read-only through the host read API; report-only (the mark becomes report output); the log save becomes the report file. |
@@ -132,7 +132,7 @@ The ported framework is the same loop with the report as the surface.
 | `check_html_comments` / `check_no_html_comments` (closing-tag patterns) | ported (corrected) | Upstream bug recorded: a missing comma concatenates `</div>` + `</p>` into one pattern (`check_metadata.py:393-394`). The port carries the intended list; the bug is the recorded deliberate correction. |
 | `check_authors_commas` / `check_authors_no_commas` / `check_authors_case` | ported | Carried. |
 | `check_authors_non_alpha` (post-unidecode `[^A-Za-z'.,\- ]`) / `check_authors_non_ascii` (unidecode != raw) | substituted | Unidecode has no stdlib twin; the port carries a small NFKD-strip approximation and the row records the substitution (a non-ascii author the approximation folds differently is a possible false negative; noted). |
-| `check_authors_initials` (formatted initials != author, mode from config) | ported | The four modes (`A.B.`, `A. B.`, `A B`, `AB`) and the ignore-token list carried (`helpers.py:7-76`). |
+| `check_authors_initials` (formatted initials != author, mode from config) | ported | The four modes (`A.B.`, `A. B.`, `A B`, `AB`) use upstream's formatter (`helpers.py:7-76`) with stricter initial recognition to preserve name words and punctuation. |
 | `check_titles_series` (title contains `-` or starts with a digit) | ported | Carried. |
 | `check_title_case` (titlecase comparison) | ported | calibre's `titlecase` algorithm ported locally (small, pure). |
 
@@ -169,7 +169,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 |---|---|---|
 | `fix_swap_author_names` (FN LN <-> LN, FN; polarity from first author) | ported | Selection-only upstream: requires an explicit target in the port (recorded). WriteGate. |
 | `fix_author_initials` (four modes) | ported | Same targeting note; WriteGate. |
-| `fix_author_ascii` (unidecode rename) | substituted | The NFKD approximation (same substitution as the check; recorded). |
+| `fix_author_ascii` (unidecode rename) | substituted | The NFKD approximation (same substitution as the check). Names with no nonblank ASCII form are deferred. |
 | `fix_author_sort` / `fix_title_sort` (recompute + write) | ported | Through the host's sort seams. |
 | `check_fix_book_size` (stored size vs filesystem; `format_metadata(update_db=True)`) | ported | Upstream requires calibre >= 5.9's API; the port's equivalent is the host's format-metadata rescan; floor note in the manifest when pinned. |
 | `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported | `quality_check` reports folder drift and applies the repair through `PlanGate.plan_update_path` and `WriteGate`. |
@@ -231,7 +231,7 @@ spelling follows `dialogs.py` and the order follows `modify.py`.
 | Strip Kobo markup, spans, and pretty-print whitespace | `--strip-kobo`, `--strip-spans`, `--unpretty` |
 | Remove iTunes files, Calibre bookmarks, OS artifacts, unused images | `--remove-itunes-files`, `--remove-calibre-bookmarks`, `--remove-os-artifacts`, `--remove-unused-images` |
 | Load/save selected options; inspect processing results | JSON `--preset` and `--save-preset` files; text and JSON results |
-| Upstream standalone `me.py` input, output, and cover | `modify --file INPUT [--output OUTPUT] [--cover IMAGE]` outside libraries; metadata and jacket updates require a catalogued book |
+| Upstream standalone `me.py` input, output, and cover | `modify --file INPUT [--output NEW_FILE] [--cover IMAGE]` outside libraries. Omit `--output` for in-place apply. Metadata and jacket updates require a catalogued book. |
 | Standalone batch export (CLI extension) | Repeat `--file` with `--export-dir` to preview the full mapping and export changed books as new files, with a result per input |
 | Confirmation, background processing, retain original format | Dry-run/apply, foreground transform, and first `ORIGINAL_EPUB` through the WriteGate |
 | Dialog layouts, buttons, shortcuts, help windows, toolbar, row marking | Declined: GUI-only controls; CLI arguments and reports provide their operations |
