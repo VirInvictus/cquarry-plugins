@@ -479,7 +479,11 @@ def _make_algorithm(args, lib_cfg):
 
     def title_eval(title, lang=None):
         if title_match == "soundex":
-            return soundex_title_match(title, lang, args.soundex_title)
+            # A no-letter title has no soundex (#157): a per-title
+            # sentinel keeps unrelated titles out of one "0000" cluster.
+            return (
+                soundex_title_match(title, lang, args.soundex_title) or f"\x00{title}"
+            )
         return TITLE_FNS[title_match](title, lang)
 
     if author_match == "ignore":
@@ -490,7 +494,11 @@ def _make_algorithm(args, lib_cfg):
     if author_match == "soundex":
 
         def author_eval(author):
-            return soundex_authors_match(author, args.soundex_author)
+            ahash, rev = soundex_authors_match(author, args.soundex_author)
+            if not ahash:
+                # Same no-soundex sentinel as the title side (#157).
+                return f"\x00{author}", None
+            return ahash, rev
 
     else:
         author_eval = AUTHOR_FNS[author_match]
@@ -669,7 +677,11 @@ def _cross_library(context, args, db, *, targets=None):
             elif args.author_match == "soundex":
 
                 def author_eval(author):
-                    return soundex_authors_match(author, args.soundex_author)
+                    ahash, rev = soundex_authors_match(author, args.soundex_author)
+                    if not ahash:
+                        # Same no-soundex sentinel as the title side (#157).
+                        return f"\x00{author}", None
+                    return ahash, rev
             else:
                 author_eval = AUTHOR_FNS[args.author_match]
 

@@ -1,5 +1,17 @@
 # Patchnotes
 
+## v0.27.2 (2026-12-27): Fix find_duplicates' selector, merge and soundex contracts
+
+The find_duplicates verb family's five bugs from the audit wave (#157): every one either silently did the wrong thing or passed dry run and rolled back at apply.
+
+- **The merge author union dedupes by normalized display form.** A keeper `Smith| Jane` plus a source `Smith, Jane` is ONE author in Calibre's authors table; the raw union used to plan both spellings and `set_authors` refused the duplicate at apply, rolling the whole merge batch back. The union now dedupes by `unpipe_author` + casefold with the keeper's spelling first, and the merge applies cleanly. The plan's format-path lookups also ride `.get("path")` instead of raw indexing.
+- **Blank selectors refuse with exit 2.** `search --ids ""` used to sweep zero books with exit 0 and `--against ""` silently ran an in-library search; both now refuse, and the `--against` dispatch keys on `is not None` instead of truthiness.
+- **A no-letter string has no soundex.** `_soundex("1984", 8)` returned `"00000000"`, clustering every purely numeric or non-Latin title and author into one false group; it now returns `""` (never matching), and the soundex eval sites give such strings a per-author/per-title sentinel key so unrelated entities cannot collapse together. `--soundex-title`/`--soundex-author` values below 1 exit 2.
+- **A failed --output gates the --json file in search.** The report target is probed (without creating anything) before the --json file is written, the same contract quality_check's check verb has carried since #159.
+- **Action guards.** `delete --ids 999999` is a reported `MISSING BOOK, skipped` instead of planning a removal that fails at apply, and `rename --kind "#"` (a bare octothorpe naming nothing) exits 2.
+
+Manifest: find_duplicates bumps its own lineage (repo 0.27.2, README row moved with it). Tests: suite grew from 353 to 359 with the regression shapes pinned (the pipe/comma merge end-to-end on dry and apply, the blank selectors and soundex-length refusals, the bare-octothorpe rename, the delete skip, the gated json file, and the empty-soundex unit pins).
+
 ## v0.27.1 (2026-12-27): Fix the quality_check CLI's threshold, exclusion and report-target contracts
 
 The quality_check CLI's four bugs from the audit wave (#159): every one let a malformed invocation silently do the wrong thing.

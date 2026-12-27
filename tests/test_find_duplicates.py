@@ -837,5 +837,16 @@ class TestVerbs(PluginTestCase):
         self.assertIn("group 1 (2 book(s))", buf.getvalue())
 
 
+class TestSoundexEmptyHash(unittest.TestCase):
+    """A no-letter string has no soundex (#157): "" that never clusters."""
+
+    def test_numeric_and_non_latin_return_empty(self) -> None:
+        self.assertEqual(plugin.matching._soundex("1984", 8), "")
+        self.assertEqual(plugin.matching._soundex("王小明", 8), "")
+        self.assertEqual(plugin.matching._soundex("", 4), "")
+        # Latin text keeps the classic form.
+        self.assertEqual(plugin.matching._soundex("Robert", 4), "R163")
+
+
 if __name__ == "__main__":
     unittest.main()

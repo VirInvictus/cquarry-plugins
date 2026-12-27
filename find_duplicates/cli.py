@@ -96,6 +96,8 @@ def _parse_ids(raw: str) -> list[int]:
 
 def _targets(context, args, db):
     if args.ids is not None:
+        if not str(args.ids).strip():
+            raise ValueError("--ids must not be blank")
         return set(_parse_ids(args.ids))
     if args.search is not None:
         if not args.search.strip():

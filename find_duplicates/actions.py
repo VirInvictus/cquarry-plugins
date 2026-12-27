@@ -105,12 +105,18 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
         lines.append(f"  source #{source} {source_row['title']!r}:")
         source_formats = db.get_formats(source)
         for fmt, detail in source_formats.items():
-            src_path = Path(detail["path"])
+            src_rel = detail.get("path")
+            if not src_rel:
+                lines.append(f"    {fmt}: no catalogued path, skipped")
+                continue
+            src_path = Path(src_rel)
             if fmt in keeper_formats:
                 registered = registered_formats.get(fmt)
+                registered_rel = (registered or {}).get("path")
                 if (
                     registered is not None
-                    and not _readable_format(Path(registered["path"]))
+                    and registered_rel
+                    and not _readable_format(Path(registered_rel))
                     and _readable_format(src_path)
                 ):
                     raise ValueError(
@@ -140,7 +146,29 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
         for field in fields:
             source_value = source_row.get(field)
             if field in ("authors", "tags", "languages"):
-                merged = list(dict.fromkeys(cur_lists[field] + (source_value or [])))
+                if field == "authors":
+                    # Calibre's authors table resolves pipe and comma
+                    # spellings of one name to a single row, so a keeper
+                    # "Smith| Jane" plus a source "Smith, Jane" is ONE
+                    # author: dedupe by normalized display form, keeper
+                    # spelling first (#157). The raw union used to plan a
+                    # duplicate that set_authors refused at apply, rolling
+                    # the whole merge batch back.
+                    from cquarry.helpers import unpipe_author
+
+                    merged = []
+                    seen_spellings = set()
+                    for author in dict.fromkeys(
+                        cur_lists[field] + (source_value or [])
+                    ):
+                        key = unpipe_author(author).casefold()
+                        if key not in seen_spellings:
+                            seen_spellings.add(key)
+                            merged.append(author)
+                else:
+                    merged = list(
+                        dict.fromkeys(cur_lists[field] + (source_value or []))
+                    )
                 if merged != cur_lists[field]:
                     cur_lists[field] = merged
                     lines.append(f"    {field}: union -> {merged}")
@@ -511,7 +539,12 @@ def delete_books(context, argv: list[str]) -> int:
     targets_payload = []
     for book_id in ids:
         book = _book_entry(db, book_id, books_by_id)
-        title = book["title"] if book else "<unknown>"
+        if book is None:
+            # A nonexistent id used to plan plan_remove_book and fail at
+            # apply; it is a reported skip like the merge verb's (#157).
+            lines.append(f"  #{book_id}: MISSING BOOK, skipped")
+            continue
+        title = book["title"]
         actions.append(
             context.plan.plan_remove_book(
                 book_id, delete_files="trash" if args.trash else None
@@ -570,9 +603,10 @@ def rename(context, argv: list[str]) -> int:
 
     def _kind(value: str) -> str:
         builtins = ("authors", "series", "publishers", "tags")
-        if value in builtins or value.startswith("#"):
+        if value in builtins or (value.startswith("#") and len(value) > 1):
             # A #label names an editable normalized custom column; the
-            # engine refuses the rest at apply.
+            # engine refuses the rest at apply. A bare "#" names nothing
+            # (#157).
             return value
         raise argparse.ArgumentTypeError(
             "--kind must be one of "

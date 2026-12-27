@@ -51,6 +51,11 @@ def _soundex(name: str, length: int = 4) -> str:
             d = digits[ordc - orda]
             if not sndx or (d != sndx[-1]):
                 sndx += d
+    if not fc:
+        # A string with no ASCII letters ("1984", pure non-Latin) has no
+        # soundex (#157): an empty hash, never a "0000" that would
+        # collapse unrelated entities into one cluster.
+        return ""
     sndx = fc + sndx[1:]
     sndx = sndx.replace("0", "")
     return (sndx + (length * "0"))[:length]

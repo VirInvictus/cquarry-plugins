@@ -1083,5 +1083,123 @@ class TestActions(PluginTestCase):
         self.assertEqual(res["removals"][0]["book_id"], bids[1])
 
 
+class TestFindDuplicatesCorrectnessWave(PluginTestCase):
+    """The v0.27.2 wave (#157): the author union dedupes by normalized
+    display form so pipe/comma spellings merge, blank selectors and bare
+    "#" refuse with exit 2, nonexistent delete ids are reported skips,
+    and a failed --output gates the --json file."""
+
+    PLUGIN_NAME = "find_duplicates"
+
+    def _run(self, argv, apply=False) -> tuple[int, str]:
+        code, out, _err = self.run_verb(argv, apply=apply)
+        return code, out
+
+    def _db(self):
+        return connect_udfs(self.scratch)
+
+    def _seed_pair(self, keeper_authors, source_authors):
+        from tests.test_find_duplicates_actions import _seed_library
+
+        _seed_library(
+            self.scratch,
+            [
+                ("Keeper Book", keeper_authors, "Keeper Press"),
+                ("Dup Book", source_authors, "Dup Press"),
+            ],
+        )
+        conn = self._db()
+        keeper = conn.execute(
+            "SELECT id FROM books WHERE title = 'Keeper Book'"
+        ).fetchone()[0]
+        dup = conn.execute("SELECT id FROM books WHERE title = 'Dup Book'").fetchone()[
+            0
+        ]
+        conn.close()
+        return keeper, dup
+
+    def test_merge_pipe_comma_author_dedupes_and_applies(self) -> None:
+        keeper, dup = self._seed_pair(["Smith| Jane"], ["Smith, Jane"])
+        code_d, out_d = self._run(
+            ["merge", "--keeper", str(keeper), "--ids", str(dup)], apply=False
+        )
+        self.assertEqual(code_d, 0)
+        self.assertNotIn("Smith, Jane', 'Smith| Jane", out_d)
+        code_a, _out_a = self._run(
+            ["merge", "--keeper", str(keeper), "--ids", str(dup)], apply=True
+        )
+        self.assertEqual(code_a, 0)
+        conn = self._db()
+        authors = [
+            r[0]
+            for r in conn.execute(
+                "SELECT a.name FROM books_authors_link l "
+                "JOIN authors a ON a.id = l.author WHERE l.book = ?",
+                (keeper,),
+            )
+        ]
+        conn.close()
+        # One entry, the KEEPER's spelling first: set_authors would have
+        # refused the two spellings as one duplicate author at apply.
+        self.assertEqual(len(authors), 1)
+        self.assertEqual(authors[0], "Smith| Jane")
+
+    def test_blank_selectors_refuse_with_exit_two(self) -> None:
+        code, _out = self._run(["search", "--ids", ""], apply=False)
+        self.assertEqual(code, 2)
+        code, _out = self._run(
+            ["search", "--against", "", "--prefer", "format"], apply=False
+        )
+        self.assertEqual(code, 2)
+        code, _out = self._run(
+            [
+                "search",
+                "--type",
+                "titleauthor",
+                "--author-match",
+                "soundex",
+                "--soundex-author",
+                "0",
+            ],
+            apply=False,
+        )
+        self.assertEqual(code, 2)
+        code, _out = self._run(
+            [
+                "search",
+                "--type",
+                "titleauthor",
+                "--title-match",
+                "soundex",
+                "--soundex-title",
+                "-3",
+            ],
+            apply=False,
+        )
+        self.assertEqual(code, 2)
+
+    def test_rename_bare_octothorpe_refuses(self) -> None:
+        code, _out = self._run(
+            ["rename", "--kind", "#", "--from", "a", "--to", "b"], apply=False
+        )
+        self.assertEqual(code, 2)
+
+    def test_delete_missing_id_is_a_reported_skip(self) -> None:
+        code, out = self._run(["delete", "--ids", "999999"], apply=False)
+        self.assertEqual(code, 0)
+        self.assertIn("MISSING BOOK, skipped", out)
+
+    def test_search_output_preflight_gates_the_json(self) -> None:
+        outdir = self.scratch.parent / "outdir"
+        outdir.mkdir(parents=True, exist_ok=True)
+        json_path = self.scratch.parent / "ok.json"
+        code, _out = self._run(
+            ["search", "--json", str(json_path), "--output", str(outdir)],
+            apply=False,
+        )
+        self.assertEqual(code, 2)
+        self.assertFalse(json_path.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

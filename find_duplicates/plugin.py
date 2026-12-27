@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -98,6 +99,31 @@ def search(context, argv: list[str]) -> int:
     args, parse_code = _parse_search_args(context, argv)
     if parse_code is not None:
         return parse_code
+    for flag, value in (
+        ("--soundex-title", getattr(args, "soundex_title", None)),
+        ("--soundex-author", getattr(args, "soundex_author", None)),
+    ):
+        if value is not None and value <= 0:
+            print(f"ERROR: {flag} needs a positive length", file=sys.stderr)
+            return 2
+    if getattr(args, "output", None):
+        # The report target must be usable before the --json file is
+        # written (#157), the same contract quality_check's check verb
+        # carries since #159.
+        out_target = Path(args.output).expanduser()
+        if out_target.is_dir():
+            print(
+                "ERROR: --output needs a report file path, not a directory",
+                file=sys.stderr,
+            )
+            return 2
+        out_parent = out_target.resolve().parent
+        if not out_parent.is_dir() or not os.access(out_parent, os.W_OK):
+            print(
+                "ERROR: --output's directory is missing or unwritable",
+                file=sys.stderr,
+            )
+            return 2
     db = context.db
     _config, lib_cfg = _library_config(context)
     algorithm, error = algorithms._make_algorithm(args, lib_cfg)
@@ -110,7 +136,10 @@ def search(context, argv: list[str]) -> int:
         selector = "--search" if args.search is not None else "--ids"
         print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
-    if args.against:
+    if args.against is not None and not str(args.against).strip():
+        print("ERROR: --against must not be blank", file=sys.stderr)
+        return 2
+    if args.against is not None:
         return algorithms._cross_library(context, args, db, targets=targets)
     books_by_id = algorithms._books_by_id(db)
     if args.type == "identifier":
