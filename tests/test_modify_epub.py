@@ -874,3 +874,72 @@ class TestModifyEPUB(PluginTestCase):
         )
         with zipfile.ZipFile(source) as archive:
             self.assertNotIn(artifact, archive.namelist())
+
+
+class TestModifyCorrectnessWave(PluginTestCase):
+    """The v0.27.6 modify_epub wave (#161): the request carries display
+    author spellings (never Calibre's pipe form), a malformed worker
+    response is a per-book ValueError, and the catalogued report reflects
+    the apply result because the WriteGate apply runs first."""
+
+    PLUGIN_NAME = "modify_epub"
+
+    def test_prepare_request_unpipes_authors(self) -> None:
+        import tempfile
+
+        from modify_epub.plugin import METADATA_FIELDS, _prepare
+
+        book = {field: None for field in METADATA_FIELDS}
+        book.update(
+            {
+                "title": "T",
+                "authors": ["Last| First"],
+                "tags": [],
+                "series_index": 1.0,
+                "custom": {},
+            }
+        )
+        with tempfile.TemporaryDirectory() as td:
+            original = Path(td) / "src.epub"
+            _make_epub(original, ["<p>Fixture.</p>"])
+            temp = Path(td) / "stage"
+
+            def fake_worker(argv, **kwargs):
+                Path(argv[-1]).write_text('{"changed": false}')
+                return CompletedProcess(argv, 0)
+
+            with mock.patch("subprocess.run", side_effect=fake_worker):
+                _prepare(
+                    "/mock/calibre-debug",
+                    temp,
+                    original,
+                    book,
+                    None,
+                    {
+                        "insert_replace_cover": False,
+                        "update_metadata": True,
+                        "add_replace_jacket": False,
+                    },
+                    None,
+                )
+            request = json.loads((temp / "request.json").read_text(encoding="utf-8"))
+        self.assertEqual(request["book"]["authors"], ["Last, First"])
+
+    def test_malformed_worker_response_is_a_value_error(self) -> None:
+        source = self.tmp / "source.epub"
+        _make_epub(source, ["<p>Fixture.</p>"])
+
+        def worker(argv, **kwargs):
+            Path(argv[-1]).write_text("{}")
+            return CompletedProcess(argv, 0)
+
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run", side_effect=worker),
+        ):
+            rc, out, err = self.run_verb(
+                ["modify", "--file", str(source), "--remove-os-artifacts"]
+            )
+        self.assertEqual(rc, 1)
+        self.assertNotIn("Traceback", err)
+        self.assertIn("malformed Calibre worker response", err)

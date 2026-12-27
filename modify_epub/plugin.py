@@ -242,6 +242,8 @@ def _safe_zip(path):
 
 
 def _prepare(executable, temp, original, book, cover, options, conversion):
+    from cquarry.helpers import unpipe_author
+
     if options["insert_replace_cover"] and (cover is None or not cover.is_file()):
         raise ValueError("no cover image is available for this book")
     temp.mkdir()
@@ -262,9 +264,19 @@ def _prepare(executable, temp, original, book, cover, options, conversion):
     request.write_text(
         json.dumps(
             {
-                "book": {field: book.get(field) for field in METADATA_FIELDS}
-                if book
-                else None,
+                "book": (
+                    {
+                        **{field: book.get(field) for field in METADATA_FIELDS},
+                        # Calibre stores "Last| First" internally; the
+                        # EPUB metadata and jackets must carry the display
+                        # comma form (#161).
+                        "authors": [
+                            unpipe_author(author) for author in book["authors"]
+                        ],
+                    }
+                    if book
+                    else None
+                ),
                 "custom": book["custom"] if book else {},
                 "epub": str(candidate),
                 "cover": str(cover_copy) if cover_copy else None,
@@ -296,7 +308,12 @@ def _prepare(executable, temp, original, book, cover, options, conversion):
             if (lines := (stream or "").strip().splitlines())
         ]
         raise ValueError("\n".join(details) or "Calibre returned no transform result")
-    changed = json.loads(response.read_text(encoding="utf-8"))["changed"]
+    try:
+        changed = json.loads(response.read_text(encoding="utf-8"))["changed"]
+    except (KeyError, TypeError, ValueError) as exc:
+        # A malformed response.json is that book's failure (#161): the
+        # decode and the missing key both surface through _EPUB_ERRORS.
+        raise ValueError(f"malformed Calibre worker response: {exc}") from exc
     if changed:
         if _safe_zip(candidate) != protection:
             raise ValueError("the transformation changed protected EPUB resources")
@@ -862,9 +879,46 @@ def _modify_catalogued(context, args, selected, executable, options, conversion)
                 if not retain_stage:
                     shutil.rmtree(staged, ignore_errors=True)
         aborted = any("error" in row for row in results)
-        payload = {"books": results, "planned_actions": 0 if aborted else len(actions)}
         if aborted:
-            payload["aborted"] = True
+            # Nothing to apply: the cancellation report goes out as-is.
+            payload = {"books": results, "planned_actions": 0, "aborted": True}
+            try:
+                with _json_report(context, args) as encode:
+                    report_text = encode(payload)
+            except (OSError, ValueError) as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                return 2
+            if args.format == "json":
+                print(report_text)
+            else:
+                for row in results:
+                    if "error" in row or not args.quiet:
+                        print(f"#{row['id']}: {row.get('error') or 'unchanged'}")
+                print("Batch cancelled because one or more EPUBs failed.")
+            return 1
+        # The WriteGate apply runs BEFORE the report is emitted (#161):
+        # a failed apply must be reflected in the saved --json file and
+        # the stdout payload, never reported as a success after the fact.
+        apply_code = 0
+        if actions and not context.dry_run:
+            output = (
+                contextlib.redirect_stdout(sys.stderr)
+                if args.format == "json"
+                else contextlib.nullcontext()
+            )
+            with output:
+                apply_code = context.write.apply(
+                    context.db_path,
+                    actions,
+                    backup_dir=context.backup_dir,
+                    quiet=args.quiet or args.format == "json",
+                )
+        payload = {
+            "books": results,
+            "planned_actions": len(actions),
+            "applied": apply_code == 0 and not context.dry_run,
+            "exit_code": apply_code,
+        }
         try:
             with _json_report(context, args) as encode:
                 report_text = encode(payload)
@@ -873,33 +927,25 @@ def _modify_catalogued(context, args, selected, executable, options, conversion)
             return 2
         if args.format == "json":
             print(report_text)
-        else:
-            for row in results:
-                if "error" in row or not args.quiet:
-                    detail = row.get("error") or (
-                        "changed" if row["changed"] else "unchanged"
-                    )
-                    print(f"#{row['id']}: {detail}")
-            if aborted:
-                print("Batch cancelled because one or more EPUBs failed.")
-            else:
-                print(f"{len(actions)} planned replacement(s)")
-        if aborted:
-            return 1
-        if actions and not context.dry_run:
-            output = (
-                contextlib.redirect_stdout(sys.stderr)
-                if args.format == "json"
-                else contextlib.nullcontext()
-            )
-            with output:
-                return context.write.apply(
-                    context.db_path,
-                    actions,
-                    backup_dir=context.backup_dir,
-                    quiet=args.quiet or args.format == "json",
+            return apply_code
+        for row in results:
+            if "error" in row or not args.quiet:
+                detail = row.get("error") or (
+                    "changed" if row["changed"] else "unchanged"
                 )
-    return 0
+                print(f"#{row['id']}: {detail}")
+        if apply_code == 0:
+            if context.dry_run:
+                print(f"{len(actions)} planned replacement(s)")
+            else:
+                print(f"applied {len(actions)} replacement(s)")
+        else:
+            print(
+                f"ERROR: the catalog write failed (exit {apply_code}); "
+                "the report reflects the failure",
+                file=sys.stderr,
+            )
+        return apply_code
 
 
 def register(context):
