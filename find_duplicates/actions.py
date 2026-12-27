@@ -223,11 +223,6 @@ def _field_action(context, book_id, field, value):
     raise ValueError(f"field {field!r} is not mergeable")
 
 
-def _apply_merge(context, actions, *, json_mode):
-    """Run the merge batch (install actions included) through WriteGate."""
-    return _apply_actions(context, actions, json_mode=json_mode)
-
-
 def merge(context, argv: list[str]) -> int:
     """Calibre's merge behind the gates: formats move (files copied),
     chosen fields fill/union into the keeper, absorbed rows are removed.
@@ -309,7 +304,7 @@ def merge(context, argv: list[str]) -> int:
         if args.format != "json":
             print(f"plan: {len(actions)} action(s) in one transaction")
         return 0
-    code = _apply_merge(context, actions, json_mode=json_mode) if actions else 0
+    code = _apply_actions(context, actions, json_mode=json_mode) if actions else 0
     if _emit_json(
         context,
         args,

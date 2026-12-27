@@ -3,11 +3,12 @@
 Sample catalogued books for metadata and file-integrity defects.
 
 ```text
-cquarry plugin run --library METADATA_DB spot_check scan [--n N] [--seed N] [--report PATH] [--bundle PATH] [--review] [--batch N] [--review-prefix PATH] [--ledger PATH] [--include-reviewed]
+cquarry plugin run --library METADATA_DB spot_check scan [--n N] [--seed N] [--report PATH] [--bundle PATH] [--review] [--batch N] [--review-prefix PATH] [--ledger PATH] [--include-reviewed] [--quiet]
 ```
 
 Output files must be outside the library. Use `scan --worklist` for existing
-BAD verdicts. For each review chunk, replace `VERDICTS_FILE` in the printed
+BAD verdicts. Use `--record VERDICTS_FILE --against IDS_FILE` to import
+reviewed rows. `--quiet` keeps the summary and output paths. For each review chunk, replace `VERDICTS_FILE` in the printed
 command with the file containing that chunk's verdicts. The command includes
 the same library and ledger, and pairs the verdicts with the chunk's IDs.
 

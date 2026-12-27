@@ -16,3 +16,5 @@ errors are returned before any findings are printed.
 This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's comments_census.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/comments_census.py).
 The source is MIT-licensed. See [LICENSE.source](LICENSE.source).
+
+Use `--id` as an alias for `--ids`, and `--json FILE` to save a machine report. `--quiet` retains the summary line.

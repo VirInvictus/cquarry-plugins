@@ -52,13 +52,12 @@ the floor required, and the fix. In this repository, the floors are declared
 honestly and re-pinned when the releases they name actually cut; the lint
 suite validates manifest structure and that the API 4 host floor is compatible.
 
-Quality Check, Cover Aspect, Modify EPUB, Compress PDF, Find Duplicates, and
-Manage Series require cquarry 2.1.5 or newer for the released catalogue,
-cover, or format handling fixes. Quality Check and audit_truncation require
-cquarry 2.10.0 or newer for the engine's bulk format reads, and Quality
-Check and Find Duplicates require cquarry 2.13.0 or newer for scoped
-custom-column entity renames (Find Duplicates also carries CalibreQuarry
-4.21.0 for the journalled merge installs).
+The [plugin table](README.md#plugins) mirrors the current manifest versions
+and floors. The nine search consumers on cquarry 2.19.2 use the clean
+tag-hierarchy rule. A tag containing an empty hierarchy component is an
+opaque root and is excluded from ancestor matches. Existing search results
+for well-formed hierarchies keep their engine semantics.
+
 
 ### API 4 storage and report behavior
 
@@ -118,10 +117,7 @@ tagged structure, signatures, and attachments, and an unchanged page count.
 These checks establish eligibility for reading-copy export. The inspection
 report cannot replace a scoped PDF even when it was filtered by size.
 PDF and EPUB exports create new files when hard links are unavailable and
-refuse a destination that already exists. Library
-Codes and Compress PDF require CalibreQuarry 3.103.0 or newer. Library Codes
-requires cquarry 1.33.0 or newer, and Compress PDF requires cquarry 2.1.5
-or newer.
+refuse a destination that already exists. Their minimum versions are in the plugin table.
 
 Quality Check repairs drifted book folders through the host's planning
 and write gates. MOBI EXTH repairs use scratch copies and a guarded atomic
@@ -165,8 +161,7 @@ before opening them. The ledger must be a separate file outside the library
 when importing verdicts. Review output includes one import command per chunk
 with the selected library, ledger, and IDs path. Import requires one verdict
 per emitted book ID and preserves tabs in ledger notes.
-Quality Check requires CalibreQuarry 4.21.0 or newer. Cover Aspect requires
-cquarry 2.1.5 or newer and Quality Check cquarry 2.13.0 or newer; both skip
+Cover Aspect and Quality Check skip
 unusable cover paths. `fix_normalize_notes` runs the whole-sidecar NFC pass
 through the host's notes gate; selectors do not narrow it, and an absent or
 already-normalized sidecar is a no-op.
@@ -211,11 +206,6 @@ override before apply. Manage Series 0.1.1 preserves the first existing index
 when no start or indent override applies. Outdents advance to the next
 coarser boundary, and the Calibre title worker writes its sort order to a
 separate JSON file.
-
-Count Pages and Modify EPUB require CalibreQuarry 3.103.0 or newer, and
-Manage Series requires CalibreQuarry 4.21.0 or newer for the series-index
-seam. Count Pages requires cquarry 1.33.0 or newer. Manage Series and
-Modify EPUB require cquarry 2.1.5 or newer.
 
 ### Source discovery
 

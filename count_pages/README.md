@@ -12,7 +12,7 @@ Estimate or download page counts and report word and readability metrics.
 The calculation sources retain their upstream notices. The bundled NLTK
 source carries its Apache 2.0 notice in `_calibre_vendor/nltk_lite`.
 
-Requires CalibreQuarry 3.103.0 and cquarry 1.33.0 or newer.
+Requires CalibreQuarry 3.103.0 and cquarry 2.19.2 or newer.
 
 ```text
 cquarry plugin run --library METADATA_DB count_pages estimate --ids 21,22 --metrics pages,words --algorithm ade
@@ -56,3 +56,12 @@ is supplied by the operator because its redistribution terms are unclear.
 Count Pages starts one Calibre worker for the local measurements in a
 selection. Downloads that only fetch page counts do not read local format
 paths. A row error cancels apply for the selection.
+
+All three verbs accept `--id` as an alias for `--ids` and `--json FILE`
+for a separate machine report. `totals --quiet` prints the selection and
+metric summaries on one line. JSON output uses the same fields with or
+without `--quiet`.
+
+Download sources are `goodreads`, `lubimyczytac.pl`, `skoob`,
+`databazeknih.cz`, `cbdb.cz`, and `babelio.com`. Repeat `--source` to
+try providers in the listed command order.

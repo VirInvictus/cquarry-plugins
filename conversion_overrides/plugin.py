@@ -20,18 +20,7 @@ import json
 import sys
 from pathlib import Path
 
-try:
-    from vir_tui import core as ui
-except ImportError:  # standalone fallback without vir-tui
-
-    class _FallbackUI:
-        BOLD = YELLOW = ""
-
-        @staticmethod
-        def color(text: str, _code: str = "") -> str:
-            return text
-
-    ui = _FallbackUI()
+from vir_tui import core as ui
 
 
 def scan(context, argv: list[str]) -> int:

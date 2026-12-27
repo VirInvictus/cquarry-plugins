@@ -9,7 +9,7 @@ Plan and apply ordered standard and custom series renumbering.
 - Upstream license: GPL-3.0 (see the manifest's `[upstream]` section)
 - Derivation class: `port`
 
-Requires CalibreQuarry 4.21.0 and cquarry 2.1.5 or newer.
+Requires CalibreQuarry 4.21.0 and cquarry 2.19.2 or newer.
 
 ```text
 cquarry plugin run --library METADATA_DB manage_series renumber --ids 4,7,2 --series "The Cycle"
@@ -32,3 +32,9 @@ conflict requires `--allow-conflicts`. To write, use the host's
 Without `--start`, the first book keeps its original index, including
 zero or a fraction, unless the plan changes its indentation or locks it
 to another value. Outdenting advances to the next whole number or tenth.
+
+Select via `--id` or `--ids`, `--search EXPR`, or `--plan FILE`. The
+`--order` choices are `input` (default), `title`, `pubdate`, `series`,
+and `index`. `--lock-original` preserves existing indices, and
+`--start NUMBER` sets the first unlocked index. Use `--format text|json`,
+`--json FILE`, or `--quiet` for reporting.

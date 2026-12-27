@@ -19,7 +19,7 @@ cquarry plugin run --library METADATA_DB --apply --backup-dir BACKUPS library_co
 
 The default is a dry run. Queries use the host's logged network capability.
 Select books by repeatable `--id` or hierarchical `--tag`. The default requests
-LCC. Use `--write-ddc` or `--all-codes` to record Dewey from the same response.
+LCC. Use `--all-codes` (legacy alias `--write-ddc`) to include Dewey.
 `--sru-fallback` tries a title fragment after a clean ISBN miss and labels a
 result as work-level when the full title and author evidence agree. The
 cache uses the full title and author to keep related volumes separate.
@@ -30,8 +30,9 @@ and preserves those already stored.
 Use `--sample N` to sample the selection and `--seed N` for repeatability.
 `--limit N` caps the number of selected books processed. `--delay SECONDS`
 (default 2) paces requests and `--timeout SECONDS` (default 25) limits each
-request. `--quiet` suppresses per-book output.
-`--cache`, `--no-cache`, and `--misses-file` control the report files. By
-default they use the plugin cache, with a separate misses worklist per library.
+request. `--json FILE` saves a separate machine report.
+`--cache FILE` selects the response cache and `--no-cache` disables it.
+`--misses-file FILE` selects the worklist for unresolved books. The defaults
+use plugin storage with a separate worklist per library.
 Use distinct file paths outside the library. Explicit paths are checked
 even for an empty selection. Defaults are validated when a lookup needs them.

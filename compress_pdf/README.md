@@ -2,7 +2,9 @@
 
 Inspect PDFs and export derived reading copies with Ghostscript.
 
-Pass `--format json` to `inspect` for file statistics and to `compress` for the result, including the original size and any candidate size or export path.
+Both verbs accept `--format text|json`, `--json FILE`, and `--quiet`.
+The compression result includes source and candidate sizes when available.
+Choose `--preset screen|ebook|printer|prepress` (default `ebook`).
 
 This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's compress_pdf.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/compress_pdf.py).

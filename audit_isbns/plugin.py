@@ -307,33 +307,6 @@ def same_registrant(a: str | None, b: str | None) -> bool:
     return a[:REGISTRANT_PREFIX_LEN] == b[:REGISTRANT_PREFIX_LEN]
 
 
-def printed_isbns(text: str) -> list[str]:
-    """ISBNs the book states about ITSELF.
-
-    A label alone is not enough. Books quote other books' ISBNs constantly, and
-    one citation is indistinguishable from a self-identification if you only
-    count numbers: The Atrocity Archives names The New Hacker's Dictionary's
-    ISBN in a glossary entry, Metamagical Themas lists one among Hofstadter's
-    self-referential joke titles, and C++ Primer Plus advertises six other Sams
-    books on its back matter.
-
-    What separates them is corroboration. A copyright-page number sits with a
-    copyright line, a rights reservation, a binding, a printing statement, or a
-    CIP block; a citation carries none of that. Labelled ISBNs always count
-    (the positive direction needs no corroboration: a citation coinciding with
-    our own value does not happen). A BARE number counts only when such a
-    marker appears near it: on the copyright page itself an unlabelled
-    13-digit run is the book's own (the Vellum builds), anywhere else it is a
-    date, a phone number, or a part number.
-    """
-    return sorted(_scan(text)[0])
-
-
-def self_identified_isbns(text: str) -> list[str]:
-    """The subset a book states about ITSELF, judged by nearby corroboration."""
-    return sorted(_scan(text)[1])
-
-
 def _scan(text: str) -> tuple[set[str], set[str]]:
     """Every labelled, checksum-valid ISBN, and the self-identifying subset.
 

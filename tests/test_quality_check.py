@@ -447,7 +447,7 @@ def _make_jpeg_with_large_exif(width: int, height: int) -> bytes:
 
 class TestQualityCheckUnits(unittest.TestCase):
     def test_mobi_write_preflight_requires_protection_fields_inside_the_header(self):
-        mobi = plugin.mobi_exth
+        mobi = plugin.fixes.mobi_exth
         metadata = bytearray(192)
         struct.pack_into(">H", metadata, 12, 1)
         with self.assertRaisesRegex(mobi.NotMobiError, "DRM header truncated"):
@@ -1404,7 +1404,7 @@ class TestFixAndSearch(PluginTestCase):
 
         # Refused writes may prepare scratch files, but never touch the book.
         original_stat = mpath.stat()
-        real_update = plugin.mobi_exth.update_exth_asin
+        real_update = plugin.fixes.mobi_exth.update_exth_asin
 
         def update_only_staged(target, *args):
             self.assertFalse(target.is_relative_to(self.scratch.parent))
@@ -1416,7 +1416,9 @@ class TestFixAndSearch(PluginTestCase):
                 self._context(True) as refused,
                 mock.patch("cquarry_cli.guards.calibre_running", return_value=running),
                 mock.patch.object(
-                    plugin.mobi_exth, "update_exth_asin", side_effect=update_only_staged
+                    plugin.fixes.mobi_exth,
+                    "update_exth_asin",
+                    side_effect=update_only_staged,
                 ),
                 mock.patch.object(
                     Path, "write_bytes", side_effect=AssertionError("direct write")

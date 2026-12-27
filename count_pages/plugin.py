@@ -565,6 +565,16 @@ def totals(context, argv):
             return 2
     if args.format == "json":
         print(json.dumps(result, indent=2))
+    elif args.quiet:
+        summaries = [f"Selected: {len(ids)}"]
+        for metric, summary in result["metrics"].items():
+            detail = (
+                f"{metric}: {summary['count']} recorded, average {summary['average']}"
+            )
+            if summary["total"] is not None:
+                detail += f", total {summary['total']}"
+            summaries.append(detail)
+        print(" | ".join(summaries))
     else:
         print(f"Selected: {len(ids)}")
         for metric, summary in result["metrics"].items():

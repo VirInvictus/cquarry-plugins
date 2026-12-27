@@ -14,74 +14,29 @@ README. The original curation tools are adapted from author-owned MIT scripts
 and include their source license notices. The import boundary is one-way:
 plugins depend on the host's plugin API; the host depends on nothing here.
 
-## Status
+## Plugins
 
-The original three ports use only the standard library in the host.
-Extract ISBN requires CalibreQuarry 3.101.0 and cquarry 1.32.0 or newer.
-Cover Aspect requires CalibreQuarry 3.101.0 or newer, and Find Duplicates
-and Quality Check require CalibreQuarry 4.21.0 or newer. Cover Aspect
-requires cquarry 2.1.5 or newer, Find Duplicates requires cquarry 2.13.0
-or newer, and Quality Check requires cquarry 2.13.0 or newer.
+Each folder contains its CLI reference and a manifest. The manifest
+declares the plugin version, capabilities, API version, and minimum
+supported engine and host versions.
 
-- **extract_isbn** (`0.6.0`): scans EPUB spine windows, PDF page windows
-  (via poppler), and TXT files for printed ISBNs and adopts non-conflicting
-  values through the host's WriteGate (`scan [--ids/--search] [--prefixes ...]
-  [--format text|json] [--dry-run]`).
-- **find_duplicates** (`0.10.5`): title/author matcher ladder, byte-identical
-  binary comparison (per-library `sha_cache.json`), exact identifier compare
-  (`--type isbn` alias accepted), cross-library comparison (`--against PATH`),
-  per-library exemptions, variations reports, opt-in trash for `merge` and
-  `delete`, and gated `merge`, `delete`,
-  `remove-duplicate-formats`, and `rename` actions.
-- **quality_check** (`0.12.6`): 19 metadata checks (with language-aware
-  `check_title_sort`), 11 missing-data saved searches, 4 cover modes, 4
-  MOBI/AZW EXTH checks, 41 ePub structure/jacket/cover/conversion/style checks,
-  saved-regex `search-epub` with recent pattern history, per-library `exclude` lists, and gated `fix` verbs
-  (author swap/initials/ASCII, author/title sorts, stored format-size repair,
-  atomic stdlib MOBI EXTH ASIN/EBOK repair, NFC field normalization, and book
-  path drift checks).
-
-### Read-only curation tools
-
-| Plugin | What it reports |
-|---|---|
-| [`content_duplicates`](content_duplicates/) | Near-duplicate books and omnibus overlaps from body text |
-| [`audit_isbns`](audit_isbns/) | Stored ISBN disagreements with the number printed in a book |
-| [`audit_cover_aspect`](audit_cover_aspect/) | Unusually narrow or wide cover images |
-| [`audit_truncation`](audit_truncation/) | PDF page-count disagreements and stale Count Pages rows |
-| [`conversion_overrides`](conversion_overrides/) | Books with manual conversion recipes |
-| [`comments_census`](comments_census/) | Mechanical description defects and exact duplicate bodies |
-| [`spot_check`](spot_check/) | Sampled metadata and file defects, with review bundles and a verdict ledger |
-
-### Write-capable curation tools
-
-- [`library_codes`](library_codes/) looks up Library of Congress and Dewey
-  codes and can store them as book identifiers.
-- [`compress_pdf`](compress_pdf/) inspects PDFs and exports derived
-  reading copies outside the library. Catalogued replacement is held
-  pending independent preservation verification.
-
-Both tools require CalibreQuarry 3.103.0 or newer. Library Codes requires
-cquarry 1.33.0 or newer, and Compress PDF requires cquarry 2.1.5 or newer.
-
-### Additional upstream ports
-
-- [Count Pages](count_pages/) estimates or downloads page counts and
-  reports word and readability metrics, with optional gated writes.
-- [Modify EPUB](modify_epub/) previews or applies upstream transforms. It
-  preserves the first original for catalogued books by default and can
-  export batches of standalone EPUBs.
-- [Manage Series](manage_series/) previews ordered and fractional indices,
-  with optional edits and empty series entries.
-
-Count Pages and Modify EPUB require CalibreQuarry 3.103.0 or newer, and
-Manage Series requires CalibreQuarry 4.21.0 or newer for the series-index
-seam. Count Pages requires cquarry 1.33.0 or newer. Manage Series and
-Modify EPUB require cquarry 2.1.5 or newer.
-
-Each plugin directory carries a `cquarry-plugin.toml` declaring its
-capabilities, `api_version = 4`, and minimum supported `cquarry` and
-`calibrequarry` versions.
+| Plugin | Version | cquarry | CalibreQuarry | Purpose |
+|---|---|---|---|---|
+| [`audit_cover_aspect`](audit_cover_aspect/) | 0.2.2 | >=2.19.2 | >=3.101.0 | Find unusually narrow or wide covers |
+| [`audit_isbns`](audit_isbns/) | 0.3.3 | >=2.19.2 | >=3.101.0 | Audit printed ISBN and copyright evidence |
+| [`audit_truncation`](audit_truncation/) | 0.2.4 | >=2.19.2 | >=3.101.0 | Compare recorded page counts and PDF pages |
+| [`comments_census`](comments_census/) | 0.3.2 | >=1.32.0 | >=3.101.0 | Find mechanical description defects and exact duplicate bodies |
+| [`compress_pdf`](compress_pdf/) | 0.3.2 | >=2.1.5 | >=3.103.0 | Inspect PDFs and export derived reading copies |
+| [`content_duplicates`](content_duplicates/) | 0.2.3 | >=1.32.0 | >=3.101.0 | Find near-duplicate books and omnibus overlaps in body text |
+| [`conversion_overrides`](conversion_overrides/) | 0.3.2 | >=2.19.2 | >=3.101.0 | List books with manual conversion recipes |
+| [`count_pages`](count_pages/) | 0.2.6 | >=2.19.2 | >=3.103.0 | Estimate or download page counts and report text metrics |
+| [`extract_isbn`](extract_isbn/) | 0.6.1 | >=1.32.0 | >=3.101.0 | Scan book formats and adopt non-conflicting ISBNs |
+| [`find_duplicates`](find_duplicates/) | 0.10.6 | >=2.13.0 | >=4.21.0 | Group duplicates and plan guarded merge or removal actions |
+| [`library_codes`](library_codes/) | 0.3.5 | >=2.19.2 | >=3.103.0 | Look up and store LCC or Dewey classifications |
+| [`manage_series`](manage_series/) | 0.2.5 | >=2.19.2 | >=4.21.0 | Plan ordered and fractional series indices |
+| [`modify_epub`](modify_epub/) | 0.3.7 | >=2.19.2 | >=3.103.0 | Preview, apply, or export EPUB transforms on scratch copies |
+| [`quality_check`](quality_check/) | 0.12.7 | >=2.19.2 | >=4.21.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
+| [`spot_check`](spot_check/) | 0.3.1 | >=1.32.0 | >=3.101.0 | Build sampled review bundles and import verdicts |
 
 ## Install and use
 
@@ -97,8 +52,8 @@ default to dry-run; passing `--apply` with `--backup-dir` writes through the
 host's WriteGate behind the closed-Calibre guard and mandatory out-of-tree
 backup rail. Use `cquarry plugin verify NAME` to re-verify and approve a
 specific plugin. Install and update check each plugin's declared minimum
-host and engine versions. If your engine is older than 2.1.5, upgrade it
-before updating the six plugins that require it.
+host and engine versions. Check the minimum in the table before updating.
+Plugins on the 2.19.2 floor use the engine's clean tag-hierarchy search.
 
 For a single read-only curation tool, register the source and install it by name:
 
@@ -121,9 +76,10 @@ stdout and can be combined with `--json FILE`. In Find Duplicates
 `--format` selects an ebook format. Spot Check continues to write TSV and
 text reports.
 
-Use `--quiet` for less console detail. Existing quiet audits still print
-IDs or ID pairs. ISBN scans, duplicate searches, and Quality Check reports
-also support `--output PATH` or `--page` for interactive text.
+Use `--quiet` to reduce text output. Cover Aspect and Content Duplicates
+print IDs or pairs. Comments Census and Count Pages totals print a summary.
+Audit ISBNs prints its findings, and Spot Check reports its summary and
+output paths. JSON retains its normal structure.
 
 ## Locking behavior (`cquarry >= 1.29.9`)
 

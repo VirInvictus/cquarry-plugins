@@ -29,9 +29,6 @@ RE_HTML_CLOSING = re.compile(
     r"(</b>|</i>|</s>|</u>|</a>|</h\d>|</sub>|</sup>|</ol>|</ul>|</li>|</div>|</p>)",
     re.IGNORECASE,
 )
-IGNORE_AUTHOR_WORDS = frozenset(
-    ["von", "van", "jr", "sr", "i", "ii", "iii", "second", "third", "md", "phd"]
-)
 IGNORE_INITIAL_TOKENS = frozenset(
     [
         "von",

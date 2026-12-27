@@ -168,8 +168,8 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | Fix | Disposition | Notes |
 |---|---|---|
 | `fix_swap_author_names` (FN LN <-> LN, FN; polarity from first author) | ported | Selection-only upstream: requires an explicit target in the port (recorded). WriteGate. |
-| `fix_author_initials` (four modes) | ported | Same targeting note; WriteGate. |
-| `fix_author_ascii` (unidecode rename) | substituted | The NFKD approximation (same substitution as the check). Names with no nonblank ASCII form are deferred. |
+| `fix_reformat_initials` (alias `fix_author_initials`) (four modes) | ported | Same targeting note; WriteGate. |
+| `fix_ascii_authors` (alias `fix_author_ascii`) (unidecode rename) | substituted | The NFKD approximation (same substitution as the check). Names with no nonblank ASCII form are deferred. |
 | `fix_author_sort` / `fix_title_sort` (recompute + write) | ported | Through the host's sort seams. |
 | `check_fix_book_size` (stored size vs filesystem; `format_metadata(update_db=True)`) | ported | Upstream requires calibre >= 5.9's API; the port's equivalent is the host's format-metadata rescan; floor note in the manifest when pinned. |
 | `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported | `quality_check` reports folder drift and applies the repair through `PlanGate.plan_update_path` and `WriteGate`. |

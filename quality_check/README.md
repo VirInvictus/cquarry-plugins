@@ -30,7 +30,7 @@ past unreadable members and searches both representations with
 
 ## Status
 
-Quality Check requires CalibreQuarry 4.21.0 and cquarry 2.13.0 or newer.
+Quality Check requires CalibreQuarry 4.21.0 and cquarry 2.19.2 or newer.
 Cover dimension and aspect checks skip malformed JPEG frame headers.
 
 Verbs:
@@ -92,3 +92,8 @@ When Calibre holds a write lock past `cquarry`'s `SNAPSHOT_LEASH` (10 seconds),
 opening the library raises `sqlite3.OperationalError` rather than falling back
 to an unsafe raw file copy. Close Calibre before running `quality_check`.
 The parity ledger rows live in `docs/crosswalk.md` at the repository root.
+
+All four verbs accept `--json FILE` and `--quiet`. Select books with
+`--id` or `--ids` where a verb has a book selector. `check --family all`
+includes cover checks only when a cover mode or threshold is supplied.
+`--initials-mode` accepts `A.B.`, `A. B.`, `A B`, or `AB`.

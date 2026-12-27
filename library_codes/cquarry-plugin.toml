@@ -1,6 +1,6 @@
 schema = 1
 name = "library_codes"
-version = "0.3.4"
+version = "0.3.5"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write", "network"]
@@ -8,7 +8,7 @@ entry = "plugin:register"
 description = "Look up Library of Congress classifications and optionally store LCC or DDC."
 
 [requires]
-cquarry = ">=1.33.0"
+cquarry = ">=2.19.2" # clean tag-hierarchy search
 calibrequarry = ">=3.103.0"
 
 [upstream]

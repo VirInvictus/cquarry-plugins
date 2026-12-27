@@ -1,6 +1,6 @@
 schema = 1
 name = "audit_isbns"
-version = "0.3.2"
+version = "0.3.3"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -8,7 +8,7 @@ entry = "plugin:register"
 description = "Compare stored ISBNs with the ISBNs printed in the books."
 
 [requires]
-cquarry = ">=1.32.0"
+cquarry = ">=2.19.2" # clean tag-hierarchy search
 calibrequarry = ">=3.101.0"
 
 [upstream]

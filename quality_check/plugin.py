@@ -34,7 +34,6 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import checks_db, checks_epub
-from . import mobi_exth as mobi_exth
 from .checks_db import DEFAULT_MAX_TAGS, MISSING_SEARCHES, MOBI_FORMATS
 from .cli import (
     _add_report_options,

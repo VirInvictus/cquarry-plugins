@@ -216,6 +216,24 @@ class TestCountPages(PluginTestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(output)["metrics"]["pages"]["count"], 0)
 
+    def test_totals_quiet_is_one_line_and_keeps_json(self):
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            writer.create_custom_column("pages", "Pages", "int")
+            writer.set_custom_column(1, "pages", 45)
+        base = ["totals", "--id", "1", "--column", "pages=pages"]
+        code, text, err = self.run_verb([*base, "--quiet"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(text.splitlines()), 1)
+        self.assertIn("Selected: 1", text)
+        self.assertIn("total 45", text)
+        code, quiet, err = self.run_verb([*base, "--quiet", "--format", "json"])
+        self.assertEqual(code, 0, err)
+        code, normal, err = self.run_verb([*base, "--format", "json"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(quiet, normal)
+
     def test_format_priority_and_overwrite_controls(self):
         from cquarry.write import WritableCalibreDB
 

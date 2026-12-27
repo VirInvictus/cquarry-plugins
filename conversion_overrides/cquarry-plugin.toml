@@ -1,6 +1,6 @@
 schema = 1
 name = "conversion_overrides"
-version = "0.3.1"
+version = "0.3.2"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -8,7 +8,7 @@ entry = "plugin:register"
 description = "List books that carry manual conversion recipes."
 
 [requires]
-cquarry = ">=1.32.0"
+cquarry = ">=2.19.2" # clean tag-hierarchy search
 calibrequarry = ">=3.101.0"
 
 [upstream]

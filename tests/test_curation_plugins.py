@@ -469,8 +469,9 @@ class TestCurationPlugins(PluginTestCase):
             ("A cited paperback, ISBN 978- 0- 7653- 3117- 5", [first], []),
         ):
             with self.subTest(text=text):
-                self.assertEqual(plugin.printed_isbns(text), printed)
-                self.assertEqual(plugin.self_identified_isbns(text), claimed)
+                found, corroborated = plugin._scan(text)
+                self.assertEqual(sorted(found), printed)
+                self.assertEqual(sorted(corroborated), claimed)
 
     def test_audit_isbn_rescan_keeps_copyright_years_in_the_original_window(self):
         plugin = load_plugin("audit_isbns")

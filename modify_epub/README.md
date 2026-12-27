@@ -9,7 +9,7 @@ Preview or apply upstream EPUB transformations. The engine runs through the exis
 - Upstream license: GPL-3.0 (see the manifest's `[upstream]` section)
 - Derivation class: `port`
 
-Requires CalibreQuarry 3.103.0 and cquarry 2.1.5 or newer.
+Requires CalibreQuarry 3.103.0 and cquarry 2.19.2 or newer.
 
 ```text
 cquarry plugin run --library METADATA_DB modify_epub modify --ids 21,22 --remove-calibre-bookmarks --remove-os-artifacts
@@ -20,8 +20,14 @@ Select the operations as flags or load a JSON `--preset` mapping upstream
 option names such as `"remove_os_artifacts"` to booleans. Explicit flags
 override the preset. Use `--save-preset FILE` to save the selected options.
 The preset destination must be outside the library and separate from the EPUB
-input and output, cover, and stylesheet. Use `--extra-css` for the stylesheet, margin flags for
-conversion overrides, and `--output-profile` for cover/jacket rendering.
+input and output, cover, and stylesheet. Use `--extra-css` for the stylesheet
+and `--margin-top`, `--margin-right`, `--margin-bottom`, or
+`--margin-left` for conversion overrides. `--output-profile` controls
+cover and jacket rendering. Select via `--id` or `--ids`, `--search EXPR`,
+or `--file`. Each operation accepts a corresponding `--no-...` override.
+Use `--json FILE` for a separate machine report and `--quiet` to suppress
+routine details. See the [operation table](../docs/crosswalk.md#modify_epub-1815-upstream-modify_epub)
+for the full list.
 The original EPUB stays in place during preview. Apply keeps the first
 `ORIGINAL_EPUB` by default. Use `--no-save-original` to opt out.
 

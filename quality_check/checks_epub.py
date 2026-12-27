@@ -352,8 +352,6 @@ def check_unused_images(book: EpubBook) -> bool | None:
             continue
         if cover_href and cover_href == img:
             continue
-        if f"url({base})" in html_text or f"url('{base}')" in html_text:
-            continue
         return True
     return False
 

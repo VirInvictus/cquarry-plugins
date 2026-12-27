@@ -114,8 +114,50 @@ class TestManifestContract(unittest.TestCase):
     def test_quality_check_requires_scoped_rename_support(self) -> None:
         floor = _load_manifest("quality_check")["requires"]["calibrequarry"]
         self.assertGreaterEqual(
-            tuple(map(int, floor.removeprefix(">=").split("."))), (4, 1, 8)
+            tuple(map(int, floor.removeprefix(">=").split("."))), (4, 21, 0)
         )
+
+    def test_clean_tag_search_consumers_declare_the_engine_floor(self):
+        for name in (
+            "manage_series",
+            "modify_epub",
+            "conversion_overrides",
+            "count_pages",
+            "audit_truncation",
+            "library_codes",
+            "audit_isbns",
+            "audit_cover_aspect",
+            "quality_check",
+        ):
+            with self.subTest(plugin=name):
+                floor = _load_manifest(name)["requires"]["cquarry"]
+                self.assertGreaterEqual(
+                    tuple(map(int, floor.removeprefix(">=").split("."))), (2, 19, 2)
+                )
+
+    def test_readme_table_matches_manifest_versions_and_floors(self):
+        rows = dict(
+            (name, (version, engine, host))
+            for name, link, version, engine, host in re.findall(
+                r"^\| \[`([^`]+)`\]\(([^)]+)/\) \| (\S+) \| (\S+) \| (\S+) \|",
+                (REPO / "README.md").read_text(encoding="utf-8"),
+                re.M,
+            )
+            if name == link
+        )
+        self.assertEqual(set(rows), set(PLUGIN_DIRS))
+        for name in PLUGIN_DIRS:
+            manifest = _load_manifest(name)
+            requires = manifest["requires"]
+            with self.subTest(plugin=name):
+                self.assertEqual(
+                    rows[name],
+                    (
+                        manifest["version"],
+                        requires["cquarry"],
+                        requires["calibrequarry"],
+                    ),
+                )
 
     def test_version_floors_are_declared(self) -> None:
         for plugin_dir in PLUGIN_DIRS:

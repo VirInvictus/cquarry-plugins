@@ -1,5 +1,14 @@
 # Patchnotes
 
+## v0.24.0 (2026-12-27): Align search requirements, CLI behavior, and documentation
+
+- Require cquarry 2.19.2 for the nine named search consumers and test the
+  new minimum with CalibreQuarry 4.21.0 (#95).
+- Link every plugin's CLI guide from a manifest-checked version and floor
+  table. Document selection, quiet output, and missing CLI options (#99).
+- Make Count Pages totals quiet output a single summary line and remove
+  unused internal code (#117).
+
 ## v0.23.9 (2026-12-27): Align plugin helpers and their contracts
 
 - Align blank-search refusal and repeated-ID handling. Exercise local
@@ -622,7 +631,7 @@ Released 2026-12-02. Fixes issue #4 and adopts CalibreQuarry 3.98.1's mandatory
 ## v0.5.2
 
 TESTS: the quality_check suite's own `_load_plugin` helper never
-registered the loaded module in sys.modules before exec_module -- the
+registered the loaded module in sys.modules before exec_module, the
 harness's loader does exactly that, and a multi-file package's relative
 imports resolve their parent THROUGH sys.modules, so the suite failed
 to import wherever the harness's registration hadn't already primed
@@ -634,9 +643,9 @@ helpers never hit it: no relative imports, no parent lookup.)
 ERRATUM for v0.5.0, found by the dogfood drill the moment the package
 loaded outside its repository root: the package's imports were ABSOLUTE
 (`from quality_check import ...`), which only resolve when the repo root
-happens to be on sys.path -- everywhere else the battery died with
+happens to be on sys.path, everywhere else the battery died with
 ModuleNotFoundError before the first check ran. The imports are relative
-(`from . import checks_db, checks_epub`) -- the layout the host
+(`from . import checks_db, checks_epub`), the layout the host
 3.96.0 package loader's submodule_search_locations exists to support,
 and exactly the multi-file shape the fixture plugin's test pins. No
 other code moved. The dogfood drill after the fix: the verify/approve
@@ -656,7 +665,7 @@ tags, HTML-in-comments with upstream's comma bug as the recorded
 correction, the author-format family with the NFKD-strip substitution,
 title case via the ported titlecase), the 11 missing-data saved searches
 carried verbatim, covers (size/dimensions/aspect via a stdlib
-PNG-IHDR/JPEG-SOF parser -- the recorded PIL substitution), MOBI/AZW
+PNG-IHDR/JPEG-SOF parser, the recorded PIL substitution), MOBI/AZW
 (EBOK cdetype, ASIN, sharing, clipping via a minimal EXTH reader; Topaz
 rejected like upstream), and the ePub structure/style battery (DRM,
 containers, namespaces, manifest consistency both directions, unused
@@ -680,7 +689,7 @@ vanished behind the battery's exception handler).
 CARRIERS: v0.4.1 shipped with the root VERSION still reading 0.4.0 (the
 bump script updated pyproject and patchnotes but missed the VERSION file
 and pyproject), and the actions suite's version pin still asserted
-0.4.0 -- the version-sync gate caught both, and the release went out
+0.4.0, the version-sync gate caught both, and the release went out
 anyway, which is exactly the failure mode the gate exists to prevent.
 This release moves the carriers and the pin; no other code moved.
 
@@ -701,7 +710,7 @@ dependency window the honest way. No other code moved.
 
 The find_duplicates actions land (Phase 2's actions half, contract 3):
 `merge --keeper ID --ids ID,ID [--fields ...]` carries calibre's merge
-behind the gates -- formats copied into the keeper's directory and
+behind the gates, formats copied into the keeper's directory and
 registered (a format the keeper already carries stays), the chosen
 fields fill/union into the keeper (a conflicting identifier is
 reviewer-visible and never overwritten), and the absorbed rows are

@@ -37,7 +37,7 @@ IDs. Merge still requires `--keeper`.
 
 ## Status
 
-Implemented (Phase 2 complete, updated in v0.7.0). Read verbs: `search` (the
+Read verbs: `search` (the
 three search types with the per-field matcher ladder carried verbatim, accepting
 `--type isbn` as an alias for `identifier`; groups render as text or
 `--format json` in upstream's export shape), `exempt` (`--books`/`--authors`
@@ -79,3 +79,16 @@ opening either the primary library or a `--against` secondary library raises
 `sqlite3.OperationalError` rather than falling back to an unsafe raw file copy.
 Close Calibre (or retry after Calibre's write finishes) before running
 `find_duplicates`. The parity ledger rows live in `docs/crosswalk.md`.
+
+### Additional search and report options
+
+Choose `--title-match` and `--author-match` from `identical`, `similar`,
+`soundex`, `fuzzy`, and `ignore`. Use `--soundex-title N` and
+`--soundex-author N` for soundex lengths, `--include-languages` to match
+language metadata as well, and `--sort title|count` to order groups.
+`--identifier-type NAME` selects the identifier scheme.
+
+For `variations`, choose `--item authors|series|publishers|tags` and
+`--match similar|soundex|fuzzy`. Verbs with an ID selector accept both
+`--id` and `--ids`. All verbs accept `--json FILE` and `--quiet`.
+Write verbs also accept `--dry-run` after the verb name.
