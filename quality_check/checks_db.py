@@ -219,8 +219,7 @@ def check_author_sort(db, book_id, *, book: dict | None = None) -> bool:
     if not row:
         return False
     stored = row.get("author_sort") or ""
-    sort_fields = [s for s in (row.get("author_sorts") or []) if s]
-    computed = " & ".join(sort_fields)
+    computed = compute_author_sort(db, book_id, row)
     return (stored != computed) if computed else False
 
 

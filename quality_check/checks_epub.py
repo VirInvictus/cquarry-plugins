@@ -17,10 +17,12 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote
 
 ARCHIVE_READ_ERRORS = (zipfile.BadZipFile, EOFError, RuntimeError, OSError, zlib.error)
+MEMBER_READ_ERRORS = (KeyError, *ARCHIVE_READ_ERRORS)
 HTML_OVER_BYTES = 260 * 1024
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".bmp"}
 FONT_EXTS = {".otf", ".ttf"}
@@ -261,7 +263,7 @@ def _jacket_stats(book: EpubBook) -> tuple[int, int]:
             continue
         try:
             html = book.read_text(name)
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
         is_legacy = _is_legacy_jacket(html)
         is_current = _is_current_jacket(html)
@@ -307,7 +309,7 @@ def check_unused_css(book: EpubBook) -> bool | None:
     for name in _all_html(book):
         try:
             html_text += book.read_text(name)
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
     for name in book.names:
         if not name.lower().endswith(".css") or not _manifest_worthy(name):
@@ -329,7 +331,7 @@ def check_unused_images(book: EpubBook) -> bool | None:
     for name in _all_html(book) + _all_css(book):
         try:
             html_text += book.read_text(name)
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
     cover_id = book.cover_meta_content
     cover_href = None
@@ -356,6 +358,20 @@ def check_unused_images(book: EpubBook) -> bool | None:
     return False
 
 
+class _ImageLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.targets = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.rsplit(":", 1)[-1] not in ("img", "image"):
+            return
+        for attr, value in attrs:
+            if value and attr.rsplit(":", 1)[-1] in ("src", "href"):
+                self.targets.append(value.strip())
+                return
+
+
 def check_broken_image_links(book: EpubBook) -> bool | None:
     if book.drm:
         return None
@@ -367,19 +383,12 @@ def check_broken_image_links(book: EpubBook) -> bool | None:
     for name in _all_html(book):
         try:
             text = book.read_text(name)
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
-        for match in re.finditer(
-            r"<(?:[a-zA-Z0-9_]+:)?(?:img|image)\b[^>]*>", text, re.IGNORECASE
-        ):
-            src = re.search(
-                r"""(?:src|href)\s*=\s*(["'])([^"']+)\1""",
-                match.group(0),
-                re.IGNORECASE,
-            )
-            if not src:
-                continue
-            raw_target = src.group(2).strip()
+        links = _ImageLinks()
+        links.feed(text)
+        links.close()
+        for raw_target in links.targets:
             low_target = raw_target.lower()
             if (
                 not raw_target
@@ -434,7 +443,7 @@ def check_toc_hierarchical(book: EpubBook) -> bool | None:
         return None
     try:
         ncx_root = ET.fromstring(book.read_bytes(ncx))
-    except KeyError, ET.ParseError:
+    except (*MEMBER_READ_ERRORS, ET.ParseError):
         return None
     for el in ncx_root.iter():
         if _local(el.tag) == "navPoint":
@@ -452,7 +461,7 @@ def check_toc_size(book: EpubBook) -> bool | None:
         return True
     try:
         text = book.read_text(ncx)
-    except KeyError, UnicodeDecodeError:
+    except MEMBER_READ_ERRORS:
         return True
     return text.count("<navLabel>") < 3
 
@@ -465,7 +474,7 @@ def check_toc_broken_links(book: EpubBook) -> bool | None:
         return None
     try:
         ncx_root = ET.fromstring(book.read_bytes(ncx))
-    except KeyError, ET.ParseError:
+    except (*MEMBER_READ_ERRORS, ET.ParseError):
         return None
     for el in ncx_root.iter():
         if _local(el.tag) != "content":
@@ -496,6 +505,8 @@ def check_guide_broken_links(book: EpubBook) -> bool | None:
 
 
 def check_replaceable_cover(book: EpubBook) -> bool | None:
+    if book.drm:
+        return None
     cover_id = book.cover_meta_content
     if not cover_id:
         return None
@@ -513,7 +524,9 @@ def check_replaceable_cover(book: EpubBook) -> bool | None:
     return Path(href).suffix.lower() in (".png", ".jpg", ".jpeg")
 
 
-def check_no_replaceable_cover(book: EpubBook) -> bool:
+def check_no_replaceable_cover(book: EpubBook) -> bool | None:
+    if book.drm:
+        return None
     return not bool(check_replaceable_cover(book))
 
 
@@ -527,7 +540,10 @@ def check_calibre_svg_cover(book: EpubBook) -> bool | None:
         full = _resolve(book.opf_name, base)
         if full not in book.names:
             continue
-        text = book.read_text(full)
+        try:
+            text = book.read_text(full)
+        except MEMBER_READ_ERRORS:
+            continue
         return 'name="calibre:cover"' in text and "<svg" in text.lower()
     return False
 
@@ -565,7 +581,7 @@ def check_drm_meta(book: EpubBook) -> bool:
     for name in _all_html(book):
         try:
             text = book.read_text(name)
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
         if re.search(
             r'<meta[^>]*?name="adept\.(?:expctd\.)*?resource"', text, re.IGNORECASE
@@ -579,7 +595,7 @@ def check_address_tags(book: EpubBook) -> bool:
         try:
             if b"</address>" in book.read_bytes(name):
                 return True
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
     return False
 
@@ -593,7 +609,7 @@ def check_font_faces(book: EpubBook) -> bool:
         try:
             if "@font-face" in book.read_text(name):
                 return True
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
     return False
 
@@ -604,7 +620,7 @@ def check_xpgt_margins(book: EpubBook) -> bool:
             try:
                 if "margin" in book.read_text(name).lower():
                     return True
-            except KeyError:
+            except MEMBER_READ_ERRORS:
                 continue
     return False
 
@@ -613,7 +629,7 @@ def check_inline_xpgt_links(book: EpubBook) -> bool:
     for name in _all_html(book) + _all_css(book):
         try:
             text = book.read_text(name)
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
         if (
             re.search(r"<link[^>]*\.xpgt", text)
@@ -633,7 +649,7 @@ def check_css_justify(book: EpubBook) -> bool | None:
         try:
             if re.search(r"text-align\s*:\s*justify", book.read_text(name)):
                 return False
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
     return True
 
@@ -646,7 +662,7 @@ def check_css_margins(book: EpubBook) -> bool | None:
             continue
         try:
             text = book.read_text(name)
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
         if re.search(r"(body|@page)\s*\{[^}]*margin", text):
             return True
@@ -662,7 +678,7 @@ def check_css_no_margins(book: EpubBook) -> bool | None:
             continue
         try:
             text = book.read_text(name)
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
         if re.search(r"(body|@page)\s*\{[^}]*margin", text):
             has_margins = True
@@ -671,7 +687,7 @@ def check_css_no_margins(book: EpubBook) -> bool | None:
     for name in _all_html(book):
         try:
             head = book.read_text(name)[:1000]
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
         if re.search(r"(body|@page)\s*\{[^}]*margin", head):
             return False
@@ -686,7 +702,7 @@ def check_inline_margins(book: EpubBook) -> bool | None:
             continue
         try:
             head = book.read_text(name)[:1000]
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
         if re.search(r"(body|@page)\s*\{[^}]*margin", head):
             return True
@@ -706,7 +722,7 @@ def check_javascript(book: EpubBook) -> bool | None:
                 re.IGNORECASE,
             ):
                 return True
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
     return False
 
@@ -717,7 +733,7 @@ def check_smarten_punctuation(book: EpubBook) -> bool | None:
     for name in book.spine_names():
         try:
             text = book.read_text(name)
-        except KeyError:
+        except MEMBER_READ_ERRORS:
             continue
         body_match = RE_HTML_BODY.search(text)
         if not body_match:
@@ -742,7 +758,9 @@ def _ncx_name(book: EpubBook) -> str | None:
 
 
 def _resolve(base_file: str, href: str) -> str:
-    target = unquote(href.split("#", 1)[0])
+    target = unquote(href.split("#", 1)[0].split("?", 1)[0])
+    if not target:
+        return posixpath.normpath(base_file)
     base_dir = base_file.rsplit("/", 1)[0] if "/" in base_file else ""
     joined = f"{base_dir}/{target}" if base_dir else target
     return posixpath.normpath(joined)

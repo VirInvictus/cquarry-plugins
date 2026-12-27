@@ -98,14 +98,17 @@ def _progress_books(context, book_ids, title: str, *, quiet: bool):
             bar.update(1)
 
 
-def _scope(context, args, db, books_by_id=None):
-    if getattr(args, "ids", None):
-        return set(_parse_ids(args.ids))
-    if getattr(args, "search", None):
+def _scope(args, db) -> set[int] | None:
+    if args.ids is not None:
+        ids = set(_parse_ids(args.ids))
+        if not ids:
+            raise ValueError("name at least one book ID")
+        return ids
+    if args.search is not None:
+        if not args.search.strip():
+            raise ValueError("search may not be blank")
         return set(db.search(args.search))
-    if books_by_id is not None:
-        return set(books_by_id)
-    return set(db.all_ids())
+    return None
 
 
 def _parse_ids(raw):

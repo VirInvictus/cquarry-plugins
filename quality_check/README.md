@@ -44,6 +44,8 @@ Verbs:
   comparison with `--cover-op`: use `lt` or `gt` for size, and
   `lt`, `gt`, `eq`, or `neq` for dimensions and aspect ratio.
   `--cover-tolerance PERCENT` sets the aspect ratio tolerance (default 10).
+  Damaged EPUB members produce an archive-corruption finding. Both
+  replaceable-cover checks skip protected EPUBs.
 - `fix --key KEY [--ids ID,... | --search QUERY] [--initials-mode A.B.] [--dry-run] [--format text|json]`:
   dry-run by default; `--apply` executes behind the host's WriteGate and
   mandatory out-of-tree backup rail. Supported keys: `fix_swap_author_names`,
@@ -61,6 +63,7 @@ Verbs:
   `check_fix_book_paths` (preview or apply folder and format-name repair
   through WriteGate). MOBI EXTH repair stages a copy and applies it through
   the same gate, which verifies the original and updates the stored size.
+  Preview and apply skip unsupported MOBI headers before planning a repair.
   `fix_normalize_notes` plans the whole-sidecar NFC pass through the host's
   notes gate and applies it behind the snapshot rail; selectors do not
   narrow the whole-library pass, and an absent or already-normalized
@@ -75,12 +78,13 @@ Verbs:
   `search-epub --history` lists up to ten distinct recent search patterns,
   newest first.
 - `exclude --list [--check KEY] | --check KEY --add ID | --check KEY --remove ID [--format text|json]`:
-  per-library check exclusions (missing-data checks are non-excludable).
+  per-library check exclusions. Supply a known check key and at most one
+  action. Missing-data checks are non-excludable.
   Exclusions follow the library UUID when available, with a fallback to
   existing path-keyed settings.
 
 `check` and `search-epub` support `--output PATH` for a guarded export or
-`--page` for interactive text.
+`--page` for interactive text. Both reject explicitly empty book selectors.
 
 ## Locking note (`cquarry >= 1.29.9`)
 

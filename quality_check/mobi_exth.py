@@ -25,9 +25,13 @@ class NotMobiError(ValueError):
     """The file is not a MOBI/AZW the reader/updater can process."""
 
 
-def _parse_exth_records(rec0: bytes, exth_start: int) -> list[tuple[int, bytes]]:
+def _parse_exth_records(
+    rec0: bytes, exth_start: int, *, required: bool = False
+) -> list[tuple[int, bytes]]:
     """Parse EXTH records from ``rec0`` starting at ``exth_start``."""
     if exth_start + 12 > len(rec0) or rec0[exth_start : exth_start + 4] != b"EXTH":
+        if required:
+            raise NotMobiError("missing EXTH block despite EXTH flag")
         return []
     exth_len, count = struct.unpack(">II", rec0[exth_start + 4 : exth_start + 12])
     if exth_len < 12 or exth_start + exth_len > len(rec0):
@@ -46,7 +50,26 @@ def _parse_exth_records(rec0: bytes, exth_start: int) -> list[tuple[int, bytes]]
     return records
 
 
-def read_exth(path: Path) -> dict[int, bytes]:
+def _validate_update_header(
+    rec0: bytes, header_length: int, exth_flags: int
+) -> tuple[int, int] | None:
+    """Check the writable header and return any opaque protection block bounds."""
+    if header_length < 0x74 or 16 + header_length > len(rec0):
+        raise NotMobiError("invalid or truncated MOBI header length")
+    if struct.unpack_from(">H", rec0, 12)[0] == 0:
+        return None
+    if not exth_flags & 0x40:
+        raise NotMobiError("Unable to set ASIN on DRM file without EXTH header")
+    if 16 + header_length < 0xB4:
+        raise NotMobiError("DRM header truncated")
+    drm_offset, drm_count = struct.unpack_from(">II", rec0, 0xA8)
+    drm_size = drm_count * _DRM_KEY_SIZE
+    if drm_offset + drm_size > len(rec0):
+        raise NotMobiError("DRM key block out of bounds")
+    return drm_offset, drm_size
+
+
+def read_exth(path: Path, *, for_update: bool = False) -> dict[int, bytes]:
     """Read EXTH records as {type: first value} using bounded header seeks."""
     with Path(path).open("rb") as fh:
         header = fh.read(90)
@@ -57,6 +80,8 @@ def read_exth(path: Path) -> dict[int, bytes]:
         palm_type = header[60:64]
         if palm_type not in (b"BOOK", b"TEXt"):
             raise NotMobiError(f"bad PalmDB type: {palm_type!r}")
+        if for_update and header[60:68] != b"BOOKMOBI":
+            raise NotMobiError("not a BOOKMOBI file")
         num_records = struct.unpack(">H", header[76:78])[0]
         if num_records == 0:
             raise NotMobiError("no records")
@@ -78,25 +103,17 @@ def read_exth(path: Path) -> dict[int, bytes]:
         raise NotMobiError("no MOBI header")
     header_length = struct.unpack(">I", rec0[20:24])[0]
     exth_flags = struct.unpack(">I", rec0[128:132])[0]
+    if for_update:
+        _validate_update_header(rec0, header_length, exth_flags)
     if not (exth_flags & 0x40):
         return {}
     out: dict[int, bytes] = {}
-    for rec_type, value in _parse_exth_records(rec0, 16 + header_length):
+    for rec_type, value in _parse_exth_records(
+        rec0, 16 + header_length, required=for_update
+    ):
         if rec_type not in out:
             out[rec_type] = value
     return out
-
-
-def is_bookmobi(path: Path) -> bool:
-    """True when ``path`` carries the PalmDB ``BOOKMOBI`` identifier (the only
-    MOBI subtype ``update_exth_asin`` supports, matching upstream mobi6.py)."""
-    with Path(path).open("rb") as fh:
-        header = fh.read(68)
-    return (
-        len(header) >= 68
-        and not header.startswith(b"TPZ")
-        and header[60:68] == b"BOOKMOBI"
-    )
 
 
 def update_exth_asin(path: Path, asin: str, cdetype: bytes = b"EBOK") -> int:
@@ -130,25 +147,16 @@ def update_exth_asin(path: Path, asin: str, cdetype: bytes = b"EBOK") -> int:
     rec0 = raw[rec0_start:rec0_end]
     if len(rec0) < 132 or rec0[16:20] != b"MOBI":
         raise NotMobiError("no MOBI header in record 0")
-    encryption_type = struct.unpack(">H", rec0[12:14])[0]
     mobi_header_length = struct.unpack(">I", rec0[20:24])[0]
-    if mobi_header_length < 0x74 or 16 + mobi_header_length > len(rec0):
-        raise NotMobiError("invalid or truncated MOBI header length")
     codepage = struct.unpack(">I", rec0[28:32])[0]
     codec = "utf-8" if codepage == 65001 else "cp1252"
     exth_flags = struct.unpack(">I", rec0[128:132])[0]
     have_exth = bool(exth_flags & 0x40)
 
+    drm_bounds = _validate_update_header(rec0, mobi_header_length, exth_flags)
     drm_block = b""
-    if encryption_type != 0:
-        if not have_exth:
-            raise NotMobiError("Unable to set ASIN on DRM file without EXTH header")
-        if len(rec0) < 0xB4:
-            raise NotMobiError("DRM header truncated")
-        drm_offset, drm_count = struct.unpack(">II", rec0[0xA8:0xB0])
-        drm_size = drm_count * _DRM_KEY_SIZE
-        if drm_offset + drm_size > len(rec0):
-            raise NotMobiError("DRM key block out of bounds")
+    if drm_bounds is not None:
+        drm_offset, drm_size = drm_bounds
         drm_block = rec0[drm_offset : drm_offset + drm_size]
 
     title_bytes = b""
@@ -159,10 +167,7 @@ def update_exth_asin(path: Path, asin: str, cdetype: bytes = b"EBOK") -> int:
 
     existing: list[tuple[int, bytes]] = []
     if have_exth:
-        exth_start = 16 + mobi_header_length
-        if exth_start + 12 > len(rec0) or rec0[exth_start : exth_start + 4] != b"EXTH":
-            raise NotMobiError("missing EXTH block despite EXTH flag")
-        existing = _parse_exth_records(rec0, exth_start)
+        existing = _parse_exth_records(rec0, 16 + mobi_header_length, required=True)
 
     asin_bytes = asin.encode(codec, "replace")
     kept = [(code, val) for code, val in existing if code not in (113, 504, 501)]
@@ -185,7 +190,7 @@ def update_exth_asin(path: Path, asin: str, cdetype: bytes = b"EBOK") -> int:
     struct.pack_into(">I", new_hdr, 0x80, exth_flags | 0x40)
 
     after_exth = 16 + mobi_header_length + len(exth_bytes)
-    if encryption_type != 0:
+    if drm_bounds is not None:
         struct.pack_into(">I", new_hdr, 0xA8, after_exth)
         struct.pack_into(">I", new_hdr, 0xB0, len(drm_block))
         new_title_offset = after_exth + len(drm_block)

@@ -375,11 +375,8 @@ def _run_fix_mobi_asin(
                 lines.append(f"  #{book_id} {fmt}: FILE MISSING ({path.name}), skipped")
                 continue
             found_any = True
-            if not mobi_exth.is_bookmobi(path):
-                lines.append(f"  #{book_id} {fmt}: skipped (not a BOOKMOBI file)")
-                continue
             try:
-                exth = mobi_exth.read_exth(path)
+                exth = mobi_exth.read_exth(path, for_update=True)
             except (mobi_exth.NotMobiError, OSError) as exc:
                 lines.append(f"  #{book_id} {fmt}: skipped ({exc})")
                 continue

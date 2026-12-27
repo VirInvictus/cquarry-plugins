@@ -446,6 +446,49 @@ def _make_jpeg_with_large_exif(width: int, height: int) -> bytes:
 
 
 class TestQualityCheckUnits(unittest.TestCase):
+    def test_mobi_write_preflight_requires_protection_fields_inside_the_header(self):
+        mobi = plugin.mobi_exth
+        metadata = bytearray(192)
+        struct.pack_into(">H", metadata, 12, 1)
+        with self.assertRaisesRegex(mobi.NotMobiError, "DRM header truncated"):
+            mobi._validate_update_header(metadata, 0xA0, 0x40)
+
+    def test_epub_links_use_real_attributes_and_same_document_targets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "image.epub"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(
+                    "OEBPS/chapter.xhtml",
+                    """<p><!-- <img src="missing.png"/> -->
+                    <img data-src="placeholder.png" src="real.png"/>
+                    <svg><image xlink:href="real.png?scale=1#image"/></svg></p>""",
+                )
+                archive.writestr("OEBPS/real.png", b"fixture")
+            epub = plugin.checks_epub
+            with epub.EpubBook(path) as book:
+                self.assertFalse(epub.check_broken_image_links(book))
+                book.drm = True
+                self.assertIsNone(epub.check_replaceable_cover(book))
+                self.assertIsNone(epub.check_no_replaceable_cover(book))
+            self.assertEqual(
+                epub._resolve("OEBPS/toc.ncx", "?view=1#top"), "OEBPS/toc.ncx"
+            )
+            self.assertEqual(
+                epub._resolve("OEBPS/toc.ncx", "ch%3F.xhtml?view=1#top"),
+                "OEBPS/ch?.xhtml",
+            )
+
+    def test_check_author_sort_uses_the_same_fallback_as_fix(self):
+        checks = plugin.checks_db
+        book = {
+            "authors": ["Jane Example"],
+            "author_sorts": [],
+            "author_sort": "Outdated",
+        }
+        self.assertTrue(checks.check_author_sort(None, 1, book=book))
+        book["author_sort"] = checks.compute_author_sort(None, 1, book)
+        self.assertFalse(checks.check_author_sort(None, 1, book=book))
+
     def test_formatted_author_initials_preserves_full_names_and_modes(self) -> None:
         fmt = plugin.checks_db.formatted_author_initials
         self.assertEqual(fmt("Brandon Sanderson", "A.B."), "Brandon Sanderson")
@@ -928,6 +971,11 @@ class TestFixAndSearch(PluginTestCase):
             path.parent.mkdir(parents=True)
         write_epub_fixture(first, "Damaged member", damaged=True)
         _make_epub(second, {"ch1": "<p>hel<em>lo</em></p>"})
+        rc, out, err = self.run_verb(["check", "--family", "epub", "--format", "json"])
+        self.assertEqual(rc, 1, out + err)
+        report = json.loads(out)
+        self.assertEqual(report["results"]["check_epub_corrupt_zip"], [damaged])
+        self.assertEqual(report["errors"], [])
         for pattern in ("<p>", "hello"):
             with self.subTest(pattern=pattern):
                 rc, out, err = self.run_verb(
@@ -1892,13 +1940,27 @@ class TestFixAndSearch(PluginTestCase):
     def test_strict_cli_rejects_typos_and_json_on_search_and_exclude(self) -> None:
         for argv in (
             ["check", "--bogus"],
+            ["check", "--search", "  "],
+            ["check", "--ids", ""],
+            ["check", "--family", "covers", "--cover-size", "50", "--cover-op", "eq"],
             ["fix", "--key", "fix_title_sort", "--bogus"],
             ["search-epub", "--pattern", "hi", "--scope", "notascope"],
+            ["search-epub", "--pattern", "hi", "--search", ""],
+            ["search-epub", "--pattern", "hi", "--ids", ""],
             ["exclude", "--bogus"],
+            ["exclude", "--list", "--add", "1", "--check", "check_title_case"],
+            ["exclude", "--check", "check_not_a_real_check", "--add", "1"],
+            ["exclude", "--check", "check_missing_tags", "--add", "1"],
         ):
             code, _out, err = self.run_verb(argv)
             self.assertEqual(code, 2, argv)
             self.assertTrue(err.strip())
+
+        code_c, out_c, err = self.run_verb(
+            ["check", "--family", "covers", "--ids", "999999", "--format", "json"]
+        )
+        self.assertEqual(code_c, 0, err)
+        self.assertEqual(json.loads(out_c)["results"], {})
 
         code_s, out_s, _ = self.run_verb(
             ["search-epub", "--pattern", "hi", "--format", "json"]

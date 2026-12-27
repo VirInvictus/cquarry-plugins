@@ -114,13 +114,14 @@ def search_epub(context, argv: list[str]) -> int:
             report = "\n".join(history) or "(no search history)"
         return _emit_report(context, args, report, title="quality_check search history")
     db = context.db
-    books_by_id = {b["id"]: b for b in db.get_all_books()}
     try:
-        targets = _scope(context, args, db, books_by_id=books_by_id)
+        selected = _scope(args, db)
     except (ValueError, ParseException) as exc:
         selector = "--search" if args.search is not None else "--ids"
         print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
+    books_by_id = {b["id"]: b for b in db.get_all_books()}
+    targets = set(books_by_id) if selected is None else selected
     flags = 0 if args.case_sensitive else re.IGNORECASE
     try:
         pattern = re.compile(args.pattern, flags)

@@ -25,7 +25,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 |---|---|
 | `schema` | Manifest schema version; the host refuses values it does not know, fail-closed. |
 | `name` | Plugin name; must equal the directory name. Unique across a source. |
-| `version` | The plugin's own numeric SemVer core, independent of this repository's VERSION and the upstream version. It tracks changes to the plugin's payload and CLI, including behavior fixes. |
+| `version` | The plugin's own numeric SemVer core, independent of this repository's VERSION and the upstream version. It tracks changes to the plugin's payload and CLI, including check and report fixes. |
 | `api_version` | The host plugin-API contract the plugin targets (integer). The plugins in this source target 4. |
 | `license` | SPDX expression; `GPL-3.0-only` for every plugin in this repo. |
 | `capabilities` | Subset of `read`, `write`, `network`. `read` is the floor; `write` requires the host's approval harness; `network` is declared and every fetch is logged by the host. |
@@ -107,6 +107,7 @@ or newer.
 Quality Check repairs drifted book folders through the host's planning
 and write gates. MOBI EXTH repairs use scratch copies and a guarded atomic
 replacement that refuses a stale source and updates the registered size.
+Preview and apply validate the MOBI header before planning that repair.
 JSON apply keeps the report on stdout.
 Each fix processes a selected book once. ASCII author repair defers a name
 when no nonblank ASCII approximation is available. Initials repair preserves
@@ -125,10 +126,15 @@ supplied blank search before planning. Audit ISBNs applies the selected search s
 before tag filtering and sampling. Audit ISBNs uses the EPUB container's
 declared package for extensionless content and falls back to the first OPF
 when there is no usable declaration. Quality Check reports failing checks in its
-report. EPUB search matches case-insensitively by default and searches HTML
+report. Its check and EPUB search refuse explicitly empty selectors. Cover size
+accepts less-than and greater-than comparisons. Exclusions take one action
+per call and require a known check key when specified.
+EPUB search matches case-insensitively by default and searches HTML
 and plaintext independently when both are selected.
 A damaged EPUB produces a per-book finding, failure, or skip according to the
-plugin's report contract. Extract ISBN compares valid ISBNs in canonical
+plugin's report contract. Quality Check reports damaged members as archive
+corruption and skips replaceable-cover checks on protected EPUBs.
+Extract ISBN compares valid ISBNs in canonical
 ISBN-13 form and upgrades an equivalent stored ISBN-10 only by explicit
 request through the write gate. Spot Check validates its report and review paths
 before opening them. The ledger must be a separate file outside the library

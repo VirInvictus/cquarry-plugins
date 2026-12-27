@@ -173,6 +173,18 @@ MOBI_CHECKS = {
     ),
 }
 
+EXCLUDABLE_CHECKS = (
+    EPUB_CHECKS.keys()
+    | METADATA_CHECKS.keys()
+    | MOBI_CHECKS.keys()
+    | {
+        "check_cover_no_cover",
+        "check_cover_size",
+        "check_cover_dimensions",
+        "check_cover_aspect",
+    }
+)
+
 
 def _exclusions_config(context):
     config = context.load_config()
@@ -226,14 +238,34 @@ def check(context, argv: list[str]) -> int:
     if args.page and args.format != "text":
         print("ERROR: --page requires text output", file=sys.stderr)
         return 2
+    cover_mode = args.cover_mode
+    if cover_mode is None:
+        if args.cover_size is not None:
+            cover_mode = "size"
+        elif args.cover_width or args.cover_height:
+            cover_mode = "dimensions"
+        elif args.cover_aspect is not None:
+            cover_mode = "aspect"
+        elif args.family == "covers":
+            cover_mode = "no-cover"
+    if (
+        args.family in ("all", "covers")
+        and cover_mode == "size"
+        and args.cover_op not in ("lt", "gt")
+    ):
+        print("ERROR: cover size accepts --cover-op lt or gt", file=sys.stderr)
+        return 2
     db = context.db
-    books_by_id = {b["id"]: b for b in db.get_all_books()}
     try:
-        targets = _scope(context, args, db, books_by_id=books_by_id)
+        selected = _scope(args, db)
     except (ValueError, ParseException) as exc:
         selector = "--search" if args.search is not None else "--ids"
         print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
+    books_by_id = {b["id"]: b for b in db.get_all_books()}
+    targets = (
+        set(books_by_id) if selected is None else selected.intersection(books_by_id)
+    )
     exclusions_by_check = _exclusions_map(context)
     results: dict[str, list[int]] = defaultdict(list)
     errors: list[str] = []
@@ -303,16 +335,6 @@ def check(context, argv: list[str]) -> int:
                 results[key] = flagged
 
     # -- covers family --
-    cover_mode = args.cover_mode
-    if cover_mode is None:
-        if args.cover_size is not None:
-            cover_mode = "size"
-        elif args.cover_width or args.cover_height:
-            cover_mode = "dimensions"
-        elif args.cover_aspect is not None:
-            cover_mode = "aspect"
-        elif args.family == "covers":
-            cover_mode = "no-cover"
     if args.family in ("all", "covers") and cover_mode is not None:
         cover_key = f"check_cover_{cover_mode.replace('-', '_')}"
         excluded = exclusions_by_check.get(cover_key, set())
@@ -441,14 +463,23 @@ def exclusions(context, argv: list[str]) -> int:
     """The per-check exclusion lists (the missing-data checks are NOT
     excludable, upstream's rule)."""
     parser = argparse.ArgumentParser(prog="quality_check exclude")
-    parser.add_argument("--list", action="store_true")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--list", action="store_true")
     parser.add_argument("--check", default=None)
-    parser.add_argument("--add", type=int, default=None)
-    parser.add_argument("--remove", type=int, default=None, metavar="BOOK_ID")
+    action.add_argument("--add", type=int, default=None)
+    action.add_argument("--remove", type=int, default=None, metavar="BOOK_ID")
     parser.add_argument("--format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
+    if args.check is not None and args.check not in EXCLUDABLE_CHECKS:
+        reason = (
+            "missing-data checks are not excludable"
+            if args.check.startswith("check_missing_")
+            else f"unknown check key {args.check!r}"
+        )
+        print(f"ERROR: {reason}", file=sys.stderr)
+        return 2
     config, by_check = _exclusions_config(context)
     if args.list or (args.add is None and args.remove is None):
         items = (
@@ -472,12 +503,6 @@ def exclusions(context, argv: list[str]) -> int:
         return 0
     if args.check is None:
         print("ERROR: --add/--remove need --check KEY", file=sys.stderr)
-        return 2
-    if args.check.startswith("check_missing_"):
-        print(
-            "ERROR: missing-data checks are not excludable (upstream's rule)",
-            file=sys.stderr,
-        )
         return 2
     entries = by_check.setdefault(args.check, [])
     if args.add is not None:

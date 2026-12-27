@@ -1,5 +1,16 @@
 # Patchnotes
 
+## v0.23.2 (2026-12-26): Correct Quality Check EPUB, cover, and selector results
+
+- Flag damaged EPUB members as archive corruption without repeated errors.
+  Skip replaceable-cover checks on protected EPUBs and check image and
+  navigation links using their actual targets (#105).
+- Reject empty selectors, unsupported cover-size comparisons, and invalid
+  exclusion requests. Skip unknown IDs and compute author sort the same way
+  for check and fix (#113).
+- Check MOBI header bounds before planning or applying an EXTH metadata
+  update (#113).
+
 ## v0.23.1 (2026-12-26): Prevent unsafe plugin writes and misleading export results
 
 - Plan each duplicate-format removal and book deletion once. Skip unreadable
