@@ -102,12 +102,13 @@ title match and compatible author evidence, and caches the result by full
 title and author. An interrupted lookup
 cancels identifier writes and retains responses when caching is enabled. Existing
 classification codes are preserved
-unless the operator requests a refresh. Compress PDF stages and verifies each
-replacement before handing it to the host. The host preserves the first
-original, synchronizes format and matching page-cache sizes, and refuses
-out-of-date plans. Compress PDF requires a catalogued PDF or an explicit new
-export destination outside the library in both preview and apply. The
-inspection report cannot replace a scoped PDF even when it was filtered by size.
+unless the operator requests a refresh. Compress PDF holds catalogued
+replacement pending independent preservation verification. Preview and apply
+of a derived reading copy require an explicit new destination outside the
+library, a successful Poppler preflight for encryption, forms, JavaScript,
+tagged structure, signatures, and attachments, and an unchanged page count.
+These checks establish eligibility for reading-copy export. The inspection
+report cannot replace a scoped PDF even when it was filtered by size.
 PDF and EPUB exports create new files when hard links are unavailable and
 refuse a destination that already exists. Library
 Codes and Compress PDF require CalibreQuarry 3.103.0 or newer. Library Codes
@@ -177,8 +178,11 @@ and an empty source format. Count Pages and Modify EPUB include the last
 nonblank line from each Calibre worker stream on failure.
 
 Modify EPUB uses the same subprocess boundary. The candidate must pass
-archive checks before the format plan can reach the guarded write path. A
-book failure cancels a catalogued batch. Replacing a jacket preserves its
+archive checks before the format plan can reach the guarded write path.
+The plugin refuses signed or rights-managed archives and ambiguous protection.
+Known font obfuscation must identify existing, declared font resources, and
+the candidate must retain their declarations and bytes. A book failure
+cancels a catalogued batch. Replacing a jacket preserves its
 spine position. New jackets go at the start or immediately after a declared
 first cover, with an option to append at the end. Preset output stays separate from the
 standalone EPUB paths, cover, and stylesheet. Standalone paths and options

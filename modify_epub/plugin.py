@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import posixpath
 import shutil
 import stat
 import subprocess
@@ -16,6 +17,7 @@ import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
+from urllib.parse import unquote, urlsplit
 
 OPERATIONS = (
     "remove_missing_files",
@@ -74,6 +76,19 @@ _FONT_OBFUSCATION = {
     "http://ns.adobe.com/pdf/enc#RC",
     "http://www.idpf.org/2008/embedding",
 }
+_FONT_MEDIA_TYPES = {
+    "application/font-sfnt",
+    "application/font-woff",
+    "application/vnd.ms-opentype",
+    "application/x-font-opentype",
+    "application/x-font-otf",
+    "application/x-font-truetype",
+    "application/x-font-ttf",
+    "font/otf",
+    "font/ttf",
+    "font/woff",
+    "font/woff2",
+}
 _EPUB_ERRORS = (
     OSError,
     ValueError,
@@ -85,9 +100,117 @@ _EPUB_ERRORS = (
 )
 
 
+def _resource_path(uri, base=""):
+    parts = urlsplit(uri)
+    location = unquote(parts.path)
+    if (
+        parts.scheme
+        or parts.netloc
+        or parts.query
+        or parts.fragment
+        or not location
+        or location.startswith("/")
+        or "\\" in location
+    ):
+        raise ValueError("unsupported EPUB protection resource URI")
+    return posixpath.normpath(posixpath.join(base, location))
+
+
+def _font_protection(archive, member, files):
+    try:
+        root = ET.fromstring(archive.read(member))
+    except ET.ParseError as exc:
+        raise ValueError("the EPUB encryption descriptor is malformed") from exc
+    methods = list(root.iterfind(".//{*}EncryptionMethod"))
+    if any(method.get("Algorithm") not in _FONT_OBFUSCATION for method in methods):
+        raise ValueError("the EPUB is DRM encrypted")
+    records = root.findall("./{*}EncryptedData")
+    if (
+        root.tag.rsplit("}", 1)[-1] != "encryption"
+        or len(records) != len(root)
+        or len(methods) != len(records)
+    ):
+        raise ValueError("the EPUB encryption descriptor is ambiguous")
+
+    if not records:
+        return {}
+
+    try:
+        container = ET.fromstring(archive.read("META-INF/container.xml"))
+        packages = container.findall("./{*}rootfiles/{*}rootfile")
+        if not packages:
+            raise ValueError("the EPUB protection profile has no package")
+        declarations = {}
+        for package in packages:
+            opf_path = _resource_path(package.get("full-path", ""))
+            opf = ET.fromstring(archive.read(opf_path))
+            identifier = opf.get("unique-identifier")
+            values = [
+                (node.text or "").strip()
+                for node in opf.findall(
+                    "./{*}metadata/{http://purl.org/dc/elements/1.1/}identifier"
+                )
+                if identifier and node.get("id") == identifier
+            ]
+            publication_id = values[0] if len(values) == 1 else ""
+            for item in opf.findall("./{*}manifest/{*}item"):
+                href = item.get("href", "")
+                if not href:
+                    continue
+                try:
+                    target = _resource_path(href, posixpath.dirname(opf_path))
+                except ValueError:
+                    continue
+                declarations.setdefault(target, set()).add(
+                    (opf_path, item.get("media-type"), publication_id)
+                )
+    except (KeyError, ET.ParseError) as exc:
+        raise ValueError(
+            "the EPUB protection profile has an unreadable package"
+        ) from exc
+
+    protection = {}
+    for record in records:
+        method = record.findall("./{*}EncryptionMethod")
+        cipher = record.findall("./{*}CipherData")
+        if len(record) != 2 or len(method) != 1 or len(cipher) != 1 or len(method[0]):
+            raise ValueError("the EPUB encryption descriptor is ambiguous")
+        refs = cipher[0].findall("./{*}CipherReference")
+        if len(cipher[0]) != 1 or len(refs) != 1 or len(refs[0]):
+            raise ValueError("the EPUB encryption descriptor is ambiguous")
+        target = _resource_path(refs[0].get("URI", ""))
+        bindings = declarations.get(target, set())
+        if (
+            target in protection
+            or not bindings
+            or any(
+                media not in _FONT_MEDIA_TYPES or not uid for _, media, uid in bindings
+            )
+            or PurePosixPath(target).suffix.lower()
+            not in {".ttf", ".otf", ".woff", ".woff2"}
+            or target not in files
+            or not files[target].file_size
+        ):
+            raise ValueError(
+                f"EPUB encryption does not name an embedded font: {target}"
+            )
+        with archive.open(files[target]) as stream:
+            prefix = stream.read(64)
+            if prefix.lstrip().startswith(b"<"):
+                raise ValueError(
+                    f"EPUB font declaration conflicts with its resource: {target}"
+                )
+            digest = hashlib.sha256(prefix)
+            while chunk := stream.read(1 << 16):
+                digest.update(chunk)
+        protection[target] = (method[0].get("Algorithm"), digest.hexdigest(), bindings)
+    return protection
+
+
 def _safe_zip(path):
     with zipfile.ZipFile(path) as archive:
-        names = set()
+        files = {}
+        encryption = []
         for entry in archive.infolist():
             name = PurePosixPath(entry.filename)
             if (
@@ -95,28 +218,27 @@ def _safe_zip(path):
                 or name.is_absolute()
                 or ".." in name.parts
                 or "\\" in entry.filename
-                or name in names
+                or str(name) in files
                 or entry.external_attr >> 28 == 10
             ):
                 raise ValueError(f"unsafe EPUB archive member: {entry.filename!r}")
             if entry.flag_bits & 1:
                 raise ValueError("EPUB archive contains encrypted members")
-            names.add(name)
+            files[str(name)] = entry
+            normalized = str(name).lower()
+            if normalized == "meta-inf/signatures.xml":
+                raise ValueError("signed EPUBs are held for review")
+            if normalized in {"meta-inf/rights.xml", "meta-inf/sinf.xml"}:
+                raise ValueError("the EPUB declares protected rights")
+            if normalized == "meta-inf/encryption.xml":
+                encryption.append(entry)
         if "META-INF/container.xml" not in archive.namelist():
             raise ValueError("the EPUB has no META-INF/container.xml")
-        for member in archive.namelist():
-            if member.lower() != "meta-inf/encryption.xml":
-                continue
-            try:
-                encryption = ET.fromstring(archive.read(member))
-            except ET.ParseError as exc:
-                raise ValueError("the EPUB encryption descriptor is malformed") from exc
-            if any(
-                el.tag.rsplit("}", 1)[-1] == "EncryptionMethod"
-                and el.get("Algorithm") not in _FONT_OBFUSCATION
-                for el in encryption.iter()
-            ):
-                raise ValueError("the EPUB is DRM encrypted")
+        if len(encryption) > 1:
+            raise ValueError("the EPUB has multiple encryption descriptors")
+        if encryption:
+            return _font_protection(archive, encryption[0], files)
+        return {}
 
 
 def _prepare(executable, temp, original, book, cover, options, conversion):
@@ -130,7 +252,7 @@ def _prepare(executable, temp, original, book, cover, options, conversion):
     with candidate.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
             raise ValueError("the EPUB changed while being staged")
-    _safe_zip(candidate)
+    protection = _safe_zip(candidate)
     cover_copy = None
     if cover:
         cover_copy = temp / "cover.jpg"
@@ -176,7 +298,8 @@ def _prepare(executable, temp, original, book, cover, options, conversion):
         raise ValueError("\n".join(details) or "Calibre returned no transform result")
     changed = json.loads(response.read_text(encoding="utf-8"))["changed"]
     if changed:
-        _safe_zip(candidate)
+        if _safe_zip(candidate) != protection:
+            raise ValueError("the transformation changed protected EPUB resources")
         with zipfile.ZipFile(candidate) as archive:
             if member := archive.testzip():
                 raise ValueError(

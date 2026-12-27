@@ -26,8 +26,10 @@ The original EPUB stays in place during preview. Apply keeps the first
 `ORIGINAL_EPUB` by default. Use `--no-save-original` to opt out.
 
 With `--format json`, apply status goes to stderr and stdout carries the
-report. DRM-encrypted books, missing required covers, and malformed archives
-produce per-book errors. A book error cancels the batch before apply.
+report. Signed or rights-managed EPUBs, ambiguous protection, missing required
+covers, and malformed archives produce per-book errors. A known font
+obfuscation declaration must reference an existing manifest-declared font.
+The candidate must preserve its declaration and bytes. A book error cancels the batch before apply.
 Margin values must be finite. The install probe checks the CLI in a scratch
 library and uses an empty selection, so it does not need Calibre.
 

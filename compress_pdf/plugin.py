@@ -3,9 +3,9 @@
 import argparse
 import contextlib
 import errno
-import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +35,70 @@ def fmt_size(n: int) -> str:
     if n >= 1 << 20:
         return f"{n / (1 << 20):.1f} MB"
     return f"{n / 1024:.1f} KB"
+
+
+def _probe_pdf(tool, path, *options):
+    if not (executable := shutil.which(tool)):
+        return None
+    try:
+        return subprocess.run(
+            [executable, *options, str(path)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+            timeout=PROBE_TIMEOUT,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except OSError, subprocess.SubprocessError:
+        return None
+
+
+def _reading_copy_preflight(path):
+    info = _probe_pdf("pdfinfo", path)
+    if info is None or info.returncode or info.stderr.strip():
+        return None, "pdfinfo could not establish the input PDF profile"
+    fields = {}
+    for line in info.stdout.splitlines():
+        name, separator, value = line.partition(":")
+        if separator:
+            fields[name] = value.strip()
+    for name, value in (
+        ("Encrypted", "no"),
+        ("Form", "none"),
+        ("JavaScript", "no"),
+        ("Tagged", "no"),
+    ):
+        if fields.get(name) != value:
+            return None, f"input PDF has an unsupported or unknown {name} profile"
+    pages = fields.get("Pages", "")
+    if not re.fullmatch(r"[1-9][0-9]*", pages):
+        return None, "pdfinfo could not establish the input page count"
+
+    signatures = _probe_pdf("pdfsig", path, "-nocert", "-no-ocsp")
+    if (
+        signatures is None
+        or signatures.returncode not in (0, 2)
+        or signatures.stderr.strip()
+        or not signatures.stdout.strip().endswith(" does not contain any signatures")
+    ):
+        return None, "the input PDF is signed or its signature status is unknown"
+
+    attachments = _probe_pdf("pdfdetach", path, "-list")
+    if (
+        attachments is None
+        or attachments.returncode
+        or attachments.stderr.strip()
+        or attachments.stdout.strip() != "0 embedded files"
+    ):
+        return None, "the input PDF has attachments or attachment status is unknown"
+    return int(pages), None
+
+
+def _hold(report, reason):
+    report.update(status="held", reason=reason)
+    print(f"Held: {reason}", file=sys.stderr)
+    return 1
 
 
 def _pdfinfo_fields(path: Path) -> list[tuple[str, str]]:
@@ -424,7 +488,7 @@ def compress(context, argv: list[str]) -> int:
     parser.add_argument("path", type=Path)
     parser.add_argument("--preset", choices=PRESETS, default="ebook")
     parser.add_argument(
-        "--out-dir", type=Path, help="export a compressed copy outside the library"
+        "--out-dir", type=Path, help="export a derived reading copy outside the library"
     )
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument(
@@ -471,7 +535,6 @@ def _compress(context, args, report, original, export) -> int:
     if not original.is_file() or original.suffix.lower() != ".pdf":
         print(f"ERROR: expected a readable PDF: {original}", file=sys.stderr)
         return 2
-    book_id = None
     if export is None:
         book_id = context.db.find_book_by_path(str(original))
         catalogued = (
@@ -483,22 +546,25 @@ def _compress(context, args, report, original, export) -> int:
         ):
             print("ERROR: use --out-dir for an uncatalogued PDF.", file=sys.stderr)
             return 2
+        return _hold(
+            report,
+            "catalogued replacement requires independent preservation verification; "
+            "use --out-dir for a derived reading copy",
+        )
 
     gs = shutil.which("gs")
     if not gs:
         print("ERROR: Ghostscript (gs) is required on PATH.", file=sys.stderr)
         return 2
 
-    original_size = original.stat().st_size
-    report["original_size"] = original_size
-    with original.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    original_pages = page_count(original)
-    if shutil.which("pdfinfo") and original_pages is None:
-        print("ERROR: pdfinfo could not verify the input PDF.", file=sys.stderr)
-        return 1
-
     with TemporaryDirectory(prefix="cquarry-compress-") as tmp:
+        staged = Path(tmp) / "source.pdf"
+        shutil.copyfile(original, staged)
+        original_size = staged.stat().st_size
+        report["original_size"] = original_size
+        original_pages, reason = _reading_copy_preflight(staged)
+        if reason:
+            return _hold(report, reason)
         updated = Path(tmp) / "compressed.pdf"
         result = subprocess.run(
             [
@@ -511,7 +577,7 @@ def _compress(context, args, report, original, export) -> int:
                 "-dQUIET",
                 "-dBATCH",
                 f"-sOutputFile={updated}",
-                str(original),
+                str(staged),
             ],
             check=False,
             stdout=subprocess.PIPE if args.quiet or args.format == "json" else None,
@@ -528,45 +594,28 @@ def _compress(context, args, report, original, export) -> int:
                 return 1
         size = updated.stat().st_size
         report["compressed_size"] = size
-        if original_pages is not None and page_count(updated) != original_pages:
-            print(
-                "ERROR: the converted PDF did not preserve the page count.",
-                file=sys.stderr,
-            )
-            return 1
+        if page_count(updated) != original_pages:
+            return _hold(report, "the candidate page count is missing or differs")
         if size >= original_size:
             report["status"] = "no_reduction"
             print("No size reduction. Original preserved.")
             return 1
 
+        report.update(
+            output=str(export),
+            kind="derived_reading_copy",
+            page_count=original_pages,
+        )
         if not args.quiet:
             print(f"{original.name}: {fmt_size(original_size)} → {fmt_size(size)}")
         if context.dry_run:
             report["status"] = "preview"
-            if export is not None:
-                report["output"] = str(export)
-            print("Dry run. Use host --apply to write the result.")
+            print("Dry run. Use host --apply to export the derived reading copy.")
             return 0
-        if export is not None:
-            _export_file(updated, export)
-            report.update(status="exported", output=str(export))
-            print(f"Exported to {export}")
-            return 0
-
-        action = context.plan.plan_replace_format(
-            book_id, "PDF", updated, expected_digest=digest, preserve_original=True
-        )
-        code = context.write.apply(
-            context.db_path,
-            [action],
-            backup_dir=context.backup_dir,
-            quiet=args.quiet,
-        )
-        if code == 0:
-            report.update(status="applied", book_id=book_id)
-            if args.quiet and args.format != "json":
-                print(f"Compressed {original.name}")
-        return code
+        _export_file(updated, export)
+        report["status"] = "exported"
+        print(f"Exported derived reading copy to {export}")
+        return 0
 
 
 def register(context):

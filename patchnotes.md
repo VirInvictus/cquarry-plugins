@@ -1,5 +1,13 @@
 # Patchnotes
 
+## v0.23.6 (2026-12-27): Hold unverified format transformations
+
+- Hold catalogued PDF replacement. Export a derived reading copy only
+  after a supported Poppler preflight and a matching page count (#131).
+- Refuse signed, rights-managed, and ambiguously protected EPUBs. Require
+  known font obfuscation to identify existing font resources, and keep
+  their declarations and bytes intact during a transform (#130).
+
 ## v0.23.5 (2026-12-26): Preserve Modify EPUB jacket placement and restore Library Codes installation
 
 - Port Modify EPUB 1.8.15 jacket placement. Replacements keep the original

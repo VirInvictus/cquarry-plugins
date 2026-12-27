@@ -209,11 +209,14 @@ and word-breaking semantics.
 
 ## modify_epub 1.8.15 (upstream `modify_epub/`)
 
-The worker refuses encrypted EPUBs and an unavailable cover for cover
-replacement. A per-book failure cancels the batch.
+The plugin holds signed, rights-managed, and ambiguously protected EPUBs.
+Verified font-only obfuscation is allowed when the transform preserves those
+resources. An unavailable cover for cover replacement also gives a per-book
+failure that cancels a catalogued batch.
 
 Shipped in v0.11.0. Run the pinned transform engine under Calibre on a scratch copy. Only a
-verified candidate reaches the host's guarded format replacement. The option
+candidate that passes archive and protection checks reaches the host's
+guarded format replacement. The option
 spelling follows `dialogs.py` and the order follows `modify.py`.
 
 | Upstream surface | CLI twin |

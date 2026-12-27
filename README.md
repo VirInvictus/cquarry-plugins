@@ -57,8 +57,9 @@ or newer, and Quality Check requires cquarry 2.13.0 or newer.
 
 - [`library_codes`](library_codes/) looks up Library of Congress and Dewey
   codes and can store them as book identifiers.
-- [`compress_pdf`](compress_pdf/) previews verified Ghostscript compression
-  and can replace a catalogued PDF or export an out-of-tree copy.
+- [`compress_pdf`](compress_pdf/) inspects PDFs and exports derived
+  reading copies outside the library. Catalogued replacement is held
+  pending independent preservation verification.
 
 Both tools require CalibreQuarry 3.103.0 or newer. Library Codes requires
 cquarry 1.33.0 or newer, and Compress PDF requires cquarry 2.1.5 or newer.

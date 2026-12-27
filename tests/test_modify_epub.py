@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, mock, skipUnless
 
 from tests._harness import PluginTestCase, load_plugin, verify
-from tests.test_extract_isbn import CONTAINER, _make_epub
+from tests.test_extract_isbn import CONTAINER, _make_epub, _opf
 
 
 class TestArchiveValidation(TestCase):
@@ -39,17 +39,58 @@ class TestArchiveValidation(TestCase):
                     with self.assertRaisesRegex(ValueError, message):
                         plugin._safe_zip(path)
 
-    def test_allows_font_obfuscation_metadata(self):
+    def test_only_allows_declared_font_resources(self):
         plugin = load_plugin("modify_epub")
+        algorithm = "http://www.idpf.org/2008/embedding"
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "font.epub"
-            _make_epub(path, ["<p>Fixture.</p>"])
-            with zipfile.ZipFile(path, "a") as archive:
-                archive.writestr(
-                    "META-INF/encryption.xml",
-                    '<encryption><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/></encryption>',
-                )
-            plugin._safe_zip(path)
+            for target in ("type.otf", "doc1.xhtml", "missing.otf"):
+                with self.subTest(target=target):
+                    with zipfile.ZipFile(path, "w") as archive:
+                        archive.writestr("META-INF/container.xml", CONTAINER)
+                        archive.writestr(
+                            "content.opf",
+                            _opf(1)
+                            .replace(
+                                "<metadata/>",
+                                '<metadata><dc:identifier xmlns:dc="http://purl.org/dc/elements/1.1/" id="id">urn:fixture:edition</dc:identifier></metadata>',
+                            )
+                            .replace(
+                                "</manifest>",
+                                '<item id="font" href="type.otf" media-type="font/otf"/></manifest>',
+                            ),
+                        )
+                        archive.writestr("type.otf", b"Synthetic font resource.")
+                        archive.writestr("doc1.xhtml", "<p>Fixture.</p>")
+                        archive.writestr(
+                            "META-INF/encryption.xml",
+                            f'<encryption><EncryptedData><EncryptionMethod Algorithm="{algorithm}"/>'
+                            f'<CipherData><CipherReference URI="{target}"/></CipherData>'
+                            "</EncryptedData></encryption>",
+                        )
+                    if target == "type.otf":
+                        self.assertEqual(set(plugin._safe_zip(path)), {target})
+                    else:
+                        with self.assertRaisesRegex(
+                            ValueError, "does not name an embedded font"
+                        ):
+                            plugin._safe_zip(path)
+
+    def test_refuses_signed_or_rights_managed_archives(self):
+        plugin = load_plugin("modify_epub")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "protected.epub"
+            for member, message in (
+                ("META-INF/Signatures.xml", "signed EPUB"),
+                ("META-INF/rights.xml", "protected rights"),
+                ("META-INF/encryption.xml", "encryption descriptor is malformed"),
+            ):
+                with self.subTest(member=member):
+                    _make_epub(path, ["<p>Fixture.</p>"])
+                    with zipfile.ZipFile(path, "a") as archive:
+                        archive.writestr(member, "<")
+                    with self.assertRaisesRegex(ValueError, message):
+                        plugin._safe_zip(path)
 
 
 class TestModifyEPUB(PluginTestCase):

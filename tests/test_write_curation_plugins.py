@@ -670,8 +670,9 @@ class TestCompressPDF(PluginTestCase):
             json.loads(out)["files"][0]["path"], str(folder / "example.PDF")
         )
 
-    def test_preview_then_apply_preserves_the_original_and_syncs_size(self):
+    def test_catalogued_replacement_is_held_and_export_preserves_original(self):
         from pathlib import Path
+        from subprocess import CompletedProcess
 
         from cquarry.write import WritableCalibreDB
 
@@ -684,58 +685,130 @@ class TestCompressPDF(PluginTestCase):
             pdf = context.format_paths(book_id)["PDF"]
 
         replacement = new_pdf
+        input_profile = (
+            "Pages: 1\nEncrypted: no\nForm: none\nJavaScript: no\nTagged: no\n"
+        )
+        signed = False
+        output_pages = 1
 
-        def run_ghostscript(argv, **kwargs):
-            from subprocess import CompletedProcess
-
-            if argv[0].endswith("pdfinfo"):
-                return CompletedProcess(argv, 0, stdout="Pages: 1\n")
-            self.assertTrue(argv[0].endswith("gs"))
+        def run_worker(argv, **kwargs):
+            tool = Path(argv[0]).name
+            if tool == "pdfinfo":
+                stdout = (
+                    input_profile
+                    if Path(argv[-1]).name == "source.pdf"
+                    else f"Pages: {output_pages}\n"
+                )
+                return CompletedProcess(argv, 0, stdout=stdout, stderr="")
+            if tool == "pdfsig":
+                text = (
+                    "Signature #1:"
+                    if signed
+                    else "File 'a' does not contain any signatures"
+                )
+                return CompletedProcess(
+                    argv, 0 if signed else 2, stdout=text, stderr=""
+                )
+            if tool == "pdfdetach":
+                return CompletedProcess(argv, 0, stdout="0 embedded files\n", stderr="")
+            self.assertEqual(tool, "gs")
             destination = next(
-                arg[13:] for arg in argv if arg.startswith("-sOutputFile=")
+                arg.removeprefix("-sOutputFile=")
+                for arg in argv
+                if arg.startswith("-sOutputFile=")
             )
             Path(destination).write_bytes(replacement)
             return CompletedProcess(argv, 0)
 
+        export_dir = self.tmp / "exports"
+        export_args = [
+            "compress",
+            str(pdf),
+            "--out-dir",
+            str(export_dir),
+            "--format",
+            "json",
+        ]
+        exported = export_dir / pdf.name
         with (
             mock.patch("shutil.which", side_effect=lambda name: "/mock/" + name),
-            mock.patch("subprocess.run", side_effect=run_ghostscript),
+            mock.patch("subprocess.run", side_effect=run_worker) as worker,
         ):
-            rc, _, err = self.run_verb(["compress", str(pdf)])
-            self.assertEqual(rc, 0, err)
-            self.assertEqual(pdf.read_bytes(), source.read_bytes())
-            with self.make_context() as context:
-                self.assertEqual(set(context.format_paths(book_id)), {"PDF"})
-            export_dir = self.tmp / "exports"
-            export_args = ["compress", str(pdf), "--out-dir", str(export_dir)]
-            exported = export_dir / pdf.name
+            for apply in (False, True):
+                rc, out, err = self.run_verb(
+                    ["compress", str(pdf), "--format", "json"], apply=apply
+                )
+                self.assertEqual(rc, 1, out + err)
+                self.assertEqual(json.loads(out)["status"], "held")
+            worker.assert_not_called()
+
+            signed = True
+            rc, out, err = self.run_verb(export_args, apply=True)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("signed", json.loads(out)["reason"])
+            self.assertFalse(
+                any(call.args[0][0].endswith("/gs") for call in worker.call_args_list)
+            )
+            signed = False
+
+            output_pages = 2
+            rc, out, err = self.run_verb(export_args, apply=True)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("page count", json.loads(out)["reason"])
+            output_pages = 1
+
             replacement = pdf.read_bytes()
             rc, out, err = self.run_verb(export_args, apply=True)
             self.assertEqual(rc, 1, out + err)
-            self.assertIn("No size reduction", out)
+            self.assertEqual(json.loads(out)["status"], "no_reduction")
             self.assertFalse(exported.exists())
+
             replacement = new_pdf
+            rc, out, err = self.run_verb(export_args)
+            self.assertEqual(rc, 0, out + err)
+            self.assertEqual(json.loads(out)["status"], "preview")
+            self.assertFalse(exported.exists())
             with mock.patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "link")):
-                rc, out, err = self.run_verb(
-                    [*export_args, "--format", "json"], apply=True
-                )
+                rc, out, err = self.run_verb(export_args, apply=True)
                 refused, _, refusal = self.run_verb(export_args, apply=True)
             self.assertEqual(refused, 2, refusal)
             self.assertEqual(rc, 0, out + err)
-            self.assertEqual(json.loads(out)["status"], "exported")
-            self.assertEqual(json.loads(out)["output"], str(exported))
+            report = json.loads(out)
+            self.assertEqual(report["status"], "exported")
+            self.assertEqual(report["output"], str(exported))
+            self.assertEqual(report["kind"], "derived_reading_copy")
             self.assertEqual(exported.read_bytes(), new_pdf)
-            self.assertEqual(pdf.read_bytes(), source.read_bytes())
-
-            with mock.patch("os.link", side_effect=OSError(errno.EOPNOTSUPP, "link")):
-                rc, _, err = self.run_verb(["compress", str(pdf)], apply=True)
-            self.assertEqual(rc, 0, err)
-        self.assertEqual(pdf.read_bytes(), new_pdf)
+        self.assertEqual(pdf.read_bytes(), source.read_bytes())
         with self.make_context() as context:
-            self.assertEqual(
-                context.format_paths(book_id)["ORIGINAL_PDF"].read_bytes(),
-                source.read_bytes(),
-            )
-            self.assertEqual(
-                context.db.get_formats(book_id)["PDF"]["size_bytes"], len(new_pdf)
-            )
+            self.assertEqual(set(context.format_paths(book_id)), {"PDF"})
+
+    def test_missing_or_protected_pdf_profile_holds_export(self):
+        from subprocess import CompletedProcess
+
+        source = self.tmp / "source.pdf"
+        source.write_bytes(b"%PDF-1.4\n")
+        output = self.tmp / "out"
+        args = ["compress", str(source), "--out-dir", str(output), "--format", "json"]
+        for fields, reason in (
+            (None, "pdfinfo"),
+            ("Pages: 1\nEncrypted: yes\n", "Encrypted"),
+            ("Pages: 1\nEncrypted: no\nForm: AcroForm\n", "Form"),
+        ):
+            with (
+                self.subTest(fields=fields),
+                mock.patch(
+                    "shutil.which",
+                    side_effect=lambda name: (
+                        "/mock/" + name if name == "gs" or fields else None
+                    ),
+                ),
+                mock.patch(
+                    "subprocess.run",
+                    return_value=CompletedProcess([], 0, stdout=fields, stderr=""),
+                ) as probe,
+            ):
+                rc, out, err = self.run_verb(args, apply=True)
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn(reason, json.loads(out)["reason"])
+                self.assertEqual(probe.call_count, int(fields is not None))
+                self.assertFalse(output.exists())
