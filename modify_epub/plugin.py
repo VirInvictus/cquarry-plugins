@@ -790,8 +790,7 @@ def modify(context, argv):
     actions = []
     results = []
     needs_cover = any(
-        options[name]
-        for name in ("update_metadata", "add_replace_jacket", "insert_replace_cover")
+        options[name] for name in ("update_metadata", "insert_replace_cover")
     )
     needs_custom = options["update_metadata"] or options["add_replace_jacket"]
     with TemporaryDirectory(prefix="cquarry-modify-epub-") as tmp:

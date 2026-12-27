@@ -1,7 +1,9 @@
 """Count Pages calculations executed by calibre-debug in a scratch process."""
 
+import hashlib
 import json
 import sys
+import zipfile
 from pathlib import Path
 from types import ModuleType
 
@@ -16,16 +18,55 @@ def main():
     from calibre_plugins.count_pages import statistics
 
     request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    results = []
-    for job in request["jobs"]:
-        try:
-            results.append({"metrics": measure(statistics, request, job)})
-        except Exception as exc:
-            results.append({"error": str(exc) or type(exc).__name__})
+    results = measure_batch(statistics, request)
     Path(sys.argv[2]).write_text(json.dumps(results), encoding="utf-8")
 
 
-def measure(statistics, request, job):
+_READABILITY = frozenset(("ease", "grade", "fog"))
+
+
+def _readability_analyzer(statistics, path):
+    model = Path(path)
+    if model.suffix.lower() == ".zip":
+        with (
+            zipfile.ZipFile(model) as archive,
+            archive.open("nltk_lite/english.pickle") as stream,
+        ):
+            payload = stream.read(500_000)
+    else:
+        with model.open("rb") as stream:
+            payload = stream.read(500_000)
+    # Only the exact published upstream model may reach the pickle loader.
+    expected = "155daf6d1f5442bafdaf95b55476bfa92ec3fed72f244350c1a2437412003e84"
+    if hashlib.sha256(payload).hexdigest() != expected:
+        raise ValueError("expected the pinned Count Pages 1.15.3 English model")
+    return statistics.TextAnalyzer(payload)
+
+
+def measure_batch(statistics, request):
+    results = []
+    analyzer = None
+    model_error = None
+    for job in request["jobs"]:
+        try:
+            if job["format"] not in ("CBR", "CBZ") and _READABILITY.intersection(
+                job["metrics"]
+            ):
+                if analyzer is None and model_error is None:
+                    try:
+                        analyzer = _readability_analyzer(statistics, request["model"])
+                    except Exception as exc:
+                        model_error = str(exc) or type(exc).__name__
+                if model_error is not None:
+                    results.append({"error": model_error})
+                    continue
+            results.append({"metrics": measure(statistics, request, job, analyzer)})
+        except Exception as exc:
+            results.append({"error": str(exc) or type(exc).__name__})
+    return results
+
+
+def measure(statistics, request, job, analyzer):
     path = job["path"]
     fmt = job["format"]
     metrics = job["metrics"]
@@ -48,29 +89,9 @@ def measure(statistics, request, job):
                 iterator, result["words"] = statistics.get_word_count(
                     iterator, path, request["icu"]
                 )
-            if set(metrics) & {"ease", "grade", "fog"}:
-                import hashlib
-                import zipfile
-
-                model = Path(request["model"])
-                if model.suffix.lower() == ".zip":
-                    with zipfile.ZipFile(model) as archive:
-                        with archive.open("nltk_lite/english.pickle") as stream:
-                            payload = stream.read(500_000)
-                else:
-                    with model.open("rb") as stream:
-                        payload = stream.read(500_000)
-                # Only the exact published upstream model may reach the
-                # legacy tokenizer's pickle loader. Never unpickle user data.
-                expected = (
-                    "155daf6d1f5442bafdaf95b55476bfa92ec3fed72f244350c1a2437412003e84"
-                )
-                if hashlib.sha256(payload).hexdigest() != expected:
-                    raise ValueError(
-                        "expected the pinned Count Pages 1.15.3 English model"
-                    )
+            if _READABILITY.intersection(metrics):
                 iterator, analysis = statistics.get_text_analysis(
-                    iterator, path, payload
+                    iterator, path, analyzer
                 )
                 if "ease" in metrics:
                     result["ease"] = statistics.get_flesch_reading_ease(

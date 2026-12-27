@@ -1,5 +1,14 @@
 # Patchnotes
 
+## v0.23.8 (2026-12-27): Reduce repeat scan work and cover plugin edge cases
+
+- Index nearby content fingerprints before exact distance checks. Load and
+  verify the readability model once per worker batch. Bulk-read EPUB and
+  duplicate-format paths, hash only size collisions, avoid cover reads for
+  jacket-only work, and skip unchanged series writes (#114).
+- Add offline fixtures for Count Pages, Modify EPUB, Quality Check, Spot
+  Check, Content Duplicates, Comments Census, and Library Codes (#115).
+
 ## v0.23.7 (2026-12-27): Correct duplicate matching and exemptions
 
 - Rehash malformed binary cache entries, skip cross-library matches

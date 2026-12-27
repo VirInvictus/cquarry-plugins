@@ -6,11 +6,11 @@ import argparse
 import contextlib
 import io
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
-from .algorithms import _book_entry, _books_by_id, _formats_of, _sha_of
+from .algorithms import _book_entry, _books_by_id, _sha_of
 from .cli import _emit_json, _parse_args, _parse_ids
 
 
@@ -372,17 +372,25 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
         selector = "--search" if args.search is not None else "--ids"
         print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
-    entries: list[tuple[int, str, Path, float]] = []
+    entries: list[tuple[int, str, Path, float, int]] = []
+    formats = context.db.get_formats_bulk(ids)
     for book_id in ids:
-        for fmt, path in _formats_of(context, book_id).items():
+        for fmt, detail in formats.get(book_id, {}).items():
             if args.format and fmt.upper() != args.format.upper():
                 continue
+            if not detail.get("path"):
+                continue
+            path = Path(detail["path"])
             try:
-                entries.append((book_id, fmt, path, path.stat().st_mtime))
+                stat = path.stat()
             except OSError:
                 continue
+            entries.append((book_id, fmt, path, stat.st_mtime, stat.st_size))
+    counts = Counter(entry[-1] for entry in entries)
     by_sha: dict = defaultdict(list)
-    for book_id, fmt, path, mtime in entries:
+    for book_id, fmt, path, mtime, size in entries:
+        if counts[size] < 2:
+            continue
         try:
             digest = _sha_of(path)
         except OSError:

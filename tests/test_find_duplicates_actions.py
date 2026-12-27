@@ -364,6 +364,34 @@ class TestActions(PluginTestCase):
         conn.close()
         self.assertEqual(remaining, [3])  # book 4's duplicate format removed
 
+    def test_remove_duplicate_formats_only_hashes_size_collisions(self):
+        _seed_library(
+            self.scratch, [("First", ["Author"], None), ("Second", ["Author"], None)]
+        )
+        with self._context(False) as ctx:
+            first, second = sorted(ctx.db.all_ids())
+        one = _install_format(self.scratch, first, "EPUB", b"identical")
+        two = _install_format(self.scratch, second, "EPUB", b"identical")
+        _install_format(self.scratch, second, "TXT", b"other length")
+        with (
+            mock.patch.object(
+                plugin.actions, "_sha_of", wraps=plugin.actions._sha_of
+            ) as digest,
+            mock.patch(
+                "cquarry_cli.plugins.gates.PluginContext.format_paths",
+                side_effect=AssertionError("per-book format read"),
+            ),
+            self._context(False) as context,
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            code = plugin.actions.remove_duplicate_formats(
+                context,
+                ["--ids", f"{first},{second}", "--output-format", "json"],
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual({call.args[0] for call in digest.call_args_list}, {one, two})
+        self.assertEqual(len(json.loads(stdout.getvalue())["removals"]), 1)
+
     def test_write_plans_use_each_selected_book_once(self) -> None:
         _seed_library(self.scratch, [("One Copy", ["Author"], None)])
         with self._context(False) as context:

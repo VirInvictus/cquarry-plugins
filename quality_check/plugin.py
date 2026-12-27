@@ -368,9 +368,10 @@ def check(context, argv: list[str]) -> int:
             results[cover_key] = flagged
 
     # -- mobi family (read each MOBI header at most once per book) --
+    if args.family in ("all", "mobi", "epub"):
+        formats_bulk = db.get_formats_bulk(sorted_targets)
     if args.family in ("all", "mobi"):
         mobi_upper = {f.upper() for f in MOBI_FORMATS}
-        formats_bulk = db.get_formats_bulk(sorted_targets)
         exth_cache: dict[int, dict[str, dict[int, bytes]]] = {}
         for book_id in sorted_targets:
             book = books_by_id.get(book_id)
@@ -404,8 +405,7 @@ def check(context, argv: list[str]) -> int:
                 f.upper() for f in (book_row.get("formats") or ())
             }:
                 continue
-            formats = context.format_paths(book_id)
-            epub = next((p for f, p in formats.items() if f.upper() == "EPUB"), None)
+            epub = formats_bulk.get(book_id, {}).get("EPUB", {}).get("path")
             if epub is None or not Path(epub).exists():
                 continue
             try:

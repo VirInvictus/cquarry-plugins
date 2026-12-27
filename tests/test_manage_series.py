@@ -109,6 +109,30 @@ class TestManageSeries(PluginTestCase):
             self.assertEqual(books["Scratch One"]["series_index"], 3)
             self.assertEqual(books["Scratch Two"]["series_index"], 4)
 
+    def test_noop_renumber_leaves_the_library_and_backups_untouched(self):
+        with db_connect(self.scratch) as conn:
+            conn.execute("INSERT INTO series (id, name) VALUES (17, 'Cycle')")
+            conn.execute("INSERT INTO books_series_link (book, series) VALUES (1, 17)")
+            conn.execute("UPDATE books SET series_index=2 WHERE id=1")
+        original = self.scratch.read_bytes()
+        rc, out, err = self.run_verb(
+            [
+                "renumber",
+                "--ids",
+                "1",
+                "--series",
+                "Cycle",
+                "--start",
+                "2",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.scratch.read_bytes(), original)
+        self.assertFalse(list(self.backup_dir.rglob("*.db")))
+
     def test_search_orders_only_selected_books(self):
         rc, out, err = self.run_verb(
             [

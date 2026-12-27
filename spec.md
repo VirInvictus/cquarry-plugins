@@ -170,7 +170,8 @@ already-normalized sidecar is a no-op.
 
 Count Pages keeps its handler stdlib-only and calls the installed Calibre
 CLI for the upstream calculation algorithms. One worker handles the local
-measurements for a selection and returns a result or error for each input. Plugins acquire library metadata through the
+measurements for a selection, loads and verifies the readability model at
+most once, and returns a result or error for each input. Plugins acquire library metadata through the
 host and route all catalog changes through its normal write gates. Count
 Pages validates editable integer or float metric columns before measuring.
 Unavailable requested metrics are row errors. A row error cancels all
@@ -199,7 +200,8 @@ only for changed files, preserves the source files, and continues after
 individual failures, returning exit 1 if any occur.
 
 Manage Series applies explicit ordered rows through the series, custom
-series, and empty-book actions. Conflicting indices require an explicit
+series, and empty-book actions. Unchanged series and indices need no write.
+Conflicting indices require an explicit
 override before apply. Manage Series 0.1.1 preserves the first existing index
 when no start or indent override applies. Outdents advance to the next
 coarser boundary, and the Calibre title worker writes its sort order to a

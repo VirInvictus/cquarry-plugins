@@ -25,6 +25,31 @@ SRU_RESPONSE = b"""<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
 class TestLibraryCodes(PluginTestCase):
     PLUGIN_NAME = "library_codes"
 
+    def test_refresh_bypasses_local_cache_and_validates_code_shapes(self):
+        plugin = load_plugin("library_codes")
+        self.assertTrue(plugin.valid_lcc("PR6023.A93"))
+        self.assertTrue(plugin.valid_ddc("823.912"))
+        for code in ("MLCM 2024/1", "MLCS 2024/1", "ACQUISITION IN PROCESS", ""):
+            self.assertFalse(plugin.valid_lcc(code))
+        for code in ("[Fic]", "fiction", ""):
+            self.assertFalse(plugin.valid_ddc(code))
+        cache = self.tmp / "response-cache.json"
+        args = ["scan", "--id", "1", "--cache", str(cache), "--format", "json"]
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=lambda *a, **kw: io.BytesIO(SRU_RESPONSE),
+            ) as request,
+        ):
+            for i, options in enumerate(([], [], ["--refresh"])):
+                rc, out, err = self.run_verb(
+                    [*args, *options], capabilities=("read", "write", "network")
+                )
+                self.assertEqual(rc, 0, out + err)
+                self.assertEqual(request.call_count, (1, 1, 2)[i])
+                self.assertEqual(json.loads(out)["writes"][0]["value"], "PR6023.A93")
+
     def test_host_approval_probe_with_empty_selection(self):
         with offline_network():
             report, _, _ = verify(self.plugin_dir(), scratch_root=self.tmp / "verify")

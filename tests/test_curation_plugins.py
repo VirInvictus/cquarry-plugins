@@ -293,6 +293,88 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual(report["scanned"], 2)
         self.assertEqual(report["clusters"][0]["class"], "near_duplicate")
 
+    def test_banded_simhash_candidates_match_brute_force(self):
+        import random
+
+        plugin = load_plugin("content_duplicates")
+        randomizer = random.Random(526)
+        values = [0, 0, (1 << 64) - 1]
+        for _ in range(20):
+            fingerprint = randomizer.getrandbits(64)
+            values.append(fingerprint)
+            for distance in (1, 3, 6, 15, 16):
+                flips = sum(1 << bit for bit in randomizer.sample(range(64), distance))
+                values.append(fingerprint ^ flips)
+        fingerprints = dict(enumerate(values))
+        for threshold in (*range(17), 64):
+            with self.subTest(threshold=threshold):
+                expected = {
+                    (i, j)
+                    for i, a in enumerate(values)
+                    for j, b in enumerate(values)
+                    if i < j and (a ^ b).bit_count() <= threshold
+                }
+                self.assertEqual(
+                    plugin.hamming_candidates(fingerprints, threshold), expected
+                )
+
+    def test_content_omnibus_overlap_and_short_book(self):
+        component = " ".join(f"component{i}" for i in range(900))
+        bonus = " ".join(f"bonus{i}" for i in range(900))
+        self.put_format(1, "txt", lambda path: path.write_text(component))
+        self.put_format(2, "txt", lambda path: path.write_text(bonus + " " + component))
+        code, out, err = self.run_scan(
+            "content_duplicates", "--threshold", "0", "--format", "json"
+        )
+        self.assertEqual(code, 1, err)
+        group = json.loads(out)["clusters"][0]
+        self.assertEqual(
+            (group["class"], group["containment"]), ("omnibus_overlap", 1.0)
+        )
+        plugin = load_plugin("content_duplicates")
+        self.assertIsNone(plugin.simhash("very short extract")[0])
+
+    def test_comment_census_defect_types_and_exact_duplicates(self):
+        plugin = load_plugin("comments_census")
+        defects = {
+            row["kind"]
+            for row in plugin.sweep_text("<p>foo</p> <div>word\u00adhere\u200b</div>")
+        }
+        self.assertTrue(
+            {"body_shape", "soft_hyphen", "zero_width", "tag_debris"} <= defects
+        )
+        self.assertEqual(
+            plugin.find_duplicates({1: "abc", 2: "abc", 3: "ABC"}), [[1, 2]]
+        )
+
+    def test_spot_check_distinguishes_missing_and_suspect_evidence(self):
+        from subprocess import CompletedProcess, TimeoutExpired
+
+        plugin = load_plugin("spot_check")
+        self.assertIn("TITLE_WHITESPACE", plugin.lint_title(" padded "))
+        self.assertEqual(plugin.lint_authors([]), ["AUTHOR_MISSING"])
+        self.assertEqual(plugin.lint_comment("<p></p>"), ["COMMENT_MISSING"])
+        pdf = self.tmp / "page.pdf"
+        self.assertEqual(plugin.check_pdf(pdf), ["PDF_UNREADABLE:FileNotFoundError"])
+        pdf.write_bytes(b"damaged")
+        with (
+            mock.patch("shutil.which", return_value="/mock/exiftool"),
+            mock.patch("subprocess.run", side_effect=TimeoutExpired("exiftool", 1)),
+        ):
+            self.assertEqual(
+                plugin.check_pdf(pdf),
+                ["PDF_BAD_HEADER", "PDF_NO_EOF", "PDF_TOOL_TIMEOUT"],
+            )
+        with (
+            mock.patch("shutil.which", return_value="/mock/djvused"),
+            mock.patch(
+                "subprocess.run", return_value=CompletedProcess([], 0, stdout="1")
+            ),
+        ):
+            self.assertEqual(
+                plugin.check_djvu(self.tmp / "page.djvu"), ["DJVU_SUSPECT_PAGES:1"]
+            )
+
     def test_audit_isbn_reads_an_epub_body(self):
         def build(path):
             with zipfile.ZipFile(path, "w") as book:

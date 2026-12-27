@@ -216,6 +216,166 @@ class TestCountPages(PluginTestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(output)["metrics"]["pages"]["count"], 0)
 
+    def test_format_priority_and_overwrite_controls(self):
+        from cquarry.write import WritableCalibreDB
+
+        plugin = load_plugin("count_pages")
+        epub, pdf = self.tmp / "a.epub", self.tmp / "a.pdf"
+        epub.write_bytes(b"ebook")
+        pdf.write_bytes(b"%PDF-1.4")
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            writer.create_custom_column("pages", "Pages", "int")
+            book = writer.add_book("Example", ["Writer"], formats=[epub, pdf])
+            writer.set_custom_column(book, "pages", 19)
+        base = [
+            "--id",
+            str(book),
+            "--column",
+            "pages=pages",
+            "--format",
+            "json",
+        ]
+        for flags, fmt, count in (
+            (["--input-order", "PDF,EPUB", "--no-overwrite"], "PDF", 0),
+            (["--input-order", "PDF,EPUB", "--preferred-format", "EPUB"], "EPUB", 0),
+            (["--update-if-unchanged"], "EPUB", 1),
+        ):
+            with (
+                self.subTest(flags=flags),
+                self.make_context() as context,
+                mock.patch.object(
+                    plugin,
+                    "_local_statistics",
+                    return_value=[{"metrics": {"pages": 19}}],
+                ) as worker,
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+            ):
+                self.assertEqual(plugin.estimate(context, [*base, *flags]), 0)
+                self.assertEqual(worker.call_args.args[0][0]["format"], fmt)
+                self.assertEqual(
+                    json.loads(stdout.getvalue())["planned_actions"], count
+                )
+
+    def test_native_page_no_overwrite_and_refresh(self):
+        from cquarry.write import WritableCalibreDB
+
+        plugin = load_plugin("count_pages")
+        with db_connect(self.scratch) as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS books_pages_link "
+                "(book INTEGER PRIMARY KEY, pages INTEGER, algorithm INTEGER, "
+                " format TEXT, format_size INTEGER, timestamp TEXT, needs_scan INTEGER)"
+            )
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            writer.set_pages(1, 42, algorithm=-1, format="", format_size=0)
+        for flags, expected in (
+            ([], 0),
+            (["--no-overwrite"], 0),
+            (["--update-if-unchanged"], 1),
+        ):
+            with (
+                self.subTest(flags=flags),
+                self.make_context(capabilities=("read", "write", "network")) as context,
+                offline_network(),
+                mock.patch.object(
+                    plugin, "_download_pages", return_value=(42, "goodreads", [])
+                ),
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+            ):
+                self.assertEqual(
+                    plugin.download(
+                        context,
+                        ["--id", "1", "--native-pages", "--format", "json", *flags],
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    json.loads(stdout.getvalue())["planned_actions"], expected
+                )
+
+    def test_offline_provider_shapes_and_fallback(self):
+        plugin = load_plugin("count_pages")
+        cases = (
+            (
+                "lubimyczytac.pl",
+                "lubimyczytac",
+                "12",
+                "ksiazka/12/ksiazka",
+                b'<span class="book-pages">92',
+            ),
+            ("skoob", "skoob", "45", "livro/45", b"ginas: 92"),
+            (
+                "databazeknih.cz",
+                "databazeknih",
+                "book-name-56",
+                "book-detail-more-info/56",
+                b'<span itemprop="numberOfPages">92',
+            ),
+            ("cbdb.cz", "cbdb", "78", "kniha-78", b'<span itemprop="numberOfPages">92'),
+        )
+        with offline_network():
+            for provider, key, identity, suffix, body in cases:
+                with self.subTest(provider=provider):
+                    context = mock.Mock()
+                    context.network.fetch_bytes.side_effect = [
+                        TimeoutError("sample timeout"),
+                        b"ginas: 0",
+                        body,
+                    ]
+                    book = {
+                        "identifiers": {"goodreads": "9", "skoob": "2", key: identity}
+                    }
+                    self.assertEqual(
+                        plugin._download_pages(
+                            context, book, ["goodreads", "skoob", provider]
+                        ),
+                        (92, provider, ["goodreads: sample timeout"]),
+                    )
+                    self.assertTrue(
+                        context.network.fetch_bytes.call_args.args[0].endswith(suffix)
+                    )
+
+    def test_readability_model_rejected_before_deserialization_and_loaded_once(self):
+        from count_pages import calibre_worker
+
+        model = self.tmp / "model.pickle"
+        model.write_bytes(b"invalid model data")
+        statistics = mock.Mock()
+        statistics.get_pdf_page_count.return_value = 12
+        jobs = [
+            {"path": "test.epub", "format": "EPUB", "metrics": ["ease"]},
+            {"path": "other.epub", "format": "EPUB", "metrics": ["grade"]},
+            {"path": "untouched.pdf", "format": "PDF", "metrics": ["pages"]},
+        ]
+        request = {"model": str(model), "jobs": jobs}
+        with mock.patch.object(
+            calibre_worker,
+            "_readability_analyzer",
+            wraps=calibre_worker._readability_analyzer,
+        ) as loader:
+            outcomes = calibre_worker.measure_batch(statistics, request)
+        loader.assert_called_once()
+        statistics.TextAnalyzer.assert_not_called()
+        self.assertIn("pinned", outcomes[0]["error"])
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(outcomes[2], {"metrics": {"pages": 12}})
+        statistics.get_text_analysis.side_effect = lambda *args: (mock.MagicMock(), {})
+        statistics.get_flesch_reading_ease.return_value = 44
+        statistics.get_flesch_kincaid_grade_level.return_value = 8
+        analyzer = object()
+        with mock.patch.object(
+            calibre_worker, "_readability_analyzer", return_value=analyzer
+        ) as loader:
+            outcomes = calibre_worker.measure_batch(statistics, request)
+        loader.assert_called_once()
+        self.assertEqual(
+            outcomes[:2], [{"metrics": {"ease": 44}}, {"metrics": {"grade": 8}}]
+        )
+        self.assertEqual(
+            [call.args[-1] for call in statistics.get_text_analysis.call_args_list],
+            [analyzer, analyzer],
+        )
+
     def test_zero_readability_is_written(self):
         from cquarry.write import WritableCalibreDB
 

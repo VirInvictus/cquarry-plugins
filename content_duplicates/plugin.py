@@ -55,6 +55,7 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from collections import defaultdict
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -105,6 +106,42 @@ def hamming(a: int, b: int) -> int:
 
 _SKETCH_K = 32
 _SKETCH_MIN_SHARED = 2
+
+
+def hamming_candidates(fingerprints, threshold):
+    ids = sorted(fingerprints)
+    if threshold > 15:
+        return {
+            (first, second)
+            for i, first in enumerate(ids)
+            for second in ids[i + 1 :]
+            if hamming(fingerprints[first], fingerprints[second]) <= threshold
+        }
+
+    # Two fingerprints within the threshold share at least one of these bands.
+    # Check exact distance once for each pair that the bands nominate.
+    width, extra = divmod(64, threshold + 1)
+    bands = []
+    offset = 0
+    for index in range(threshold + 1):
+        bits = width + (index < extra)
+        bands.append((offset, (1 << bits) - 1, defaultdict(list)))
+        offset += bits
+
+    candidates = set()
+    for second in ids:
+        fingerprint = fingerprints[second]
+        possible = set()
+        for shift, mask, buckets in bands:
+            bucket = buckets[(fingerprint >> shift) & mask]
+            possible.update(bucket)
+            bucket.append(second)
+        candidates.update(
+            (first, second)
+            for first in possible
+            if hamming(fingerprints[first], fingerprint) <= threshold
+        )
+    return candidates
 
 
 def bottom_sketch(shingle_hashes: dict[str, int]) -> frozenset[int]:
@@ -349,13 +386,8 @@ def scan(context, argv: list[str]) -> int:
         del shingles
         fingerprints[bid] = fingerprint
 
-    ids = sorted(fingerprints)
     candidates = containment_candidates(sketches)
-    for i, a in enumerate(ids):
-        ha = fingerprints[a]
-        for b in ids[i + 1 :]:
-            if hamming(ha, fingerprints[b]) <= args.threshold:
-                candidates.add((a, b))
+    candidates.update(hamming_candidates(fingerprints, args.threshold))
     clusters: list[dict] = []
     # Exact verification re-extracts ONLY the candidate books' shingle
     # sets (#94), identical clusters and scores to the old shape.

@@ -25,6 +25,7 @@ class TestArchiveValidation(TestCase):
         cases = (
             ([container, "../outside"], "unsafe EPUB archive member"),
             ([container, "/absolute"], "unsafe EPUB archive member"),
+            ([container, r"folder\file"], "unsafe EPUB archive member"),
             ([container, symlink], "unsafe EPUB archive member"),
             ([container, "./" + container], "unsafe EPUB archive member"),
             (["x.xhtml"], "no META-INF/container.xml"),
@@ -535,6 +536,53 @@ class TestModifyEPUB(PluginTestCase):
         self.assertEqual(
             json.loads(stdout.getvalue())["books"], [{"id": book_id, "changed": False}]
         )
+
+    def test_jacket_with_preset_override_stages_css_without_cover(self):
+        book = self._catalogued_epub()
+        preset = self.tmp / "preset.json"
+        preset.write_text('{"insert_replace_cover": true, "add_replace_jacket": true}')
+        css = self.tmp / "extra.css"
+        css.write_text("body { color: black; }")
+
+        def worker(argv, **kwargs):
+            request = json.loads(Path(argv[-2]).read_text())
+            self.assertIsNone(request["cover"])
+            self.assertTrue(request["options"]["add_replace_jacket"])
+            self.assertFalse(request["options"]["insert_replace_cover"])
+            self.assertEqual(request["conversion"]["page_setup"]["margin_top"], 12)
+            self.assertIn(
+                "color: black", request["conversion"]["look_and_feel"]["extra_css"]
+            )
+            Path(argv[-1]).write_text('{"changed": false}')
+            return CompletedProcess(argv, 0)
+
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch("subprocess.run", side_effect=worker),
+        ):
+            rc, out, err = self.run_verb(
+                [
+                    "modify",
+                    "--id",
+                    str(book),
+                    "--preset",
+                    str(preset),
+                    "--no-insert-replace-cover",
+                    "--extra-css",
+                    str(css),
+                    "--margin-top",
+                    "12",
+                    "--format",
+                    "json",
+                ]
+            )
+        self.assertEqual(rc, 0, out + err)
+        self.assertFalse(json.loads(out)["books"][0]["changed"])
+        for invalid in ('{"unknown": true}', '{"remove_cover": 1}'):
+            preset.write_text(invalid)
+            with self.assertRaises(SystemExit) as exc:
+                self.run_verb(["modify", "--id", str(book), "--preset", str(preset)])
+            self.assertEqual(exc.exception.code, 2)
 
     def test_nonfinite_margins_are_usage_errors(self):
         for flag, value in (("--margin-top", "nan"), ("--margin-right", "inf")):

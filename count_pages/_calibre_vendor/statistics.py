@@ -359,7 +359,7 @@ def get_cbz_page_count(book_path):
 #    Readability Statistics Functions
 # ---------------------------------------------------------
 
-def get_text_analysis(iterator, book_path, nltk_pickle):
+def get_text_analysis(iterator, book_path, analyzer):
     '''
     Given an iterator for the epub (if already opened/converted), perform text
     analysis using NLTK to produce a dictionary of analysed statistics for
@@ -376,8 +376,7 @@ def get_text_analysis(iterator, book_path, nltk_pickle):
     text = ''.join(epub_html).strip()
     # TODO: Do not analyse the WHOLE book - just a portion should be sufficient???
 
-    t = TextAnalyzer(nltk_pickle)
-    text_analysis = t.analyzeText(text)
+    text_analysis = analyzer.analyzeText(text)
     return iterator, text_analysis
 
 def get_flesch_reading_ease(text_analysis, lang=None):
@@ -405,7 +404,7 @@ if __name__ == '__main__':
     def test_ntlk(book_path):
         pickle_path = os.path.join(os.getcwd(), 'nltk_lite/english.pickle')
         p = open(pickle_path,'rb').read()
-        it, ta = get_text_analysis(None, book_path, p)
+        it, ta = get_text_analysis(None, book_path, TextAnalyzer(p))
         get_flesch_reading_ease(ta)
         get_flesch_kincaid_grade_level(ta)
         get_gunning_fog_index(ta)

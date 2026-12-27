@@ -453,6 +453,29 @@ class TestQualityCheckUnits(unittest.TestCase):
         with self.assertRaisesRegex(mobi.NotMobiError, "DRM header truncated"):
             mobi._validate_update_header(metadata, 0xA0, 0x40)
 
+    def test_epub_checks_find_artifact_members(self):
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "artifacts.epub"
+            with zipfile.ZipFile(path, "w") as archive:
+                for name in (
+                    "META-INF/calibre_bookmarks.txt",
+                    "iTunesMetadata.plist",
+                    "images/.DS_Store",
+                    "nested.epub",
+                ):
+                    archive.writestr(name, "")
+            with plugin.checks_epub.EpubBook(path) as book:
+                for check in (
+                    plugin.checks_epub.check_bookmark_file,
+                    plugin.checks_epub.check_itunes_files,
+                    plugin.checks_epub.check_os_artifacts,
+                    plugin.checks_epub.check_inside_epub,
+                ):
+                    with self.subTest(check=check.__name__):
+                        self.assertTrue(check(book))
+
     def test_epub_links_use_real_attributes_and_same_document_targets(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "image.epub"
@@ -950,6 +973,35 @@ class TestFixAndSearch(PluginTestCase):
                 )
                 self.assertEqual(rc, 0, err)
                 self.assertIn(f"{expected} book(s) flagged", output)
+
+    def test_search_epub_excludes_matches_using_bulk_catalogue_paths(self):
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            ids = []
+            for label, content in (("hit", "Needle"), ("miss", "Other text")):
+                source = self.tmp / f"{label}.epub"
+                with zipfile.ZipFile(source, "w") as archive:
+                    archive.writestr("chapter.xhtml", f"<p>{content}</p>")
+                ids.append(writer.add_book(label, ["Example"], formats=[source]))
+        with mock.patch(
+            "cquarry_cli.plugins.gates.PluginContext.format_paths",
+            side_effect=AssertionError("per-book format read"),
+        ):
+            rc, out, err = self.run_verb(
+                [
+                    "search-epub",
+                    "--ids",
+                    f"{ids[0]},{ids[1]}",
+                    "--pattern",
+                    "needle",
+                    "--exclude-matches",
+                    "--format",
+                    "json",
+                ]
+            )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["flagged"], [ids[1]])
 
     def test_combined_search_views_and_corrupt_member_continuation(self):
         damaged = self._seed_author("First")

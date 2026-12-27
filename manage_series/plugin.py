@@ -322,22 +322,23 @@ def renumber(context, argv):
                 if row["pubdate"]
                 else context.plan.plan_clear_pubdate(book_id)
             )
+        same_series = row.get("original_series") == series
+        if same_series and row["original_index"] == row["index"]:
+            continue
         if label:
             actions.append(
                 context.plan.plan_set_custom_series(
                     book_id, label, series, row["index"]
                 )
             )
-        elif (
-            (row.get("original_series") or "") == series
-            and row.get("original_index") is not None
-            and row["index"] != row["original_index"]
-        ):
+        elif same_series and row["original_index"] is not None:
             # The series is unchanged; only the index moves.
             actions.append(context.plan.plan_set_series_index(book_id, row["index"]))
         else:
             actions.append(context.plan.plan_set_series(book_id, series, row["index"]))
 
+    if not actions:
+        return 0
     output = (
         contextlib.redirect_stdout(sys.stderr)
         if args.format == "json"

@@ -141,6 +141,7 @@ def search_epub(context, argv: list[str]) -> int:
     flagged: list[int] = []
     match_records: list[dict] = []
     lines: list[str] = []
+    formats_bulk = db.get_formats_bulk(sorted(targets))
     for book_id in _progress_books(
         context,
         sorted(targets),
@@ -152,8 +153,7 @@ def search_epub(context, argv: list[str]) -> int:
             f.upper() for f in (book_row.get("formats") or ())
         }:
             continue
-        formats = context.format_paths(book_id)
-        epub = next((p for f, p in formats.items() if f.upper() == "EPUB"), None)
+        epub = formats_bulk.get(book_id, {}).get("EPUB", {}).get("path")
         if epub is None or not Path(epub).exists():
             continue
         try:
