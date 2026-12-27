@@ -69,6 +69,34 @@ def _validate_update_header(
     return drm_offset, drm_size
 
 
+def _validate_record_table(
+    raw: bytes, nrecs: int, *, file_size: int | None = None
+) -> list[int]:
+    """The PalmDB record-table bounds every updating read enforces (#158).
+
+    Shared by ``read_exth(for_update=True)`` (staging) and
+    ``update_exth_asin`` (apply) so a malformed table refuses once, at
+    dry run, with the same NotMobiError either path would raise.
+    ``file_size`` is the FULL file's size: ``raw`` may be only the record
+    table's bytes (the read_exth staging probe reads no further), and the
+    offset bounds are file bounds, not slice bounds.
+    """
+    size = len(raw) if file_size is None else file_size
+    if nrecs == 0 or 78 + nrecs * 8 > len(raw):
+        raise NotMobiError("invalid PalmDB record table")
+    offsets = [
+        struct.unpack(">I", raw[78 + i * 8 : 82 + i * 8])[0] for i in range(nrecs)
+    ]
+    rec0_start = offsets[0]
+    rec0_end = offsets[1] if nrecs > 1 else size
+    if rec0_start < 78 + nrecs * 8 or rec0_end <= rec0_start or rec0_end > size:
+        raise NotMobiError("invalid PalmDB record 0 bounds")
+    for i in range(1, nrecs):
+        if offsets[i] < offsets[i - 1] or offsets[i] > size:
+            raise NotMobiError("invalid PalmDB record offsets")
+    return offsets
+
+
 def read_exth(path: Path, *, for_update: bool = False) -> dict[int, bytes]:
     """Read EXTH records as {type: first value} using bounded header seeks."""
     with Path(path).open("rb") as fh:
@@ -85,6 +113,16 @@ def read_exth(path: Path, *, for_update: bool = False) -> dict[int, bytes]:
         num_records = struct.unpack(">H", header[76:78])[0]
         if num_records == 0:
             raise NotMobiError("no records")
+        if for_update:
+            # The whole record table must be sane before anything stages
+            # (#158): update_exth_asin would refuse it at apply, after the
+            # dry run had already promised actions.
+            fh.seek(0)
+            _validate_record_table(
+                fh.read(78 + num_records * 8 + 1),
+                num_records,
+                file_size=os.fstat(fh.fileno()).st_size,
+            )
         record0_offset = struct.unpack(">I", header[78:82])[0]
         if num_records > 1 and len(header) >= 90:
             record1_offset = struct.unpack(">I", header[86:90])[0]
@@ -131,18 +169,9 @@ def update_exth_asin(path: Path, asin: str, cdetype: bytes = b"EBOK") -> int:
             f"Setting ASIN is only supported for BOOKMOBI files (got {palm_ident!r})"
         )
     nrecs = struct.unpack(">H", raw[76:78])[0]
-    if nrecs == 0 or 78 + nrecs * 8 > len(raw):
-        raise NotMobiError("invalid PalmDB record table")
-    offsets = [
-        struct.unpack(">I", raw[78 + i * 8 : 82 + i * 8])[0] for i in range(nrecs)
-    ]
+    offsets = _validate_record_table(raw, nrecs)
     rec0_start = offsets[0]
     rec0_end = offsets[1] if nrecs > 1 else len(raw)
-    if rec0_start < 78 + nrecs * 8 or rec0_end <= rec0_start or rec0_end > len(raw):
-        raise NotMobiError("invalid PalmDB record 0 bounds")
-    for i in range(1, nrecs):
-        if offsets[i] < offsets[i - 1] or offsets[i] > len(raw):
-            raise NotMobiError("invalid PalmDB record offsets")
 
     rec0 = raw[rec0_start:rec0_end]
     if len(rec0) < 132 or rec0[16:20] != b"MOBI":

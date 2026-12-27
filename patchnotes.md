@@ -1,5 +1,15 @@
 # Patchnotes
 
+## v0.27.0 (2026-12-27): Fix the quality_check repair wave's dry-run/apply divergences
+
+The quality_check `fix` verb's three correctness bugs from the audit wave (#158): every one used to pass dry run and then fail, crash, or roll back at apply.
+
+- **Malformed MOBI record tables refuse at staging.** `read_exth(for_update=True)` now enforces the same PalmDB record-table bounds `update_exth_asin` enforces (shared `_validate_record_table`, full-file-size offset bounds), so a broken table is a clean per-book skip in the dry run's plan. A staged update that still gets refused at apply is a per-book skip too, never a whole-run abort, and the apply JSON carries the same `actions` strings the dry run promised plus a `skipped` list.
+- **Padded built-in series and tags ride the per-book gated write.** A non-NFC series or tag with boundary whitespace (or double spaces) cannot resolve through `rename_entity` (the engine strips `old` before matching), which used to roll the whole apply batch back. The padded case now plans one `set series`/`set tags` write for that book (series index preserved; the whole tag list normalized in one write), while plain spellings keep the scoped rename exactly as before.
+- **The ASCII approximation strips dropped-glyph boundary space.** `fix_ascii_authors` wrote `"Rene "` (trailing space) for `"Ren\u00e9 \u738b"`; the decode now strips boundary whitespace, so the author becomes `"Rene"`, and an all-non-Latin name still defers as before.
+
+Manifest: quality_check 0.12.8 (repo 0.27.0). Tests: suite grew from 316 to 349, covering all four regression shapes (the malformed-table staging refusal on dry and apply, the padded series and tags per-book writes with the index preserved, and the stripped ASCII form).
+
 ## v0.26.0 (2026-12-27): Compare explicit ebook editions and omnibus segments
 
 - Compare explicitly selected loose files and held formats offline. Report

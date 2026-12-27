@@ -450,18 +450,28 @@ def _run_fix_mobi_asin(
 
     quiet = args.quiet or args.format == "json"
     actions = []
+    applied_keys: list[tuple[int, str, str]] = []
+    skipped: list[str] = []
     with tempfile.TemporaryDirectory(prefix="quality-check-mobi-") as scratch:
         for index, (book_id, fmt, path, asin) in enumerate(updates):
             staged = Path(scratch) / f"{index}.{fmt.lower()}"
             shutil.copyfile(path, staged)
             with staged.open("rb") as original:
                 digest = hashlib.file_digest(original, "sha256").hexdigest()
-            mobi_exth.update_exth_asin(staged, asin, b"EBOK")
+            try:
+                mobi_exth.update_exth_asin(staged, asin, b"EBOK")
+            except mobi_exth.NotMobiError as exc:
+                # The staging probe validated this file moments ago; a
+                # divergence at apply time (a race, a copy divergence) is
+                # a per-book skip, never a whole-run abort (#158).
+                skipped.append(f"  #{book_id} {fmt}: apply refused ({exc})")
+                continue
             actions.append(
                 context.plan.plan_replace_format(
                     book_id, fmt, staged, expected_digest=digest
                 )
             )
+            applied_keys.append((book_id, fmt, asin))
         code = _apply_actions(context, actions, json_mode=quiet)
 
     if _emit_json(
@@ -469,13 +479,17 @@ def _run_fix_mobi_asin(
         args,
         {
             "action_count": len(actions),
-            "actions": [label for label, _act in actions],
+            "actions": [
+                f"update EXTH ASIN={asin} (EBOK) on book {bid} {fmt}"
+                for bid, fmt, asin in applied_keys
+            ],
             "applied": code == 0,
             "deferred": [],
             "dry_run": False,
             "exit_code": code,
             "key": args.key,
             "plan_lines": lines,
+            "skipped": skipped,
         },
     ):
         return 2
@@ -483,6 +497,8 @@ def _run_fix_mobi_asin(
         return code
     if not args.quiet:
         for line in lines:
+            print(line)
+        for line in skipped:
             print(line)
     if code == 0:
         print(f"applied {len(actions)} MOBI EXTH update(s)")
@@ -558,8 +574,11 @@ def _plan_fix(context, args, ids, db, books_by_id):
         elif key == "fix_ascii_authors":
             new_authors = []
             for author in authors:
-                decoded = checks_db._decode_ascii(author)
-                if not decoded.strip() and decoded != author:
+                # .strip() drops the boundary space a dropped non-Latin
+                # glyph leaves behind ("René 王" decoded to "Rene ");
+                # an all-non-Latin name still defers (#158).
+                decoded = checks_db._decode_ascii(author).strip()
+                if not decoded and decoded != author:
                     deferred.append(f"#{book_id} {author!r} has no ASCII form")
                     decoded = author
                 new_authors.append(decoded)
@@ -685,38 +704,76 @@ def _plan_fix(context, args, ids, db, books_by_id):
             series = book.get("series") or ""
             norm_series = _normalize_nfc(series)
             if series and series != norm_series:
-                rkey = ("series", series, norm_series)
-                if rkey not in seen_entity_renames:
-                    seen_entity_renames.add(rkey)
+                if series.strip() != series or "  " in series:
+                    # The engine strips `old` before row resolution, so a
+                    # padded spelling can never match its own row and the
+                    # scoped rename would roll the batch back at apply
+                    # (#158). The per-book gated write fixes the value as
+                    # stored, preserving the series index.
+                    index = book.get("series_index")
+                    index_f = float(index) if isinstance(index, (int, float)) else None
                     actions.append(
-                        context.plan.plan_rename_entity(
-                            "series",
-                            series,
-                            norm_series,
-                            restrict_to_book_ids=rename_scope,
-                            quiet=quiet,
+                        context.plan.plan_set_series(
+                            book_id, norm_series.strip(), index_f, quiet=quiet
                         )
                     )
                     lines.append(
-                        f"  series {series!r}: NFC normalized -> {norm_series!r}"
+                        f"  series {series!r}: NFC normalized -> {norm_series.strip()!r}"
                     )
-
-            for tag in book.get("tags") or []:
-                norm_tag = _normalize_nfc(tag)
-                if tag != norm_tag:
-                    rkey = ("tags", tag, norm_tag)
+                else:
+                    rkey = ("series", series, norm_series)
                     if rkey not in seen_entity_renames:
                         seen_entity_renames.add(rkey)
                         actions.append(
                             context.plan.plan_rename_entity(
-                                "tags",
-                                tag,
-                                norm_tag,
+                                "series",
+                                series,
+                                norm_series,
                                 restrict_to_book_ids=rename_scope,
                                 quiet=quiet,
                             )
                         )
-                        lines.append(f"  tag {tag!r}: NFC normalized -> {norm_tag!r}")
+                        lines.append(
+                            f"  series {series!r}: NFC normalized -> {norm_series!r}"
+                        )
+
+            raw_tags = book.get("tags") or []
+            padded_tags = [
+                t
+                for t in raw_tags
+                if isinstance(t, str)
+                and (t != _normalize_nfc(t))
+                and (t.strip() != t or "  " in t)
+            ]
+            if padded_tags:
+                # Same rename_entity refusal shape as the series arm
+                # (#158): one per-book write normalizes the whole list,
+                # stripping the boundary whitespace a scoped rename could
+                # never match.
+                norm_tags = [_normalize_nfc(t).strip() for t in raw_tags]
+                actions.append(
+                    context.plan.plan_set_tags(book_id, norm_tags, quiet=quiet)
+                )
+                lines.append(f"  #{book_id}: tags NFC normalized -> {norm_tags}")
+            else:
+                for tag in raw_tags:
+                    norm_tag = _normalize_nfc(tag)
+                    if tag != norm_tag:
+                        rkey = ("tags", tag, norm_tag)
+                        if rkey not in seen_entity_renames:
+                            seen_entity_renames.add(rkey)
+                            actions.append(
+                                context.plan.plan_rename_entity(
+                                    "tags",
+                                    tag,
+                                    norm_tag,
+                                    restrict_to_book_ids=rename_scope,
+                                    quiet=quiet,
+                                )
+                            )
+                            lines.append(
+                                f"  tag {tag!r}: NFC normalized -> {norm_tag!r}"
+                            )
 
             for col in custom_text_cols:
                 label = "#" + col["label"]

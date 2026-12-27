@@ -2037,5 +2037,202 @@ class TestFixAndSearch(PluginTestCase):
         self.assertTrue(json.loads(out_e)["added"])
 
 
+class TestFixCorrectnessWave(TestFixAndSearch):
+    """The v0.27.0 fix-correctness wave (#158): malformed MOBI tables
+    refuse at staging instead of exploding at apply, padded built-in
+    series/tags ride the per-book gated write, and the ASCII
+    approximation strips the boundary space a dropped glyph leaves."""
+
+    def _seed_mobi(self, payload: bytes, sub: str) -> int:
+        bid = self._seed_author("Mobi Author")
+        d = self.scratch.parent / sub
+        d.mkdir(parents=True, exist_ok=True)
+        mpath = d / "Book.mobi"
+        mpath.write_bytes(payload)
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET path = ? WHERE id = ?", (sub, bid))
+            conn.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name)"
+                " VALUES (?, 'MOBI', ?, 'Book')",
+                (bid, len(payload)),
+            )
+            conn.execute(
+                "INSERT INTO identifiers (book, type, val) VALUES (?, 'amazon', 'B00AMAZON1')",
+                (bid,),
+            )
+        return bid
+
+    def test_mobi_asin_malformed_table_refuses_at_staging(self) -> None:
+        import struct
+
+        initial = bytearray(_make_mobi([(501, b"PDOC")], extra_records=[b"BODY-REC"]))
+        # A valid record 0 with a record offset past the file end: the
+        # shape that used to pass dry run and explode at apply (#158).
+        struct.pack_into(">I", initial, 86, 999999)
+        payload = bytes(initial)
+        bid = self._seed_mobi(payload, "mobi_bad")
+        code_d, out_d, _ = self.run_verb(
+            ["fix", "--key", "fix_mobi_asin", "--ids", f"{bid}", "--format", "json"],
+            apply=False,
+        )
+        self.assertEqual(code_d, 0)
+        self.assertEqual(json.loads(out_d)["action_count"], 0)
+        code_a, out_a, err_a = self.run_verb(
+            ["fix", "--key", "fix_mobi_asin", "--ids", f"{bid}", "--format", "json"],
+            apply=True,
+        )
+        self.assertNotIn("Traceback", err_a)
+        self.assertEqual(code_a, 0)
+        self.assertEqual(json.loads(out_a)["action_count"], 0)
+        self.assertEqual(
+            (self.scratch.parent / "mobi_bad" / "Book.mobi").read_bytes(), payload
+        )
+
+    def test_normalize_padded_series_rides_the_per_book_write(self) -> None:
+        bid = self._seed_author("Series Author")
+        nfd_padded = " \u0043\u0061\u0066\u0065\u0301 "
+        with db_connect(self.scratch) as conn:
+            conn.execute("INSERT INTO series (name) VALUES (?)", (nfd_padded,))
+            sid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO books_series_link (book, series) VALUES (?, ?)",
+                (bid, sid),
+            )
+            conn.execute("UPDATE books SET series_index = 2.0 WHERE id = ?", (bid,))
+        code_d, out_d, _ = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "fix_normalize_fields",
+                "--ids",
+                f"{bid}",
+                "--format",
+                "json",
+            ],
+            apply=False,
+        )
+        self.assertEqual(code_d, 0)
+        actions = json.loads(out_d)["actions"]
+        self.assertTrue(
+            any(a.startswith(f"set series on book {bid}") for a in actions),
+            actions,
+        )
+        code_a, _out, err_a = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "fix_normalize_fields",
+                "--ids",
+                f"{bid}",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertNotIn("Traceback", err_a)
+        self.assertEqual(code_a, 0)
+        with db_connect(self.scratch) as conn:
+            name, index = conn.execute(
+                "SELECT s.name, b.series_index FROM books b "
+                "JOIN books_series_link l ON l.book = b.id "
+                "JOIN series s ON s.id = l.series WHERE b.id = ?",
+                (bid,),
+            ).fetchone()
+        self.assertEqual(name, "Caf\u00e9")
+        self.assertEqual(index, 2.0)
+
+    def test_normalize_padded_tags_ride_one_per_book_write(self) -> None:
+        bid = self._seed_author("Tag Author")
+        nfd_padded = " \u0043\u0061\u0066\u0065\u0301 "
+        with db_connect(self.scratch) as conn:
+            for tag in (nfd_padded, "sci-fi"):
+                conn.execute("INSERT INTO tags (name) VALUES (?)", (tag,))
+                tid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+                conn.execute(
+                    "INSERT INTO books_tags_link (book, tag) VALUES (?, ?)",
+                    (bid, tid),
+                )
+        code_d, out_d, _ = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "fix_normalize_fields",
+                "--ids",
+                f"{bid}",
+                "--format",
+                "json",
+            ],
+            apply=False,
+        )
+        self.assertEqual(code_d, 0)
+        actions = json.loads(out_d)["actions"]
+        self.assertTrue(
+            any(a.startswith(f"set tags on book {bid}") for a in actions),
+            actions,
+        )
+        code_a, _out, err_a = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "fix_normalize_fields",
+                "--ids",
+                f"{bid}",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertNotIn("Traceback", err_a)
+        self.assertEqual(code_a, 0)
+        with db_connect(self.scratch) as conn:
+            tags = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT t.name FROM books_tags_link l "
+                    "JOIN tags t ON t.id = l.tag WHERE l.book = ? ORDER BY t.name",
+                    (bid,),
+                )
+            ]
+        self.assertEqual(tags, ["Caf\u00e9", "sci-fi"])
+
+    def test_ascii_authors_strips_dropped_glyph_space(self) -> None:
+        bid = self._seed_author("Ren\u00e9 \u738b")
+        code_d, out_d, _ = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "fix_ascii_authors",
+                "--ids",
+                f"{bid}",
+                "--format",
+                "json",
+            ],
+            apply=False,
+        )
+        self.assertEqual(code_d, 0)
+        self.assertIn("['Rene']", out_d)
+        code_a, _out, err_a = self.run_verb(
+            [
+                "fix",
+                "--key",
+                "fix_ascii_authors",
+                "--ids",
+                f"{bid}",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertNotIn("Traceback", err_a)
+        self.assertEqual(code_a, 0)
+        with db_connect(self.scratch) as conn:
+            (name,) = conn.execute(
+                "SELECT a.name FROM books_authors_link l "
+                "JOIN authors a ON a.id = l.author WHERE l.book = ?",
+                (bid,),
+            ).fetchone()
+        self.assertEqual(name, "Rene")
+
+
 if __name__ == "__main__":
     unittest.main()
