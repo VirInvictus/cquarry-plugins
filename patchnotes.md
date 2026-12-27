@@ -1,5 +1,18 @@
 # Patchnotes
 
+## v0.23.4 (2026-12-26): Correct ISBN evidence and classification matching
+
+- Verify full titles and compatible names in Library Codes work lookups.
+  Keep subtitles and full author names in the cache key (#96).
+- Keep statutory years and full-book narrative out of ISBN copyright
+  advisories (#97).
+- Skip invalid book paths, refuse nonpositive limits, and keep TSV fields
+  intact. An empty selection succeeds and returns empty JSON (#108).
+- Escape Library Codes title queries, skip placeholder classifications,
+  and validate report paths before processing the selection (#109).
+- Recognize ISBNs with OCR spacing around hyphens without joining numbers
+  across lines (#125).
+
 ## v0.23.3 (2026-12-26): Keep page and content audit reports accurate
 
 - Compare stored zero page counts with the actual PDF page count (#104).

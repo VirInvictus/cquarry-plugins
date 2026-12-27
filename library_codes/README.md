@@ -21,7 +21,9 @@ The default is a dry run. Queries use the host's logged network capability.
 Select books by repeatable `--id` or hierarchical `--tag`. The default requests
 LCC. Use `--write-ddc` or `--all-codes` to record Dewey from the same response.
 `--sru-fallback` tries a title fragment after a clean ISBN miss and labels a
-surname-matched result as work-level. `--refresh` bypasses cached lookups
+result as work-level when the full title and author evidence agree. The
+cache uses the full title and author to keep related volumes separate.
+`--refresh` bypasses cached lookups
 and permits updating existing codes. Otherwise the plugin fills missing codes
 and preserves those already stored.
 
@@ -31,3 +33,5 @@ Use `--sample N` to sample the selection and `--seed N` for repeatability.
 request. `--quiet` suppresses per-book output.
 `--cache`, `--no-cache`, and `--misses-file` control the report files. By
 default they use the plugin cache, with a separate misses worklist per library.
+Use distinct file paths outside the library. Paths are checked even for an
+empty selection.

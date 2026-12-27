@@ -9,6 +9,7 @@ import random
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -138,7 +139,7 @@ def title_fragment(title: str, cap: int = 45) -> str:
 
 
 def author_surname(name: str) -> str:
-    """The compact surname key a work-level lookup caches under: the
+    """The surname a work-level lookup needs before it can run: the
     pre-comma heading of a 'Last, First' stored form, else the last token of
     a plain display name. Empty when unusable (no name, or the Calibre
     'Unknown' placeholder): the caller skips the fallback then, because the
@@ -158,24 +159,22 @@ def work_query(fragment: str) -> str:
     title index, and lx2 intermittently answers `bath.author`/`bath.name`
     clauses with the unsupported-attribute diagnostic (1/16, Bib-1 114)
     while accepting the same forms at other times, so the author filters
-    client-side instead (parse_mods_for_author). Double quotes are
-    stripped, never escaped: they cannot appear inside a quoted CQL string,
-    and a malformed query burns three retries plus a slot in the
-    consecutive-failure abort counter."""
-    return f'bath.title="{(fragment or "").replace(chr(34), "")}"'
+    client-side. Strip double quotes and escape backslashes as in the ISBN
+    query so the fragment remains a single quoted value."""
+    cleaned = (fragment or "").replace('"', "").replace("\\", "\\\\")
+    return f'bath.title="{cleaned}"'
 
 
-def work_cache_key(fragment: str, surname: str) -> str:
-    """Cache key for a work-level lookup: the queried fragment plus the
-    author-surname key the records were filtered by. Distinct from any ISBN
-    key, and normalized so the same lookup asked twice shares one entry.
-    The surname half is what keeps two books that share a title fragment
-    from sharing an author's verdict."""
+def work_cache_key(title: str, author: str) -> str:
+    """Key stricter work lookups by full title and author."""
 
     def norm(s: str) -> str:
-        return " ".join((s or "").split()).lower()
+        return " ".join(unicodedata.normalize("NFC", s or "").split()).casefold()
 
-    return f"work:{norm(fragment)}|{norm(surname)}"
+    evidence = json.dumps(
+        (norm(title), norm(unpipe_author(author))), ensure_ascii=False
+    )
+    return f"work:v2:{evidence}"
 
 
 class SRUDiagnostic(Exception):
@@ -219,43 +218,81 @@ def _record_codes(mods: ET.Element) -> dict[str, str]:
     values (issue #10) are absent, never stored."""
     out: dict[str, str] = {}
     for authority, guard in _CODE_GUARDS.items():
-        el = mods.find(f"./mods:classification[@authority='{authority}']", MODS_NS)
-        if el is not None and el.text and el.text.strip():
-            value = el.text.strip()
+        for el in mods.findall(
+            f"./mods:classification[@authority='{authority}']", MODS_NS
+        ):
+            value = (el.text or "").strip()
             if guard(value):
                 out[authority] = value
+                break
     return out
 
 
 def _record_authors(mods: ET.Element) -> list[str]:
-    """Every namePart the record carries (LoC headings, 'Surname, Forename',
-    dates after a second comma)."""
-    return [
-        el.text.strip()
-        for el in mods.findall("./mods:name/mods:namePart", MODS_NS)
-        if el.text and el.text.strip()
-    ]
+    """Collect each MODS name heading without treating its parts as authors."""
+    headings = []
+    for name in mods.findall("./mods:name", MODS_NS):
+        family = name.findtext("./mods:namePart[@type='family']", "", MODS_NS).strip()
+        if family:
+            given = " ".join(
+                (part.text or "").strip()
+                for part in name.findall("./mods:namePart[@type='given']", MODS_NS)
+            )
+            headings.append(f"{family}, {given}")
+        else:
+            headings.extend(
+                part.text.strip()
+                for part in name.findall("./mods:namePart", MODS_NS)
+                if part.text and part.text.strip() and part.get("type") is None
+            )
+    return headings
+
+
+def _words(value: str) -> list[str]:
+    return re.findall(r"[^\W_]+", unicodedata.normalize("NFC", value).casefold())
+
+
+def _name_parts(name: str) -> tuple[list[str], list[str]]:
+    head, comma, tail = name.partition(",")
+    if comma:
+        return _words(head), _words(tail.split(",", 1)[0])
+    words = _words(head)
+    return words[-1:], words[:-1]
 
 
 def author_matches(name_parts: list[str], author: str) -> bool:
-    """Does any LoC name heading carry this stored author? The heading is a
-    namePart's pre-comma form ('Gamow' out of 'Gamow, George, 1904-1968').
-    It matches the folded stored name at whole-token width: equality, the
-    stored name's own pre-comma heading (a 'Last, First' stored form), or
-    the heading as a tail of the stored name ('le guin' ends 'ursula k. le
-    guin'). Same-surname different-forename collisions pass by design: the
-    work-level caveat in the report is the honest boundary of a surname
-    filter. Unusable authors (empty, the 'Unknown' placeholder) match
-    nothing."""
-    folded = " ".join(unpipe_author(author).split()).lower()
-    if not folded or folded == "unknown":
+    """Require a matching surname and compatible given names when supplied."""
+    author = unpipe_author(author)
+    if not author_surname(author):
         return False
-    head = folded.split(",", 1)[0].strip() if "," in folded else ""
-    for part in name_parts:
-        heading = " ".join(part.split(",", 1)[0].split()).lower()
-        if heading and (
-            heading == folded or heading == head or folded.endswith(" " + heading)
+    family, given = _name_parts(author)
+    stored_words = _words(author)
+    for heading in name_parts:
+        record_family, record_given = _name_parts(heading)
+        if not record_family:
+            continue
+        candidate_family, candidate_given = family, given
+        if "," not in author and stored_words[-len(record_family) :] == record_family:
+            candidate_family = record_family
+            candidate_given = stored_words[: -len(record_family)]
+        if candidate_family == record_family and all(
+            left == right or (min(len(left), len(right)) == 1 and left[0] == right[0])
+            for left, right in zip(candidate_given, record_given)
         ):
+            return True
+    return False
+
+
+def _title_matches(mods: ET.Element, title: str) -> bool:
+    expected = _words(title)
+    if not expected:
+        return False
+    for info in mods.findall("./mods:titleInfo", MODS_NS):
+        main = info.findtext("./mods:title", "", MODS_NS)
+        subtitle = info.findtext("./mods:subTitle", "", MODS_NS)
+        article = info.findtext("./mods:nonSort", "", MODS_NS)
+        full_title = f"{main} {subtitle}"
+        if expected in (_words(full_title), _words(f"{article} {full_title}")):
             return True
     return False
 
@@ -275,17 +312,14 @@ def parse_mods(raw: bytes) -> dict[str, str]:
     return out
 
 
-def parse_mods_for_author(raw: bytes, author: str) -> dict[str, str]:
-    """parse_mods over a title-fragment answer, scored against the
-    requesting book's author (issue #36): only records whose name headings
-    match the stored author may donate a classification, so a 20-record
-    fragment response cannot hand over a different author's work. No
-    matching record is the genuine miss it reads as: the fragment was
-    asked, this author did not answer."""
+def parse_mods_for_author(raw: bytes, author: str, title: str) -> dict[str, str]:
+    """Accept classifications from records matching the full work title and author."""
     root = _parse_srw(raw)
     out: dict[str, str] = {}
     for mods in root.findall(f".//{SRW_NS}recordData/mods:mods", MODS_NS):
-        if not author_matches(_record_authors(mods), author):
+        if not _title_matches(mods, title) or not author_matches(
+            _record_authors(mods), author
+        ):
             continue
         for authority, value in _record_codes(mods).items():
             out.setdefault(authority, value)
@@ -301,6 +335,7 @@ def fetch_codes(
     strict: bool = False,
     max_records: int = 5,
     author: str | None = None,
+    title: str = "",
 ) -> dict[str, str] | None:
     """Query LoC with one CQL string. Returns a dict (possibly empty) or None
     on failure.
@@ -324,7 +359,7 @@ def fetch_codes(
     queries are never strict, even if nothing has succeeded yet; the
     consecutive-failure abort catches a systemically broken run instead.
 
-    `author` switches the parse to the surname-gated form
+    `author` and `title` switch the parse to the evidence-gated form
     (parse_mods_for_author); the title-fragment fallback is its only caller,
     with `max_records` raised to 20 for the same reason.
     """
@@ -341,7 +376,7 @@ def fetch_codes(
                 raise SRUResponseError(str(exc)) from exc
             if author is None:
                 return parse_mods(raw)
-            return parse_mods_for_author(raw, author)
+            return parse_mods_for_author(raw, author, title)
         except SRUResponseError:
             if attempt < retries - 1:
                 time.sleep(delay)
@@ -548,6 +583,18 @@ def scan(context, argv: list[str]) -> int:
         return 2
 
 
+def _external_destination(path: Path, library: Path, label: str) -> Path:
+    path = path.expanduser()
+    target = path.resolve()
+    if target.is_relative_to(library) or (
+        path.parent.resolve() / path.name
+    ).is_relative_to(library):
+        raise ValueError(f"{label} destination is inside the library")
+    if target.is_dir() or any(p.exists() and not p.is_dir() for p in target.parents):
+        raise ValueError(f"{label} needs a file path")
+    return target
+
+
 def _scan(context, argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
         prog="cquarry plugin run library_codes scan",
@@ -601,7 +648,7 @@ def _scan(context, argv: list[str]) -> int:
         dest="sru_fallback",
         action="store_true",
         help="after a clean ISBN miss, try one title-fragment SRU query "
-        "(20 records, filtered client-side by the book's author surname; "
+        "(20 records, filtered client-side by the full title and author evidence; "
         "work-level: the matched work's classification, not necessarily "
         "this edition's; hit lines and the report say so)",
     )
@@ -631,24 +678,23 @@ def _scan(context, argv: list[str]) -> int:
         ap.error("--sample and --limit must be positive")
     from cquarry.search import ParseException
 
+    library = context.library_dir.resolve()
+    cache_path = _external_destination(
+        args.cache or context.cache_dir() / "responses.json", library, "cache"
+    )
+    misses_path = _external_destination(
+        args.misses_file or context.cache_dir() / f"misses-{context.library_key()}.txt",
+        library,
+        "misses output",
+    )
+    if not args.no_cache and cache_path == misses_path:
+        raise ValueError("cache and misses output need separate destinations")
     if args.json:
-        path = args.json.expanduser()
-        library = context.library_dir.resolve()
-        if any(
-            target.is_relative_to(library)
-            for target in (path.resolve(), path.parent.resolve() / path.name)
-        ):
-            raise ValueError("report destination is inside the library")
-    if args.json:
-        protected = [
-            args.misses_file
-            or context.cache_dir() / f"misses-{context.library_key()}.txt"
-        ]
+        report_path = _external_destination(args.json, library, "report")
+        protected = {misses_path}
         if not args.no_cache:
-            protected.append(args.cache or context.cache_dir() / "responses.json")
-        if args.json.expanduser().resolve() in {
-            path.expanduser().resolve() for path in protected
-        }:
+            protected.add(cache_path)
+        if report_path in protected:
             raise ValueError(
                 "the JSON report, cache and misses file need different destinations"
             )
@@ -740,24 +786,6 @@ def _scan(context, argv: list[str]) -> int:
         )
         return finish(0)
 
-    cache_path = (
-        (args.cache or context.cache_dir() / "responses.json").expanduser().resolve()
-    )
-    misses_path = (
-        (
-            args.misses_file
-            or context.cache_dir() / f"misses-{context.library_key()}.txt"
-        )
-        .expanduser()
-        .resolve()
-    )
-    library_dir = context.library_dir.resolve()
-    if (not args.no_cache and cache_path == misses_path) or any(
-        p.is_relative_to(library_dir) for p in (cache_path, misses_path)
-    ):
-        ap.error(
-            "cache and misses output need separate destinations outside the library"
-        )
     cache = {} if args.no_cache else load_cache(cache_path)
     network = context.network
     # --refresh reads past the response cache (issue #36): its contract is
@@ -859,7 +887,7 @@ def _scan(context, argv: list[str]) -> int:
                 # A clean ISBN miss, fresh OR cached-out (a resume re-run
                 # must get the work-level retry too): one paced
                 # title-fragment query with 20 records back, filtered
-                # client-side by the book's author surname (issue #36: the
+                # client-side by the full title and author (issue #36: the
                 # full DB title dies on its subtitle in LoC's title index,
                 # and the bath.author clause intermittently draws the
                 # unsupported-attribute diagnostic; the September 2026 hand
@@ -869,7 +897,7 @@ def _scan(context, argv: list[str]) -> int:
                 # counter, but the book itself stays a miss, never an ERR.
                 frag = title_fragment(t["title"]) or t["title"]
                 surname = author_surname(t["authors"][0])
-                wkey = work_cache_key(frag, surname)
+                wkey = work_cache_key(t["title"], t["authors"][0])
                 wcached = None if args.refresh else read_cache.get(wkey)
                 if wcached is not None:
                     if wcached:
@@ -880,6 +908,7 @@ def _scan(context, argv: list[str]) -> int:
                         work_query(frag),
                         max_records=20,
                         author=t["authors"][0],
+                        title=t["title"],
                     )
                     record_lookup(wkey, wcodes)
                     if wcodes is None:

@@ -371,6 +371,101 @@ class TestCurationPlugins(PluginTestCase):
             with self.subTest(printed=printed, claimed=claimed):
                 self.assertEqual(classify(stored, printed, 2, claimed), expected)
 
+    def test_isbn_ocr_separators_preserve_checksum_and_line_boundaries(self):
+        plugin = load_plugin("audit_isbns")
+        rights = "Copyright 2024. All rights reserved. "
+        first, second = "9780765331175", "9780140445688"
+        for text, printed, claimed in (
+            (
+                rights + "ISBN 978- 0- 7653- 3117- 5\n978 – 0 – 1404 – 4568 – 8",
+                [second, first],
+                [second, first],
+            ),
+            (rights + "ISBN 978- 0- 7653- 3117- 6", [], []),
+            (rights + "ISBN 978- 0- 7653-\n3117- 5", [], []),
+            (rights + "ISBN 97807653311755 and 39780765331175", [], []),
+            ("A cited paperback, ISBN 978- 0- 7653- 3117- 5", [first], []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(plugin.printed_isbns(text), printed)
+                self.assertEqual(plugin.self_identified_isbns(text), claimed)
+
+    def test_audit_isbn_rescan_keeps_copyright_years_in_the_original_window(self):
+        plugin = load_plugin("audit_isbns")
+        for notice in (
+            "Copyright, Designs and Patents Act, 1988",
+            "Copyright, Designs and Patents Act of 1988",
+            "U.S. Copyright Act of 1976",
+        ):
+            self.assertEqual(
+                plugin._copyright_years(f"{notice}\nCopyright © 2024"), [2024]
+            )
+        with (
+            self.make_context(
+                plugin_name="audit_isbns", capabilities=("read",)
+            ) as context,
+            mock.patch.object(
+                plugin,
+                "book_text",
+                side_effect=[
+                    ("Copyright © 2024. All rights reserved.", "epub"),
+                    (
+                        "Copyright © 2024.\nA fictional copyright assignment from 1976.",
+                        "epub",
+                    ),
+                ],
+            ) as extract,
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            rc = plugin.scan(context, ["--ids", "1", "--format", "json", "--quiet"])
+        self.assertEqual(rc, 0, stdout.getvalue())
+        self.assertEqual(json.loads(stdout.getvalue())[0]["copyright_year"], 2024)
+        self.assertEqual(extract.call_count, 2)
+
+    def test_audit_isbn_skips_empty_book_path_and_preserves_raw_tsv_text(self):
+        plugin = load_plugin("audit_isbns")
+        with db_connect(self.scratch) as con:
+            con.execute(
+                "UPDATE books SET path = '', title = ? WHERE id = 1",
+                ("Title\twith\nbreaks",),
+            )
+            con.execute(
+                "UPDATE identifiers SET val = ? WHERE book = 1 AND type = 'isbn'",
+                ("invalid\tISBN",),
+            )
+        with (
+            self.make_context(
+                plugin_name="audit_isbns", capabilities=("read",)
+            ) as context,
+            mock.patch.object(
+                plugin, "book_text", side_effect=AssertionError("unresolved book read")
+            ) as extract,
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            rc = plugin.scan(context, ["--ids", "1", "--format", "tsv", "--quiet"])
+        self.assertEqual(rc, 0, stdout.getvalue())
+        self.assertEqual(
+            stdout.getvalue().splitlines()[1].split("\t"),
+            ["1", "SKIPPED", "invalid ISBN", "", "", "Title with breaks"],
+        )
+        extract.assert_not_called()
+
+    def test_audit_isbn_validates_limits_and_reports_an_empty_selection(self):
+        for flag in ("--sample", "--limit", "--max-printed"):
+            for value in ("0", "-1"):
+                with self.subTest(flag=flag, value=value):
+                    rc, out, err = self.run_scan("audit_isbns", flag, value)
+                    self.assertEqual(rc, 2, out + err)
+                    self.assertEqual(out, "")
+                    self.assertIn("must be positive", err)
+        report = self.tmp / "empty.json"
+        rc, out, err = self.run_scan(
+            "audit_isbns", "--search", "id:0", "--format", "json", "--json", report
+        )
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(json.loads(out), [])
+        self.assertEqual(report.read_text(), out)
+
     def test_truncation_without_a_page_row_is_clean(self):
         rc, out, err = self.run_scan("audit_truncation", "--format", "json")
         self.assertEqual(rc, 0, err)

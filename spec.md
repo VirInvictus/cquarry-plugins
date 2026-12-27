@@ -95,7 +95,10 @@ no stdout. Audit Truncation compares a stored count of zero with the PDF.
 Content Duplicates rejects explicitly empty selectors and distances
 outside 0–64, accepts zero fingerprints, and fingerprints EPUB text with
 scripts and styles removed and entities decoded. Library Codes uses the bounded
-network gate and plans identifier changes before apply. An interrupted lookup
+network gate and plans identifier changes before apply. It validates cache and
+misses paths before processing the selection. Work fallback requires a full
+title match and compatible author evidence, and caches the result by full
+title and author. An interrupted lookup
 cancels identifier writes and retains responses when caching is enabled. Existing
 classification codes are preserved
 unless the operator requests a refresh. Compress PDF stages and verifies each
@@ -129,9 +132,14 @@ Book ID selectors accept repeatable `--id` and `--ids` spellings and
 comma-separated IDs. Where a verb offers `--search`, searching and selecting
 by ID are mutually exclusive. Write-capable selectors reject an explicitly
 supplied blank search before planning. Audit ISBNs applies the selected search scope
-before tag filtering and sampling. Audit ISBNs uses the EPUB container's
-declared package for extensionless content and falls back to the first OPF
-when there is no usable declaration. Quality Check reports failing checks in its
+before tag filtering and sampling. Audit ISBNs skips unresolved book paths
+and reads formats within the selected library. Positive limits govern the
+selection and printed-number threshold. Empty selections succeed and emit
+an empty result. ISBN evidence allows bounded horizontal separators between
+digits. Copyright year advisories use the first scan window, ignoring
+statutory Act years. The EPUB container's declared package identifies
+extensionless content, with the first OPF as fallback.
+Quality Check reports failing checks in its
 report. Its check and EPUB search refuse explicitly empty selectors. Cover size
 accepts less-than and greater-than comparisons. Exclusions take one action
 per call and require a known check key when specified.

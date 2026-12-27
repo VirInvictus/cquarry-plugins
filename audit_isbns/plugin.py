@@ -106,7 +106,6 @@ Exit codes:
 import argparse
 import contextlib
 import json
-import os
 import random
 import re
 import subprocess
@@ -125,23 +124,25 @@ from vir_tui import core as ui
 # the typographic dashes publishers' ebooks actually set between the digits:
 # the Pushkin Press copyright pages print the whole number in EN DASHES
 # ("ISBN 13: 978-1-78227-833-7"), which [-\s] could never cross (issue #43).
-SEP = r"[-\s\u2010-\u2015]"
+SEP = r"[-\t \u00a0\u2000-\u200a\u2010-\u2015\u202f]{0,3}"
+ISBN13_DIGITS = rf"9{SEP}7{SEP}[89](?:{SEP}[0-9]){{10}}"
+ISBN10_DIGITS = rf"(?:[0-9]{SEP}){{9}}[0-9Xx]"
 ISBN_LABELLED_RE = re.compile(
-    rf"ISBN(?:{SEP}?1[03])?[^0-9]{{0,24}}"
-    rf"((?:97[89]{SEP}?)?(?:\d{SEP}?){{9}}[\dXx])",
+    rf"\bISBN(?:{SEP}1[03])?[^0-9]{{0,24}}"
+    rf"({ISBN13_DIGITS}|{ISBN10_DIGITS})(?![0-9Xx])",
     re.IGNORECASE,
 )
 # The label-free shape (issue #43, the audit-side twin of
 # extract_stamp_evidence.py's issue #41 fix): Vellum-style copyright pages
 # print the number with no "ISBN" label at all ("978-1-63893-180-5 (ebook)"),
 # which a labelled pattern can never see. Exactly 13 digits on a 978/979
-# prefix, separators optional and single-character, so the match ends at the
+# prefix, with bounded separators on one line, so the match ends at the
 # check digit instead of eating a trailing hyphen run, and digit-run
 # boundaries on both ends keep a longer numeric token from donating a
 # checksum-valid phantom. A bare run only counts with copyright furniture
 # nearby (the SELF_ID window below): unlabelled 13-digit numbers are still
 # dates, part numbers, and phone numbers everywhere else in a book.
-ISBN_BARE_RE = re.compile(rf"(?<![0-9])97[89](?:{SEP}?[0-9]){{10}}(?![0-9])")
+ISBN_BARE_RE = re.compile(rf"(?<![0-9]){ISBN13_DIGITS}(?![0-9])")
 # An ISBN counts as the book's own only when one of these sits near it. They
 # are the furniture of a copyright page (or a CIP block) and are exactly what a
 # citation, an advertisement, or a joke list lacks. The binding vocabulary is
@@ -170,6 +171,7 @@ SELF_ID_WINDOW = 260
 # "(c) 2019", "(c) 2019 by Someone", "Copyright (c) 1985, 2001 Acme".
 COPYRIGHT_MARKER_RE = re.compile(r"\(c\)|©|copyright", re.IGNORECASE)
 _YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+_ACT_BEFORE_YEAR = re.compile(r"\bact(?:\s*,|\s+of)?\s*$", re.IGNORECASE)
 # A reprint legitimately prints the ORIGINAL copyright year, so the
 # comparison uses the earliest captured year against the pubdate year,
 # and only a gap of this many years or more is a finding: one or two
@@ -441,7 +443,21 @@ def djvu_text(path: str, full: bool = False) -> str | None:
 EXTRACTORS = {".epub": epub_text, ".pdf": pdf_text, ".djvu": djvu_text}
 
 
-def book_text(book_dir: str, full: bool = False) -> tuple[str | None, str | None]:
+def _book_directory(library_root: Path, relative: str | None) -> Path | None:
+    if not relative or not relative.strip() or Path(relative).is_absolute():
+        return None
+    try:
+        directory = (library_root / relative).resolve()
+    except OSError, ValueError:
+        return None
+    if directory != library_root and directory.is_relative_to(library_root):
+        return directory
+    return None
+
+
+def book_text(
+    book_dir: Path, *, library_root: Path, full: bool = False
+) -> tuple[str | None, str | None]:
     """Body text of the first readable file, with the format that supplied it.
 
     The returned format distinguishes two failures that look alike in a report
@@ -450,17 +466,23 @@ def book_text(book_dir: str, full: bool = False) -> tuple[str | None, str | None
     nothing is genuinely UNREADABLE and may be a damaged file.
     """
     try:
-        entries = sorted(os.listdir(book_dir))
+        entries = sorted(book_dir.iterdir())
     except OSError:
         return None, None
     attempted: str | None = None
     for entry in entries:
-        ext = os.path.splitext(entry)[1].lower()
+        ext = entry.suffix.lower()
         extractor = EXTRACTORS.get(ext)
         if not extractor:
             continue
+        try:
+            path = entry.resolve()
+        except OSError, ValueError:
+            continue
+        if not path.is_relative_to(library_root):
+            continue
         attempted = ext.lstrip(".")
-        text = extractor(os.path.join(book_dir, entry), full)
+        text = extractor(str(path), full)
         if text:
             return text, attempted
     return None, attempted
@@ -520,8 +542,7 @@ def _copyright_years(text: str) -> list[int]:
             # legislation, never a claim (#105): the UK statutory
             # boilerplate ("...Patents Act 1988") sat on the same line
             # as a real (c) marker and read as copyright year 1988.
-            before = window[max(0, ym.start() - 12) : ym.start()].lower()
-            if before.rstrip().endswith("act"):
+            if _ACT_BEFORE_YEAR.search(window[: ym.start()]):
                 continue
             years.add(int(ym.group()))
     return sorted(years)
@@ -583,6 +604,7 @@ def load_targets(db, ids: set[int] | None, prefixes: list[str] | None) -> list[d
                 "title": book["title"],
                 "path": book["path"],
                 "isbn": to_isbn13(isbn),
+                "raw_isbn": isbn,
                 "tag": display_tag(tags, prefixes),
                 "tags": tags,
                 "pubdate": book["pubdate"],
@@ -598,7 +620,9 @@ def _plain(text: str) -> str:
     return unicodedata.normalize("NFC", text or "")
 
 
-def report_text(results: list[dict], quiet: bool) -> None:
+def report_text(
+    results: list[dict], display_isbns: dict[int, str], quiet: bool
+) -> None:
     counts: dict[str, int] = {}
     for r in results:
         counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
@@ -611,7 +635,7 @@ def report_text(results: list[dict], quiet: bool) -> None:
             print("Disagreements between the catalogue and the books themselves:\n")
         for r in sorted(findings, key=lambda r: VERDICT_ORDER.index(r["verdict"])):
             print(f"  [{r['verdict']}] #{r['id']} {_plain(r['title'])[:60]}")
-            print(f"      stored:  {r['isbn']}")
+            print(f"      stored:  {display_isbns[r['id']]}")
             print(f"      printed: {', '.join(r['printed']) or '-'}  ({r['format']})")
         print()
 
@@ -637,13 +661,18 @@ def report_text(results: list[dict], quiet: bool) -> None:
         print(f"  {'TOTAL':16} {len(results):5}")
 
 
-def report_tsv(results: list[dict]) -> None:
+def report_tsv(results: list[dict], display_isbns: dict[int, str]) -> None:
     print("id\tverdict\tstored\tprinted\tformat\ttitle")
     for r in results:
-        print(
-            f"{r['id']}\t{r['verdict']}\t{r['isbn']}\t{','.join(r['printed'])}\t"
-            f"{r['format'] or ''}\t{_plain(r['title'])}"
+        cells = (
+            str(r["id"]),
+            r["verdict"],
+            display_isbns[r["id"]],
+            ",".join(r["printed"]),
+            r["format"] or "",
+            _plain(r["title"]),
         )
+        print("\t".join(re.sub(r"[\t\r\n]+", " ", cell) for cell in cells))
 
 
 # --------------------------------------------------------------------------- #
@@ -692,6 +721,13 @@ def scan(context, argv: list[str]) -> int:
     )
     ap.add_argument("--quiet", action="store_true", help="suppress per-book lines")
     args = ap.parse_args(argv)
+    for name in ("sample", "limit", "max_printed"):
+        value = getattr(args, name)
+        if value is not None and value < 1:
+            print(
+                f"ERROR: --{name.replace('_', '-')} must be positive", file=sys.stderr
+            )
+            return 2
     if args.json:
         try:
             path = Path(args.json).expanduser()
@@ -708,23 +744,24 @@ def scan(context, argv: list[str]) -> int:
     # without offset hacks; text mode keeps it on stdout as before.
     machine = args.format in ("json", "tsv")
     prose = sys.stderr if machine else sys.stdout
-    if not args.quiet:
-        with contextlib.redirect_stdout(prose):
-            ui.print_header("Audit ISBNs")
-
     db = context.db
     ids = None
     try:
         if args.search is not None:
+            if not args.search.strip():
+                raise ValueError("search may not be blank")
             ids = set(db.search(args.search))
         elif args.id:
             ids = {int(x) for tok in args.id for x in tok.split(",") if x.strip()}
+            if not ids:
+                raise ValueError("name at least one book ID")
     except (ValueError, ParseException) as exc:
         if args.search is not None:
-            print(ui.error(f"setup error: invalid --search: {exc}"), file=prose)
+            print(ui.error(f"setup error: invalid --search: {exc}"), file=sys.stderr)
         else:
             print(
-                ui.error("setup error: --id takes comma-separated integers"), file=prose
+                ui.error("setup error: --id takes comma-separated integers"),
+                file=sys.stderr,
             )
         return 2
 
@@ -732,7 +769,7 @@ def scan(context, argv: list[str]) -> int:
         [p.strip() for p in args.tag.split(",") if p.strip()] if args.tag else None
     )
 
-    library_root = context.library_dir
+    library_root = context.library_dir.resolve()
     targets = load_targets(db, ids, prefixes)
 
     if args.sample and args.sample < len(targets):
@@ -742,22 +779,30 @@ def scan(context, argv: list[str]) -> int:
     if args.limit:
         targets = targets[: args.limit]
 
-    if not targets:
-        print(ui.error("no books with an ISBN matched the selection"), file=prose)
-        return 2
-
-    if args.format == "text" and not args.quiet:
+    if not args.quiet:
+        with contextlib.redirect_stdout(prose):
+            ui.print_header("Audit ISBNs")
+    if targets and args.format == "text" and not args.quiet:
         print(ui.info(f"Reading {len(targets)} book(s) for a printed ISBN..."))
 
     results = []
+    display_isbns = {}
     for target in targets:
-        text, fmt = book_text(os.path.join(library_root, target["path"]))
+        raw_isbn = target.pop("raw_isbn")
+        display_isbns[target["id"]] = target["isbn"] or raw_isbn
+        book_dir = _book_directory(library_root, target["path"])
+        text, fmt = (
+            book_text(book_dir, library_root=library_root)
+            if book_dir is not None
+            else (None, None)
+        )
         if text is None:
             # no supported format present at all vs one that yielded nothing
             verdict = "SKIPPED" if fmt is None else "UNREADABLE"
             printed = []
             years: list[int] = []
         else:
+            years = _copyright_years(text)
             printed, claimed = map(sorted, _scan(text))
             if not claimed and fmt in PARTIAL_WINDOW_FORMATS:
                 # A window that produced no self-identified ISBN is the one
@@ -766,17 +811,13 @@ def scan(context, argv: list[str]) -> int:
                 # finds are uncorroborated citations reads the same as an
                 # empty one. The full text is a strict superset of the
                 # window, so the second pass only ever adds evidence.
-                full_text, _ = book_text(
-                    os.path.join(library_root, target["path"]), full=True
-                )
+                full_text, _ = book_text(book_dir, library_root=library_root, full=True)
                 if full_text:
-                    text = full_text
-                    printed, claimed = map(sorted, _scan(text))
+                    printed, claimed = map(sorted, _scan(full_text))
             verdict = classify(target["isbn"], printed, args.max_printed, claimed)
-            years = _copyright_years(text)
         pub_year = None
         pubdate = target.get("pubdate") or ""
-        if pubdate[:4].isdigit() and pubdate[:4] != "0101":
+        if pubdate[:4].isdigit() and pubdate[:4] not in ("0100", "0101"):
             pub_year = int(pubdate[:4])
         results.append(
             {
@@ -794,9 +835,9 @@ def scan(context, argv: list[str]) -> int:
         json.dump(results, sys.stdout, indent=2, ensure_ascii=False)
         print()
     elif args.format == "tsv":
-        report_tsv(results)
+        report_tsv(results, display_isbns)
     else:
-        report_text(results, args.quiet)
+        report_text(results, display_isbns, args.quiet)
     if args.json:
         # The same payload --format json prints, beside any format's human
         # output (the check_pdf.py --json FILE shape; the exit contract is

@@ -157,12 +157,144 @@ class TestLibraryCodes(PluginTestCase):
         self.assertEqual(plugin.author_surname("Smith| John"), "smith")
         response = SRU_RESPONSE.replace(
             b"<classification",
-            b"<name><namePart>Smith, John</namePart></name><classification",
+            b"<titleInfo><title>Example</title></titleInfo><name><namePart>Smith, John</namePart></name><classification",
             1,
         )
         self.assertEqual(
-            plugin.parse_mods_for_author(response, "Smith| John")["lcc"], "PR6023.A93"
+            plugin.parse_mods_for_author(response, "Smith| John", "Example")["lcc"],
+            "PR6023.A93",
         )
+
+    def test_work_fallback_requires_compatible_author_and_full_title(self):
+        plugin = load_plugin("library_codes")
+        response = SRU_RESPONSE.replace(
+            b"<classification",
+            b"""<titleInfo><title>Atlas</title><subTitle>Second Volume</subTitle></titleInfo>
+            <name><namePart type="family">Rivera</namePart><namePart type="given">Alex</namePart></name>
+            <classification""",
+            1,
+        )
+        self.assertEqual(
+            plugin.parse_mods_for_author(
+                response, "Jamie Rivera", "Atlas: Second Volume"
+            ),
+            {},
+        )
+        self.assertEqual(
+            plugin.parse_mods_for_author(response, "A. Rivera", "Atlas: First Volume"),
+            {},
+        )
+        self.assertEqual(
+            plugin.parse_mods_for_author(response, "A. Rivera", "Atlas: Second Volume")[
+                "lcc"
+            ],
+            "PR6023.A93",
+        )
+        self.assertNotEqual(
+            plugin.work_cache_key("Atlas: First Volume", "Alex Rivera"),
+            plugin.work_cache_key("Atlas: Second Volume", "Alex Rivera"),
+        )
+        self.assertNotEqual(
+            plugin.work_cache_key("Atlas: First Volume", "Alex Rivera"),
+            plugin.work_cache_key("Atlas: First Volume", "Jamie Rivera"),
+        )
+
+    def test_sru_query_escaping_and_the_first_valid_classification(self):
+        plugin = load_plugin("library_codes")
+        self.assertEqual(plugin.work_query("Path\\"), 'bath.title="Path\\\\"')
+        response = SRU_RESPONSE.replace(
+            b'<classification authority="lcc">',
+            b'<classification authority="lcc">IN PROCESS</classification><classification authority="lcc">',
+            1,
+        )
+        self.assertEqual(plugin.parse_mods(response)["lcc"], "PR6023.A93")
+
+    def test_sru_fallback_keeps_colon_titled_works_in_separate_cache_slots(self):
+        with db_connect(self.scratch) as db:
+            db.execute("UPDATE books SET title = 'Atlas: First Volume' WHERE id = 1")
+            db.execute("UPDATE books SET title = 'Atlas: Second Volume' WHERE id = 2")
+            db.execute(
+                "INSERT INTO identifiers(book, type, val) VALUES (2, 'isbn', '9780195019193')"
+            )
+            db.execute("DELETE FROM books_authors_link WHERE book = 2")
+            db.execute(
+                "INSERT INTO books_authors_link(book, author) "
+                "SELECT 2, author FROM books_authors_link WHERE book = 1"
+            )
+            author = db.execute(
+                "SELECT name FROM authors JOIN books_authors_link ON authors.id = author "
+                "WHERE book = 1"
+            ).fetchone()[0]
+        from xml.sax.saxutils import escape
+
+        heading = escape(author.replace("|", ","))
+        records = "".join(
+            f'<record><recordData><mods xmlns="http://www.loc.gov/mods/v3">'
+            f"<titleInfo><title>Atlas</title><subTitle>{subtitle}</subTitle></titleInfo>"
+            f"<name><namePart>{heading}</namePart></name>"
+            f'<classification authority="lcc">{code}</classification>'
+            f"</mods></recordData></record>"
+            for subtitle, code in (("First Volume", "QA76"), ("Second Volume", "QB76"))
+        )
+        response = (
+            '<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">'
+            f"<records>{records}</records></searchRetrieveResponse>"
+        ).encode()
+        miss = b'<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/"/>'
+        cache = self.tmp / "work-cache.json"
+        args = [
+            "scan",
+            "--ids",
+            "1,2",
+            "--sru-fallback",
+            "--delay",
+            "0",
+            "--cache",
+            str(cache),
+            "--format",
+            "json",
+        ]
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=[
+                    io.BytesIO(body) for body in (miss, response, miss, response)
+                ],
+            ) as transport,
+        ):
+            rc, out, err = self.run_verb(args, capabilities=("read", "network"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(
+            [(row["lcc"], row["via"]) for row in json.loads(out)["books"]],
+            [("QA76", "work"), ("QB76", "work")],
+        )
+        self.assertEqual(transport.call_count, 4)
+        self.assertEqual(
+            sum(key.startswith("work:v2:") for key in json.loads(cache.read_text())), 2
+        )
+
+    def test_library_codes_preflights_output_paths_even_on_empty_selection(self):
+        for flag in ("--cache", "--misses-file"):
+            for destination in (self.scratch.parent / "invalid.txt", self.tmp):
+                with (
+                    self.subTest(flag=flag, destination=destination),
+                    offline_network(),
+                ):
+                    rc, out, err = self.run_verb(
+                        [
+                            "scan",
+                            "--search",
+                            "id:0",
+                            flag,
+                            str(destination),
+                            "--format",
+                            "json",
+                        ],
+                        capabilities=("read", "network"),
+                    )
+                    self.assertEqual(rc, 2, out + err)
+                    self.assertEqual(out, "")
 
     def test_cache_reuses_valid_lookup_and_does_not_cache_invalid_responses(self):
         from io import BytesIO
@@ -244,13 +376,12 @@ class TestLibraryCodes(PluginTestCase):
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(io.StringIO()) as stderr,
             ):
-                with self.assertRaises(SystemExit) as exit_info:
-                    plugin.scan(
-                        context,
-                        ["--id", "1", flag, str(self.scratch.parent / "report")],
-                    )
-                self.assertEqual(exit_info.exception.code, 2)
-                self.assertIn("outside the library", stderr.getvalue())
+                code = plugin.scan(
+                    context,
+                    ["--id", "1", flag, str(self.scratch.parent / "report")],
+                )
+                self.assertEqual(code, 2)
+                self.assertIn("destination is inside the library", stderr.getvalue())
 
     def test_interrupted_lookup_cancels_apply_and_preserves_enabled_cache(self):
         with db_connect(self.scratch) as db:
