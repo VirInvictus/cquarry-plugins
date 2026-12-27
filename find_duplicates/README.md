@@ -41,7 +41,9 @@ Implemented (Phase 2 complete, updated in v0.7.0). Read verbs: `search` (the
 three search types with the per-field matcher ladder carried verbatim, accepting
 `--type isbn` as an alias for `identifier`; groups render as text or
 `--format json` in upstream's export shape), `exempt` (`--books`/`--authors`
-record not-duplicate sets per library in this plugin's config,
+record not-duplicate sets per library in this plugin's config. Repeat
+`--author` to enter exact names such as `--author "Smith, Jane" --author
+"Jane Smith"`. Each set requires at least two distinct members. Use
 `--list`/`--remove [--kind book|author]`/`--clear` manage them, with
 `--format text|json`), `variations` (the field clusters per matcher, with
 `--format text|json`), and cross-library comparison via `search --against

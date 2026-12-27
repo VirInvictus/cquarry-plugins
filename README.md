@@ -27,7 +27,7 @@ or newer, and Quality Check requires cquarry 2.13.0 or newer.
   (via poppler), and TXT files for printed ISBNs and adopts non-conflicting
   values through the host's WriteGate (`scan [--ids/--search] [--prefixes ...]
   [--format text|json] [--dry-run]`).
-- **find_duplicates** (`0.10.2`): title/author matcher ladder, byte-identical
+- **find_duplicates** (`0.10.3`): title/author matcher ladder, byte-identical
   binary comparison (per-library `sha_cache.json`), exact identifier compare
   (`--type isbn` alias accepted), cross-library comparison (`--against PATH`),
   per-library exemptions, variations reports, opt-in trash for `merge` and

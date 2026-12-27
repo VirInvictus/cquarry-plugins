@@ -1,5 +1,14 @@
 # Patchnotes
 
+## v0.23.7 (2026-12-27): Correct duplicate matching and exemptions
+
+- Rehash malformed binary cache entries, skip cross-library matches
+  without authors when author matching is active, and rank any existing
+  format ahead of a formatless book (#112).
+- Use the variation matchers' accent folding, field-specific drop words,
+  and reversed author keys. Refuse conflicting or self-only exemptions
+  and accept repeatable exact author names (#112).
+
 ## v0.23.6 (2026-12-27): Hold unverified format transformations
 
 - Hold catalogued PDF replacement. Export a derived reading copy only

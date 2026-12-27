@@ -192,31 +192,37 @@ AUTHOR_FNS = {
 }
 
 
-def _variation_hash(name, item, match):
-    if match == "similar":
-        fns = {
-            "authors": similar_authors_match,
-            "series": lambda s: (_fuzzy_it(s), None),
-            "publishers": lambda s: (_fuzzy_it(s), None),
-            "tags": lambda s: (_fuzzy_it(s), None),
-        }
-        if item == "authors":
-            return similar_authors_match(name)[0]
-        return fns[item](name)[0]
-    if match == "soundex":
-        if item == "authors":
-            length = DEFAULT_AUTHOR_SOUNDEX
-        elif item == "tags":
-            length = DEFAULT_TAGS_SOUNDEX
-        else:
-            length = DEFAULT_TITLE_SOUNDEX
-        source = name
-        if item == "authors":
-            tokens = list(_get_author_tokens(name))
-            source = (tokens[-1] + "".join(tokens[:-1])) if tokens else ""
-        return _soundex(_fuzzy_it(source), length)
-    # fuzzy
+_ENTITY_DROP_WORDS = {
+    "series": frozenset(("the", "a", "and")),
+    "tags": frozenset(("the", "a", "and")),
+    "publishers": frozenset(
+        ("the", "inc", "ltd", "limited", "llc", "co", "pty", "usa", "uk")
+    ),
+}
+_ENTITY_PUNCTUATION = re.compile(r"""[,!@#$%^&*(){}`~'"\s\[\]/]""")
+_ENTITY_SEPARATORS = re.compile(r"[-+.:;]")
+
+
+def _variation_keys(name, item, match):
     if item == "authors":
-        return fuzzy_authors_match(name)[0]
-    tokens = list(_get_title_tokens(name))
-    return tokens[0] if tokens else ""
+        forward, reverse = AUTHOR_FNS[match](name)
+        return (forward, reverse) if reverse and reverse != forward else (forward,)
+
+    name = _decode_ascii(_ENTITY_SEPARATORS.sub(" ", name)).lower()
+    drop = _ENTITY_DROP_WORDS[item]
+    tokens = [
+        token
+        for part in name.split()
+        if (token := _ENTITY_PUNCTUATION.sub("", part)) and token not in drop
+    ]
+    if match == "similar":
+        return (" ".join(tokens),)
+    if match == "soundex":
+        length = (
+            DEFAULT_TAGS_SOUNDEX
+            if item == "tags" or len(tokens) < 2
+            else DEFAULT_TITLE_SOUNDEX
+        )
+        return (_soundex("".join(tokens), length),)
+    size = 2 if item == "publishers" and tokens and len(tokens[0]) == 1 else 1
+    return (" ".join(tokens[:size]),)

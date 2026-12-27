@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.23.6. The plugin system is Phase 21 of the
+Updated as of v0.23.7. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -39,3 +39,4 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.23.4 | 2026-12-26 | Harden ISBN evidence and output, and verify classification matches by full title and author. |
 | v0.23.5 | 2026-12-26 | Preserve EPUB jacket placement and restore the Library Codes installation probe. |
 | v0.23.6 | 2026-12-27 | Hold catalogued PDF replacement and refuse EPUBs with signed or ambiguous protection. |
+| v0.23.7 | 2026-12-27 | Fix Find Duplicates cache misses, matching, keeper ranking, and exemptions. |

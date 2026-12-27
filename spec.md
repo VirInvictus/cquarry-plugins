@@ -76,7 +76,10 @@ report is saved successfully. Find Duplicates `remove-duplicate-formats`
 selects stdout JSON with `--output-format json` and uses `--format` for the
 ebook format filter. Spot Check uses TSV and text files. Quiet mode suppresses
 progress or detail while retaining results and errors.
-Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
+Find Duplicates skips malformed binary hash-cache entries and skips authorless
+records when matching authors across libraries. Exemptions require at least
+two distinct members. Repeat `--author` for exact author names containing
+commas. Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
 requires the host's usual apply and backup rails. Duplicate merges copy
 formats and register them only after WriteGate has checked that Calibre is
 closed and taken the backup. A merge fills an unset publication date only

@@ -273,21 +273,25 @@ def exempt(context, argv: list[str]) -> int:
     """Record not-duplicate pairs (upstream's mark-as-exempt, stored per
     library in the plugin config)."""
     parser = argparse.ArgumentParser(prog="find_duplicates exempt")
-    parser.add_argument(
-        "--books", default=None, help="comma-separated book ids of one exempt set"
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--books", help="comma-separated book ids of one exempt set")
+    actions.add_argument(
+        "--authors", help="comma-separated author names of one exempt set"
     )
-    parser.add_argument(
-        "--authors", default=None, help="comma-separated author names of one exempt set"
+    actions.add_argument(
+        "--author",
+        action="append",
+        help="one exact author name; repeat for each author",
     )
-    parser.add_argument("--list", action="store_true")
-    parser.add_argument("--remove", type=int, default=None, metavar="INDEX")
+    actions.add_argument("--list", action="store_true")
+    actions.add_argument("--remove", type=int, metavar="INDEX")
     parser.add_argument(
         "--kind",
         choices=("book", "author"),
         default=None,
         help="exemption bucket for --remove (book or author)",
     )
-    parser.add_argument("--clear", action="store_true")
+    actions.add_argument("--clear", action="store_true")
     parser.add_argument("--format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
@@ -296,6 +300,7 @@ def exempt(context, argv: list[str]) -> int:
     if args.list or (
         args.books is None
         and args.authors is None
+        and args.author is None
         and args.remove is None
         and not args.clear
     ):
@@ -369,9 +374,9 @@ def exempt(context, argv: list[str]) -> int:
                 else f"no exempt set [{args.remove}]"
             )
         return 0 if removed else 1
-    if args.books:
+    if args.books is not None:
         try:
-            entry = _parse_ids(args.books)
+            entry = list(dict.fromkeys(_parse_ids(args.books)))
         except ValueError as exc:
             print(f"ERROR: invalid --books: {exc}", file=sys.stderr)
             return 2
@@ -380,8 +385,9 @@ def exempt(context, argv: list[str]) -> int:
             return 2
         lib["bookExemptions"].append(entry)
         bucket = "bookExemptions"
-    elif args.authors:
-        entry = [a.strip() for a in args.authors.split(",") if a.strip()]
+    else:
+        names = args.author if args.author is not None else args.authors.split(",")
+        entry = list(dict.fromkeys(name.strip() for name in names if name.strip()))
         if len(entry) < 2:
             print(
                 "ERROR: an exempt set needs at least two author names",
@@ -390,8 +396,6 @@ def exempt(context, argv: list[str]) -> int:
             return 2
         lib["authorExemptions"].append(entry)
         bucket = "authorExemptions"
-    else:
-        return 0
     context.save_config(config)
     if _emit_json(context, args, {"action": "add", "bucket": bucket, "entry": entry}):
         return 2
@@ -428,8 +432,13 @@ def variations(context, argv: list[str]) -> int:
     names = _unique_names(db, args.item)
     clusters: dict = defaultdict(set)
     for name in names:
-        clusters[matching._variation_hash(name, args.item, args.match)].add(name)
+        for key in matching._variation_keys(name, args.item, args.match):
+            if key:
+                clusters[key].add(name)
     algorithms._shrink(clusters)
+    groups = list(
+        dict.fromkeys(tuple(sorted(group)) for _, group in sorted(clusters.items()))
+    )
 
     if _emit_json(
         context,
@@ -437,20 +446,20 @@ def variations(context, argv: list[str]) -> int:
         {
             "item": args.item,
             "match": args.match,
-            "clusters": [sorted(c) for c in clusters.values()],
+            "clusters": groups,
         },
     ):
         return 2
     if args.format == "json":
         return 0
-    if not clusters:
+    if not groups:
         print(f"no {args.item} variations under {args.match}")
         return 0
     print(f"variations: {args.item} under {args.match}")
     if not args.quiet:
-        for i, (_key, cluster) in enumerate(sorted(clusters.items()), 1):
-            print(f"  cluster {i}: {' | '.join(sorted(cluster))}")
-    print(f"summary: {len(clusters)} cluster(s) over {len(names)} name(s)")
+        for i, cluster in enumerate(groups, 1):
+            print(f"  cluster {i}: {' | '.join(cluster)}")
+    print(f"summary: {len(groups)} cluster(s) over {len(names)} name(s)")
     return 0
 
 

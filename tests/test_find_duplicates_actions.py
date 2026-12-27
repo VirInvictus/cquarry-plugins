@@ -871,8 +871,39 @@ class TestActions(PluginTestCase):
         self.assertEqual(leftovers, [])
 
     def test_variation_hash_author_soundex_uses_author_length(self) -> None:
-        h = plugin.matching._variation_hash("Sanderson", "authors", "soundex")
+        (h,) = plugin.matching._variation_keys("Sanderson", "authors", "soundex")
         self.assertEqual(len(h), plugin.DEFAULT_AUTHOR_SOUNDEX)
+
+    def test_variation_entity_drop_words_and_reversed_author_cluster(self):
+        variation = plugin.matching._variation_keys
+        self.assertEqual(
+            variation("The Éditions Ltd", "publishers", "similar"), ("editions",)
+        )
+        self.assertEqual(
+            variation("A École And The Arts", "series", "similar"), ("ecole arts",)
+        )
+        self.assertEqual(
+            variation("Thé Art", "tags", "soundex"), variation("Art", "tags", "soundex")
+        )
+        self.assertEqual(
+            variation("A. Éditions LLC", "publishers", "fuzzy"), ("a editions",)
+        )
+        _seed_library(
+            self.scratch, [("One", ["John Smith"], None), ("Two", ["Smith John"], None)]
+        )
+        code, out = self._run(
+            [
+                "variations",
+                "--item",
+                "authors",
+                "--match",
+                "similar",
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out)["clusters"], [["John Smith", "Smith John"]])
 
     def test_variations_reads_entities_without_get_book(self) -> None:
         _seed_library(

@@ -31,6 +31,13 @@ plugin = load_plugin("find_duplicates")
 
 
 class TestMatcherLadder(unittest.TestCase):
+    def test_format_preference_ranks_any_format_above_no_format(self):
+        books = {1: {}, 2: {"formats": ["CBZ", "DJVU"]}, 3: {"formats": ["EPUB"]}}
+        self.assertEqual(
+            plugin.algorithms._rank_group([1, 2, 3], books, ("format",)),
+            [3, 2, 1],
+        )
+
     def test_soundex_classic_pair(self) -> None:
         self.assertEqual(plugin.matching._soundex("Robert", 4), "R163")
         self.assertEqual(plugin.matching._soundex("Rupert", 4), "R163")
@@ -458,6 +465,93 @@ class TestVerbs(PluginTestCase):
         self.assertIn(str(self.scratch.resolve()), cache_data)
         self.assertFalse(
             (self._context().config_path().parent / "sha_cache.json").exists()
+        )
+
+    def test_malformed_binary_cache_slots_are_rehashed(self):
+        self._seed([("Book One", ["Example"], None), ("Book Two", ["Other"], None)])
+        entries = {}
+        with db_connect(self.scratch) as conn:
+            for book_id, folder in conn.execute("SELECT id, path FROM books"):
+                conn.execute(
+                    "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?, 'EPUB', 4, 'E')",
+                    (book_id,),
+                )
+                epub = self.scratch.parent / folder / "E.epub"
+                epub.parent.mkdir()
+                epub.write_bytes(b"same")
+                entries[f"{book_id}:EPUB"] = {
+                    "path": str(epub),
+                    "size": 4,
+                    "mtime": epub.stat().st_mtime,
+                }
+        key = str(self.scratch.resolve())
+        cache = self._context().cache_dir() / "sha_cache.json"
+        for broken in (None, [], dict(entries), dict.fromkeys(entries, "bad")):
+            with self.subTest(broken=broken):
+                cache.write_text(json.dumps({key: broken}), encoding="utf-8")
+                code, out = self._search(["search", "--type", "binary"])
+                self.assertEqual(code, 0, out)
+                self.assertIn("1 group(s)", out)
+                repaired = json.loads(cache.read_text())[key]
+                self.assertTrue(
+                    all(len(repaired[entry]["sha"]) == 64 for entry in entries)
+                )
+
+    def test_title_author_cross_library_skips_authorless_records(self):
+        same = [("Shared title", [], None)]
+        self._seed(same)
+        other = build_scratch(self.tmp / "authorless")
+        clear_scratch(other)
+        _seed_library(other, same)
+        for library in (self.scratch, other):
+            with db_connect(library) as conn:
+                conn.execute("DELETE FROM books_authors_link")
+        for matcher, count in (("identical", 0), ("ignore", 1)):
+            with self.subTest(matcher=matcher):
+                code, out = self._search(
+                    [
+                        "search",
+                        "--against",
+                        str(other),
+                        "--type",
+                        "titleauthor",
+                        "--author-match",
+                        matcher,
+                        "--format",
+                        "json",
+                    ]
+                )
+                self.assertEqual(code, 0, out)
+                self.assertEqual(json.loads(out)["count"], count)
+
+    def test_exempt_actions_require_distinct_members_and_exact_names(self):
+        for options in (
+            ["--list", "--clear"],
+            ["--books", "1,1"],
+            ["--authors", "Example, Example"],
+            ["--author", "Same", "--author", "Same"],
+            ["--authors", "One,Two", "--author", "Three"],
+        ):
+            with self.subTest(options=options):
+                code, _, err = self.run_verb(["exempt", *options])
+                self.assertEqual(code, 2, err)
+        code, out, err = self.run_verb(
+            [
+                "exempt",
+                "--author",
+                "Smith, Jane",
+                "--author",
+                "Jane Smith",
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["entry"], ["Smith, Jane", "Jane Smith"])
+        code, out, err = self.run_verb(["exempt", "--format", "json"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            json.loads(out)["authorExemptions"], [["Smith, Jane", "Jane Smith"]]
         )
 
     def test_exempt_remove_author_when_book_exemptions_exist(self) -> None:

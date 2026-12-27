@@ -410,7 +410,8 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
         else:
             all_caches = _load_sha_cache(cache_path)
         library_key = str(Path(context.db_path).resolve())
-        cache = dict(all_caches.get(library_key, {}))
+        library_cache = all_caches.get(library_key)
+        cache = dict(library_cache) if isinstance(library_cache, dict) else {}
         dirty = False
         sizes: dict = defaultdict(set)
         scope = {
@@ -437,7 +438,9 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
                     key = f"{book_id}:{fmt}"
                     cached = cache.get(key)
                     if (
-                        cached
+                        isinstance(cached, dict)
+                        and isinstance(cached.get("sha"), str)
+                        and cached["sha"]
                         and cached.get("mtime") == mtime
                         and cached.get("size") == size
                         and cached.get("path") == str(path)
@@ -534,11 +537,11 @@ def _rank_group(book_ids, books_by_id, criteria):
         formats = set(book.get("formats") or ())
         format_score = next(
             (
-                len(FORMAT_PREFERENCE) - i
+                len(FORMAT_PREFERENCE) + 1 - i
                 for i, fmt in enumerate(FORMAT_PREFERENCE)
                 if fmt in formats
             ),
-            0,
+            int(bool(formats)),
         )
         scores = {
             "format": format_score,
@@ -695,12 +698,7 @@ def _cross_library(context, args, db, *, targets=None):
                     if author_eval is None:
                         hashes[title_hash].add(bid)
                         continue
-                    authors = list(book.get("authors") or [])
-                    if not authors:
-                        if args.title_match != "ignore":
-                            hashes[title_hash].add(bid)
-                        continue
-                    for author in authors:
+                    for author in book.get("authors") or ():
                         ahash, rev = author_eval(author)
                         hashes[title_hash + ahash].add(bid)
                         if rev and rev != ahash:
