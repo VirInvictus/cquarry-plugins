@@ -167,62 +167,67 @@ def containment_candidates(sketches: dict[int, frozenset[int]]) -> set[tuple[int
     return {p for p, n in counts.items() if n >= _SKETCH_MIN_SHARED}
 
 
+def _epub_members(archive, *, max_package_bytes=None):
+    def read_package(name):
+        if max_package_bytes is None:
+            return ET.fromstring(archive.read(name))
+        with archive.open(name) as member:
+            raw = member.read(max_package_bytes + 1)
+        if len(raw) > max_package_bytes:
+            raise ValueError("EPUB package metadata exceeds the comparison limit")
+        return ET.fromstring(raw)
+
+    names = set(archive.namelist())
+    docs = []
+    expected = 0
+    try:
+        container = read_package("META-INF/container.xml")
+        opf_name = next(
+            (
+                element.get("full-path")
+                for element in container.iterfind(".//{*}rootfile")
+                if element.get("full-path")
+            ),
+            None,
+        )
+        if opf_name:
+            opf = read_package(opf_name)
+            manifest = {
+                element.get("id"): element.get("href")
+                for element in opf.iterfind(".//{*}item")
+                if element.get("id") and element.get("href")
+            }
+            base = posixpath.dirname(opf_name)
+            for element in opf.iterfind(".//{*}itemref"):
+                expected += 1
+                href = manifest.get(element.get("idref"))
+                if href:
+                    full = posixpath.normpath(
+                        posixpath.join(base, unquote(href.split("#", 1)[0]))
+                    )
+                    if full in names:
+                        docs.append(full)
+    except KeyError, ET.ParseError:
+        docs = []
+    if docs:
+        return docs, len(docs) == expected
+    # Include XML content documents while excluding packaging files.
+    return sorted(
+        name
+        for name in names
+        if name.lower().endswith((".xhtml", ".html", ".htm"))
+        or (name.lower().endswith(".xml") and not name.lower().startswith("meta-inf/"))
+    ), False
+
+
 def epub_text(path: Path) -> str:
     """Spine-ordered text from an EPUB; all html entries as a fallback."""
-    with zipfile.ZipFile(path) as z:
-        names = set(z.namelist())
-        docs: list[str] = []
-        try:
-            container = ET.fromstring(z.read("META-INF/container.xml"))
-            opf_name = next(
-                (
-                    el.get("full-path")
-                    for el in container.iter()
-                    if el.tag.rsplit("}", 1)[-1] == "rootfile" and el.get("full-path")
-                ),
-                None,
-            )
-            if opf_name:
-                opf = ET.fromstring(z.read(opf_name))
-                manifest = {
-                    el.get("id"): el.get("href")
-                    for el in opf.iter()
-                    if el.tag.rsplit("}", 1)[-1] == "item"
-                    and el.get("id")
-                    and el.get("href")
-                }
-                base = posixpath.dirname(opf_name)
-                for el in opf.iter():
-                    if el.tag.rsplit("}", 1)[-1] != "itemref":
-                        continue
-                    href = manifest.get(el.get("idref"))
-                    if href:
-                        full = posixpath.normpath(
-                            posixpath.join(base, unquote(href.split("#", 1)[0]))
-                        )
-                        if full in names:
-                            docs.append(full)
-        except KeyError, ET.ParseError:
-            docs = []
-        if not docs:
-            # Issue #77's sibling: .xml documents valid EPUBs carry as
-            # spine content are content too, with the packaging XMLs
-            # (META-INF/, .opf, .ncx) excluded so they never read as
-            # prose.
-            docs = sorted(
-                n
-                for n in names
-                if n.lower().endswith((".xhtml", ".html", ".htm"))
-                or (
-                    n.lower().endswith(".xml")
-                    and not n.lower().startswith("meta-inf/")
-                    and not n.lower().endswith((".opf", ".ncx"))
-                )
-            )
+    with zipfile.ZipFile(path) as archive:
+        docs, _ = _epub_members(archive)
         parts = []
         for name in docs:
             try:
-                raw = z.read(name).decode("utf-8", "replace")
+                raw = archive.read(name).decode("utf-8", "replace")
             except KeyError:
                 continue
             parts.append(html.unescape(_TAG_RE.sub(" ", _NON_PROSE_RE.sub(" ", raw))))
@@ -492,4 +497,6 @@ def scan(context, argv: list[str]) -> int:
 
 
 def register(context):
-    return {"scan": scan}
+    from .compare import compare
+
+    return {"scan": scan, "compare": compare}

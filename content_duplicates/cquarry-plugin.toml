@@ -1,11 +1,11 @@
 schema = 1
 name = "content_duplicates"
-version = "0.2.3"
+version = "0.3.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
 entry = "plugin:register"
-description = "Find duplicate and substantially overlapping book contents."
+description = "Find duplicate or overlapping book contents and compare explicit formats."
 
 [requires]
 cquarry = ">=1.32.0"

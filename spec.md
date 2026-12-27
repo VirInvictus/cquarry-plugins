@@ -172,6 +172,12 @@ coverage. Library Codes records classification evidence per MODS record.
 Conflicting schemes and ambiguous matches are held. Explicit record choice
 applies to one book through the existing write gate.
 
+Content Duplicates can compare two to eight explicit loose files or
+catalogued formats. The read-only report separates exact byte identity
+from directional text overlap and records matched, missing, extra,
+reordered, and unverified segments. Coverage is explicitly limited by
+the extractor and the comparison budget.
+
 ### Upstream Calibre worker processes
 
 Count Pages keeps its handler stdlib-only and calls the installed Calibre

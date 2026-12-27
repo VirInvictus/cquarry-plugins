@@ -1,5 +1,11 @@
 # Patchnotes
 
+## v0.26.0 (2026-12-27): Compare explicit ebook editions and omnibus segments
+
+- Compare explicitly selected loose files and held formats offline. Report
+  exact file identity, directional text overlap, EPUB or PDF segment
+  matches, and incomplete or unknown coverage (#128).
+
 ## v0.25.0 (2026-12-27): Report ISBN and catalog-record provenance
 
 - Add bounded ISBN and date evidence with source-format digests, EPUB and

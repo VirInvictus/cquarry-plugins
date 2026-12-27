@@ -16,6 +16,7 @@ from tests._harness import (
     build_authentic_scratch,
     db_connect,
     load_plugin,
+    offline_network,
     write_epub_fixture,
 )
 
@@ -280,6 +281,134 @@ class TestCurationPlugins(PluginTestCase):
             with self.subTest(name=name, args=args):
                 rc, out, err = self.run_scan(name, *args)
                 self.assertEqual((rc, out), (2, ""), err)
+
+    def test_content_compare_reports_directional_omnibus_segment_coverage(self):
+        from tests.test_extract_isbn import CONTAINER, _opf
+
+        chapter = {
+            name: " ".join(f"{name}word{i}" for i in range(300))
+            for name in ("alpha", "beta", "missing", "bonus")
+        }
+
+        def build(path, names):
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("META-INF/container.xml", CONTAINER)
+                archive.writestr("content.opf", _opf(len(names)))
+                for i, name in enumerate(names, 1):
+                    archive.writestr(f"doc{i}.xhtml", f"<p>{chapter[name]}</p>")
+
+        loose = self.tmp / "loose.epub"
+        build(loose, ("alpha", "beta", "missing"))
+        held = self.put_format(
+            1, "epub", lambda path: build(path, ("beta", "alpha", "bonus"))
+        )
+        report = self.tmp / "compare.json"
+        before = (loose.read_bytes(), held.read_bytes(), self.scratch.read_bytes())
+        with offline_network():
+            rc, out, err = self.run_verb(
+                [
+                    "compare",
+                    "--file",
+                    str(loose),
+                    "--held",
+                    "1:EPUB",
+                    "--format",
+                    "json",
+                    "--json",
+                    str(report),
+                ],
+                plugin_name="content_duplicates",
+                capabilities=("read",),
+            )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(report.read_text(), out)
+        payload = json.loads(out)
+        self.assertEqual(payload["inputs"][1]["book_id"], 1)
+        self.assertEqual(payload["inputs"][0]["segments"][0]["member"], "doc1.xhtml")
+        self.assertEqual({row["coverage"] for row in payload["inputs"]}, {"complete"})
+        self.assertNotEqual(
+            payload["inputs"][0]["sha256"], payload["inputs"][1]["sha256"]
+        )
+        (pair,) = payload["comparisons"]
+        self.assertFalse(pair["exact_bytes"])
+        self.assertAlmostEqual(pair["overlap"]["left_in_right"], 2 / 3, places=3)
+        self.assertEqual(pair["missing_from_right"], [3])
+        self.assertEqual(pair["extra_in_right"], [3])
+        self.assertEqual(pair["reordered"], [{"left": 2, "right": 1}])
+        self.assertEqual(
+            [(item["left"], item["right"]) for item in pair["segments"]],
+            [(1, 2), (2, 1)],
+        )
+        self.assertTrue(all(item["exact_normalized_text"] for item in pair["segments"]))
+        self.assertEqual(
+            (loose.read_bytes(), held.read_bytes(), self.scratch.read_bytes()), before
+        )
+
+    def test_content_compare_distinguishes_exact_bytes_translation_and_unknown(self):
+        loose = self.tmp / "source.txt"
+        same = self.tmp / "same.txt"
+        translation = self.tmp / "other.txt"
+        corrupt = self.tmp / "bad.epub"
+        short = self.tmp / "short.txt"
+        loose.write_text(" ".join(f"english{i}" for i in range(80)))
+        same.write_bytes(loose.read_bytes())
+        translation.write_text(" ".join(f"traducción{i}" for i in range(80)))
+        corrupt.write_bytes(b"broken ZIP")
+        short.write_text("a short string")
+        args = ["compare", "--format", "json"]
+        for item in (loose, same, translation, corrupt, short):
+            args += ["--file", str(item)]
+        rc, out, err = self.run_verb(
+            args, plugin_name="content_duplicates", capabilities=("read",)
+        )
+        self.assertEqual(rc, 0, err)
+        payload = json.loads(out)
+        pairs = {(pair["left"], pair["right"]): pair for pair in payload["comparisons"]}
+        self.assertTrue(pairs[1, 2]["exact_bytes"])
+        self.assertEqual(pairs[1, 3]["overlap"]["left_in_right"], 0.0)
+        self.assertEqual(pairs[1, 4]["coverage"], "unknown")
+        self.assertEqual(pairs[1, 5]["left_unverified"], [1])
+        self.assertEqual(pairs[1, 5]["missing_from_right"], [])
+
+        alias = self.tmp / "alias.txt"
+        alias.hardlink_to(loose)
+        for opts in (
+            [],
+            ["--held", "1:"],
+            ["--file", str(alias), "--file", str(loose)],
+            ["--file", str(loose), "--file", str(same), "--json", str(alias)],
+        ):
+            with self.subTest(opts=opts):
+                rc, _, err = self.run_verb(
+                    ["compare", *opts],
+                    plugin_name="content_duplicates",
+                    capabilities=("read",),
+                )
+                self.assertEqual(rc, 2, err)
+        self.assertEqual(alias.read_bytes(), loose.read_bytes())
+
+    def test_content_compare_with_real_pdf_pages(self):
+        import shutil
+        from tests.test_extract_isbn import _make_pdf, _make_epub
+
+        if not shutil.which("pdftotext"):
+            self.skipTest("Poppler text extraction is unavailable")
+        text = " ".join(f"{a}{b}" for a in "abc" for b in "abcdefgh")
+        pdf = self.tmp / "input.pdf"
+        epub = self.tmp / "input.epub"
+        _make_pdf(pdf, 1, {1: text})
+        _make_epub(epub, [f"<p>{text}</p>"])
+        code, out, err = self.run_verb(
+            ["compare", "--file", str(pdf), "--file", str(epub), "--format", "json"],
+            plugin_name="content_duplicates",
+            capabilities=("read",),
+        )
+        self.assertEqual(code, 0, err)
+        report = json.loads(out)
+        self.assertEqual(report["inputs"][0]["segments"][0]["page"], 1)
+        self.assertTrue(
+            report["comparisons"][0]["segments"][0]["exact_normalized_text"]
+        )
 
     def test_content_duplicates_fingerprints_claimed_formats(self):
         text = " ".join(f"word{number}" for number in range(600))
