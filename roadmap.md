@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.24.0. The plugin system is Phase 21 of the
+Updated as of v0.25.0. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -43,3 +43,4 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.23.8 | 2026-12-27 | Reduce repeated scans and writes, and expand offline plugin regression coverage. |
 | v0.23.9 | 2026-12-27 | Align independent plugin CLI contracts and simplify duplicated internal code. |
 | v0.24.0 | 2026-12-27 | Adopt clean tag-hierarchy search for nine plugins and reconcile CLI guidance. |
+| v0.25.0 | 2026-12-27 | Report ISBN, date, and classification evidence with source identity and review outcomes. |

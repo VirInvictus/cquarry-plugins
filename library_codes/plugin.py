@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import hashlib
 import json
 import math
 import os
@@ -14,9 +15,10 @@ import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 
-from cquarry.helpers import unpipe_author
+from cquarry.helpers import isbn_check_digit_is_valid, to_isbn13, unpipe_author
 from vir_tui import core as ui
 
 SRU_BASE = "http://lx2.loc.gov:210/LCDB"
@@ -323,6 +325,213 @@ def parse_mods_for_author(raw: bytes, author: str, title: str) -> dict[str, str]
     )
 
 
+def _text_values(element, path):
+    return [
+        (node.text or "").strip()[:500]
+        for node in element.findall(path, MODS_NS)
+        if (node.text or "").strip()
+    ]
+
+
+def _record_evidence(raw, query, source):
+    records = []
+    for index, record in enumerate(_parse_srw(raw).iterfind(f".//{SRW_NS}record"), 1):
+        for mods in record.findall(f"./{SRW_NS}recordData/mods:mods", MODS_NS):
+            lccn = next(iter(_text_values(mods, "./mods:identifier[@type='lccn']")), "")
+            lccn = "".join(lccn.split()).lower()
+            uri = (
+                f"https://lccn.loc.gov/{lccn}"
+                if re.fullmatch(r"[a-z]{0,3}[0-9]{8,10}", lccn)
+                else None
+            )
+            record_id = (
+                record.findtext(f"./{SRW_NS}recordIdentifier") or lccn or ""
+            ).strip()[:256] or None
+            titles = []
+            for title in mods.findall("./mods:titleInfo", MODS_NS):
+                parts = [
+                    title.findtext(f"./mods:{name}", "", MODS_NS)
+                    for name in ("nonSort", "title", "subTitle")
+                ]
+                value = " ".join(part.strip() for part in parts if part.strip())
+                if value:
+                    titles.append(value[:500])
+            codes = []
+            for field in mods.findall("./mods:classification", MODS_NS):
+                scheme = (field.get("authority") or "").lower()
+                value = (field.text or "").strip()[:150]
+                if scheme in _CODE_GUARDS and _CODE_GUARDS[scheme](value):
+                    codes.append(
+                        {
+                            "scheme": scheme,
+                            "authority": field.get("authority"),
+                            "value": value,
+                        }
+                    )
+            records.append(
+                {
+                    "position": index,
+                    "record_id": record_id,
+                    "record_url": uri,
+                    "titles": titles,
+                    "authors": _record_authors(mods)[:20],
+                    "contributor_roles": [
+                        {
+                            "name_parts": _text_values(name, "./mods:namePart"),
+                            "roles": _text_values(name, "./mods:role/mods:roleTerm"),
+                        }
+                        for name in mods.findall("./mods:name", MODS_NS)[:20]
+                    ],
+                    "identifiers": [
+                        {
+                            "type": node.get("type"),
+                            "value": (node.text or "").strip()[:256],
+                        }
+                        for node in mods.findall("./mods:identifier", MODS_NS)[:30]
+                        if (node.text or "").strip()
+                    ],
+                    "dates": _text_values(mods, "./mods:originInfo/mods:dateIssued"),
+                    "editions": _text_values(mods, "./mods:originInfo/mods:edition"),
+                    "formats": _text_values(
+                        mods, "./mods:physicalDescription/mods:form"
+                    ),
+                    "classifications": codes,
+                }
+            )
+    return {
+        "_catalog": {
+            "query": query,
+            "query_url": source,
+            "retrieved_at": datetime.now(UTC).isoformat(),
+            "response_sha256": hashlib.sha256(raw).hexdigest(),
+            "records": records,
+        }
+    }
+
+
+def _match_record(record, target, via):
+    wanted_title = _words(target["title"])
+    titles = record["titles"]
+    match_title = any(
+        wanted_title
+        in (_words(title), _words(re.sub(r"^(?:the|a|an)\s+", "", title, flags=re.I)))
+        for title in titles
+    )
+    names = record["authors"]
+    author = next(iter(target.get("authors") or ()), "")
+    compatible_author = author_matches(names, author) if author else False
+    full_name = bool(
+        author
+        and _name_parts(unpipe_author(author))[1]
+        and any(
+            _name_parts(name)[1] and author_matches([name], author) for name in names
+        )
+    )
+    isbn = to_isbn13(target["isbn"])
+    observed = {
+        normalized
+        for item in record["identifiers"]
+        if item["type"] == "isbn"
+        and (raw := re.split(r"\s*\(", item["value"], maxsplit=1)[0])
+        and isbn_check_digit_is_valid(raw)
+        and (normalized := to_isbn13(raw))
+    }
+    if titles and not match_title:
+        return "conflict", "catalogue title differs"
+    if names and author and not compatible_author:
+        return "conflict", "catalogue contributor differs"
+    if via == "isbn" and isbn is not None and isbn in observed:
+        if len(observed) > 1:
+            return "ambiguous", "catalogue record lists several distinct ISBNs"
+        return "edition", None
+    if via == "isbn" and observed:
+        return "conflict", "catalogue ISBN differs"
+    if match_title and compatible_author:
+        if full_name and via == "work":
+            return "work", None
+        return (
+            "ambiguous",
+            "exact edition ISBN or full contributor evidence is unavailable",
+        )
+    return "ambiguous", "record lacks corroborating work or edition evidence"
+
+
+def _select_classifications(response, target, via, record_id, cached):
+    catalog = response.get("_catalog") if isinstance(response, dict) else None
+    if not isinstance(catalog, dict) or not isinstance(catalog.get("records"), list):
+        legacy = sanitize_codes(response)
+        return {}, {
+            "status": "review_required" if legacy else "miss",
+            "source": "legacy_cache" if cached else "unavailable",
+            "via": via,
+            "legacy_codes": legacy,
+            "records": [],
+            "selected": {},
+            "conflicts": {},
+        }
+
+    records = []
+    choices = {scheme: {} for scheme in _CODE_GUARDS}
+    for record in catalog["records"]:
+        if not isinstance(record, dict):
+            continue
+        try:
+            kind, reason = _match_record(record, target, via)
+            codes = record["classifications"]
+        except KeyError, TypeError, AttributeError, IndexError:
+            continue
+        records.append({**record, "match": kind, "reason": reason})
+        if record_id is None:
+            eligible = kind in ("edition", "work")
+        else:
+            eligible = kind != "conflict" and record.get("record_id") == record_id
+        if not eligible:
+            continue
+        for code in codes:
+            scheme, value = code.get("scheme"), code.get("value")
+            if (
+                scheme in choices
+                and isinstance(value, str)
+                and _CODE_GUARDS[scheme](value)
+            ):
+                choices[scheme].setdefault(value, []).append(
+                    {
+                        "record_id": record.get("record_id"),
+                        "record_url": record.get("record_url"),
+                        "position": record.get("position"),
+                    }
+                )
+    selected = {}
+    conflicts = {}
+    for scheme, values in choices.items():
+        if len(values) == 1:
+            value, owners = next(iter(values.items()))
+            selected[scheme] = {"value": value, "records": owners}
+        elif values:
+            conflicts[scheme] = values
+    status = (
+        "review_required"
+        if conflicts
+        or (any(row.get("classifications") for row in records) and not selected)
+        else "matched"
+        if selected
+        else "miss"
+    )
+    if record_id and not selected:
+        status = "review_required"
+    decision = {
+        **catalog,
+        "source": "cache" if cached else "live",
+        "via": via,
+        "status": status,
+        "records": records,
+        "selected": selected,
+        "conflicts": conflicts,
+        "reviewed_record_id": record_id,
+    }
+    return {scheme: item["value"] for scheme, item in selected.items()}, decision
+
+
 def fetch_codes(
     network,
     cql: str,
@@ -333,7 +542,8 @@ def fetch_codes(
     max_records: int = 5,
     author: str | None = None,
     title: str = "",
-) -> dict[str, str] | None:
+    evidence: bool = False,
+) -> dict | None:
     """Query LoC with one CQL string. Returns a dict (possibly empty) or None
     on failure.
 
@@ -371,6 +581,16 @@ def fetch_codes(
                 )
             except ValueError as exc:
                 raise SRUResponseError(str(exc)) from exc
+            if evidence:
+                result = _record_evidence(raw, cql, sru_url(cql, max_records))
+                # Expose flat cache values for older readers. The current
+                # writer always makes its decision from the recorded candidates.
+                result.update(
+                    parse_mods(raw)
+                    if author is None
+                    else parse_mods_for_author(raw, author, title)
+                )
+                return result
             if author is None:
                 return parse_mods(raw)
             return parse_mods_for_author(raw, author, title)
@@ -662,6 +882,10 @@ def _scan(context, argv: list[str]) -> int:
     ap.add_argument(
         "--no-cache", action="store_true", help="ignore and do not update the cache"
     )
+    ap.add_argument(
+        "--record-id",
+        help="use one reviewed SRU record for an explicitly selected book",
+    )
     ap.add_argument("--quiet", action="store_true", help="suppress per-book lines")
     ap.add_argument(
         "--json", type=Path, metavar="FILE", help="also write the JSON report"
@@ -764,6 +988,11 @@ def _scan(context, argv: list[str]) -> int:
         print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return finish(2)
 
+    if args.record_id is not None and (
+        not args.record_id.strip() or not args.id or len(ids or ()) != 1
+    ):
+        raise ValueError("--record-id requires one explicit book ID")
+
     prefixes = (
         [p.strip() for p in args.tag.split(",") if p.strip()] if args.tag else None
     )
@@ -773,7 +1002,8 @@ def _scan(context, argv: list[str]) -> int:
         return finish(0)
     selected = len(targets)
     want_ddc = args.all_codes
-    if not args.refresh:
+    replacing = args.refresh or args.record_id is not None
+    if not replacing:
         targets = [t for t in targets if _needs_query(t, want_ddc)]
     if args.sample and args.sample < len(targets):
         targets = random.Random(args.seed).sample(targets, args.sample)
@@ -831,7 +1061,7 @@ def _scan(context, argv: list[str]) -> int:
     def lookup(cql, **options):
         if queried:
             time.sleep(args.delay)
-        return fetch_codes(network, cql, args.timeout, **options)
+        return fetch_codes(network, cql, args.timeout, evidence=True, **options)
 
     def record_lookup(key, codes):
         nonlocal queried
@@ -866,11 +1096,11 @@ def _scan(context, argv: list[str]) -> int:
             isbn = t["isbn"]
             cached = read_cache.get(isbn)
             if cached is not None:
-                codes = sanitize_codes(cached)
+                response = cached
                 src = "cache"
             else:
                 try:
-                    codes = lookup(isbn_query(isbn), strict=(queried == 0))
+                    response = lookup(isbn_query(isbn), strict=(queried == 0))
                 except SRUDiagnostic as e:
                     ui.tqdm.write(
                         ui.error(
@@ -882,9 +1112,22 @@ def _scan(context, argv: list[str]) -> int:
                     failed_ids.append(t["id"])
                     aborted = True
                     return finish(1)
-                record_lookup(isbn, codes)
-                if codes is None:
+                record_lookup(isbn, response)
+                if response is None:
                     failed_ids.append(t["id"])
+                    results.append(
+                        {
+                            **t,
+                            "lcc": None,
+                            "ddc": None,
+                            "via": "isbn",
+                            "classification": {
+                                "status": "failed",
+                                "query": isbn_query(isbn),
+                                "records": [],
+                            },
+                        }
+                    )
                     consecutive_failures += 1
                     if not quiet:
                         ui.tqdm.write(
@@ -899,7 +1142,20 @@ def _scan(context, argv: list[str]) -> int:
                     continue
                 consecutive_failures = 0
                 src = "loc"
-            if not codes and args.sru_fallback and t.get("authors"):
+            codes, candidate_evidence = _select_classifications(
+                response, t, "isbn", args.record_id, src == "cache"
+            )
+            if (
+                not codes
+                and args.sru_fallback
+                and t.get("authors")
+                and (
+                    candidate_evidence["status"] == "miss"
+                    or (
+                        args.record_id is not None and not candidate_evidence["records"]
+                    )
+                )
+            ):
                 # A clean ISBN miss, fresh OR cached-out (a resume re-run
                 # must get the work-level retry too): one paced
                 # title-fragment query with 20 records back, filtered
@@ -917,7 +1173,9 @@ def _scan(context, argv: list[str]) -> int:
                 wcached = None if args.refresh else read_cache.get(wkey)
                 if wcached is not None:
                     if wcached:
-                        codes = sanitize_codes(wcached)
+                        codes, candidate_evidence = _select_classifications(
+                            wcached, t, "work", args.record_id, True
+                        )
                         src = "cache-work"
                 elif surname:
                     wcodes = lookup(
@@ -928,6 +1186,12 @@ def _scan(context, argv: list[str]) -> int:
                     )
                     record_lookup(wkey, wcodes)
                     if wcodes is None:
+                        candidate_evidence = {
+                            "status": "failed",
+                            "query": work_query(frag),
+                            "via": "work",
+                            "records": [],
+                        }
                         consecutive_failures += 1
                         if reached_failure_limit():
                             aborted = True
@@ -935,7 +1199,9 @@ def _scan(context, argv: list[str]) -> int:
                     else:
                         consecutive_failures = 0
                         if wcodes:
-                            codes = wcodes
+                            codes, candidate_evidence = _select_classifications(
+                                wcodes, t, "work", args.record_id, False
+                            )
                             src = "loc-work"
 
             # The catch-all guard (issue #10): whatever path produced codes
@@ -944,11 +1210,23 @@ def _scan(context, argv: list[str]) -> int:
             codes = sanitize_codes(codes)
             lcc, ddc = codes.get("lcc"), codes.get("ddc")
             via = "work" if src in ("loc-work", "cache-work") else "isbn"
-            results.append({**t, "lcc": lcc, "ddc": ddc, "via": via})
+            results.append(
+                {
+                    **t,
+                    "lcc": lcc,
+                    "ddc": ddc,
+                    "via": via,
+                    "classification": candidate_evidence,
+                }
+            )
+            if not quiet and candidate_evidence["status"] == "review_required":
+                ui.tqdm.write(
+                    f"  #{t['id']}: classification held for review; see the JSON report"
+                )
 
-            if lcc and (args.refresh or not t["has_lcc"]):
+            if lcc and (replacing or not t["has_lcc"]):
                 writes.append((t["id"], "lcc", lcc))
-            if want_ddc and ddc and (args.refresh or not t["has_ddc"]):
+            if want_ddc and ddc and (replacing or not t["has_ddc"]):
                 # DDC rides the same SRU response; store it whenever it was
                 # asked for and found, even for a book the catalogue has no
                 # LCC for (the old nesting silently dropped exactly those).

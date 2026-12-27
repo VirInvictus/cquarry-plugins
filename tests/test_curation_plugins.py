@@ -375,6 +375,72 @@ class TestCurationPlugins(PluginTestCase):
                 plugin.check_djvu(self.tmp / "page.djvu"), ["DJVU_SUSPECT_PAGES:1"]
             )
 
+    def test_isbn_evidence_reports_binding_location_digest_and_dates(self):
+        from hashlib import sha256
+        from tests.test_extract_isbn import CONTAINER, _opf
+
+        def build(path):
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("META-INF/container.xml", CONTAINER)
+                archive.writestr("content.opf", _opf(2))
+                archive.writestr(
+                    "doc1.xhtml",
+                    "Copyright 2001. All rights reserved.\n"
+                    "Paperback ISBN 978-0-14-044568-8\n"
+                    "Ebook ISBN 978-0-7653-3117-5\n"
+                    "First published 1999.\n",
+                )
+                archive.writestr(
+                    "doc2.xhtml", "<p>For bibliography see ISBN 9780195019193.</p>"
+                )
+                archive.writestr(
+                    "extras.xhtml", "<p>Publisher appendix. ISBN 9780140445689.</p>"
+                )
+
+        source = self.put_format(1, "epub", build)
+        code, out, err = self.run_scan(
+            "audit_isbns", "--id", "1", "--evidence", "--format", "json"
+        )
+        self.assertIn(code, (0, 1), err)
+        evidence = json.loads(out)[0]["evidence"]
+        self.assertEqual(evidence["sha256"], sha256(source.read_bytes()).hexdigest())
+        self.assertEqual(evidence["coverage"], "complete")
+        candidates = {row["raw"]: row for row in evidence["candidates"]}
+        self.assertEqual(candidates["978-0-14-044568-8"]["edition_evidence"], "print")
+        self.assertEqual(candidates["978-0-7653-3117-5"]["edition_evidence"], "ebook")
+        self.assertEqual(
+            candidates["9780195019193"]["edition_evidence"], "possible_citation"
+        )
+        invalid = candidates["9780140445689"]
+        self.assertFalse(invalid["checksum_valid"])
+        self.assertEqual(invalid["locator"]["member"], "extras.xhtml")
+        self.assertIsNone(invalid["locator"]["spine_position"])
+        self.assertEqual(
+            {(row["kind"], row["year"]) for row in evidence["dates"]},
+            {("copyright", 2001), ("publication", 1999)},
+        )
+
+    def test_isbn_evidence_partial_or_unreadable_pages_do_not_certify_identity(self):
+        plugin = load_plugin("audit_isbns")
+        source = self.tmp / "scan.pdf"
+        source.write_bytes(b"synthetic PDF")
+        with mock.patch.object(
+            plugin, "_located_units", return_value=([({"page": 1}, "")], 3, False)
+        ):
+            report = plugin._collect_evidence(source, "pdf", "9780140445688")
+        self.assertEqual(report["coverage"], "unknown")
+        self.assertEqual(report["available_units"], 3)
+        self.assertEqual(report["edition_identity"], "no_verified_isbn")
+        with (
+            mock.patch.object(plugin, "pdf_page_count", return_value=2),
+            mock.patch.object(
+                plugin, "_run", return_value="Intro\fISBN 9780140445688\f"
+            ),
+        ):
+            pages, total, complete = plugin._located_units(source, "pdf")
+        self.assertEqual((total, complete), (2, True))
+        self.assertEqual(pages[1], ({"page": 2}, "ISBN 9780140445688"))
+
     def test_audit_isbn_reads_an_epub_body(self):
         def build(path):
             with zipfile.ZipFile(path, "w") as book:

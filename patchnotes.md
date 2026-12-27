@@ -1,5 +1,13 @@
 # Patchnotes
 
+## v0.25.0 (2026-12-27): Report ISBN and catalog-record provenance
+
+- Add bounded ISBN and date evidence with source-format digests, EPUB and
+  page locators, binding cues, validation, and explicit coverage (#126).
+- Report where each classification record came from and why it matched.
+  Hold conflicting or ambiguous codes for review and support choosing a
+  reviewed record for one book (#127).
+
 ## v0.24.0 (2026-12-27): Align search requirements, CLI behavior, and documentation
 
 - Require cquarry 2.19.2 for the nine named search consumers and test the

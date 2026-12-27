@@ -15,7 +15,9 @@ from tests._harness import (
 )
 
 SRU_RESPONSE = b"""<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
-  <records><record><recordData><mods xmlns="http://www.loc.gov/mods/v3">
+  <records><record><recordIdentifier>9912345678</recordIdentifier><recordData><mods xmlns="http://www.loc.gov/mods/v3">
+    <identifier type="isbn">9780140445688</identifier>
+    <identifier type="lccn">9912345678</identifier>
     <classification authority="lcc">PR6023.A93</classification>
     <classification authority="ddc">823.912</classification>
   </mods></recordData></record></records>
@@ -49,6 +51,82 @@ class TestLibraryCodes(PluginTestCase):
                 self.assertEqual(rc, 0, out + err)
                 self.assertEqual(request.call_count, (1, 1, 2)[i])
                 self.assertEqual(json.loads(out)["writes"][0]["value"], "PR6023.A93")
+
+    def test_classification_reports_record_conflicts_and_explicit_choice(self):
+        first = SRU_RESPONSE.partition(b"<records>")[2].partition(b"</records>")[0]
+        second = (
+            first.replace(b"9912345678", b"9912345679")
+            .replace(b"PR6023.A93", b"QA76")
+            .replace(b'<classification authority="ddc">823.912</classification>', b"")
+        )
+        response = SRU_RESPONSE.replace(first, first + second)
+        cache = self.tmp / "record-cache.json"
+        args = [
+            "scan",
+            "--id",
+            "1",
+            "--cache",
+            str(cache),
+            "--format",
+            "json",
+            "--delay",
+            "0",
+        ]
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=lambda *a, **kw: io.BytesIO(response),
+            ) as transport,
+        ):
+            code, out, err = self.run_verb(
+                args, capabilities=("read", "write", "network")
+            )
+            self.assertEqual(code, 0, out + err)
+            report = json.loads(out)
+            decision = report["books"][0]["classification"]
+            self.assertEqual(decision["status"], "review_required")
+            self.assertEqual(set(decision["conflicts"]["lcc"]), {"QA76", "PR6023.A93"})
+            self.assertEqual(report["writes"], [])
+            self.assertEqual(
+                decision["selected"]["ddc"]["records"][0]["record_url"],
+                "https://lccn.loc.gov/9912345678",
+            )
+            self.assertEqual(decision["source"], "live")
+            self.assertEqual(len(decision["response_sha256"]), 64)
+            code, out, err = self.run_verb(
+                [*args, "--record-id", "9912345679"],
+                capabilities=("read", "write", "network"),
+            )
+            self.assertEqual(code, 0, out + err)
+            report = json.loads(out)
+            self.assertEqual(
+                report["writes"], [{"book": 1, "type": "lcc", "value": "QA76"}]
+            )
+            self.assertEqual(report["books"][0]["classification"]["source"], "cache")
+            self.assertEqual(transport.call_count, 1)
+
+    def test_classification_unverified_legacy_cache_and_edition_conflict_are_held(self):
+        plugin = load_plugin("library_codes")
+        target = {
+            "isbn": "9780195019193",
+            "title": "Example",
+            "authors": ["John Smith"],
+        }
+        codes, decision = plugin._select_classifications(
+            {"lcc": "QA76"}, target, "isbn", None, True
+        )
+        self.assertEqual(codes, {})
+        self.assertEqual(decision["source"], "legacy_cache")
+        response = plugin._record_evidence(
+            SRU_RESPONSE, "sample", "https://example.invalid"
+        )
+        codes, decision = plugin._select_classifications(
+            response, target, "isbn", "9912345678", False
+        )
+        self.assertEqual(codes, {})
+        self.assertEqual(decision["status"], "review_required")
+        self.assertEqual(decision["records"][0]["reason"], "catalogue ISBN differs")
 
     def test_host_approval_probe_with_empty_selection(self):
         with offline_network():

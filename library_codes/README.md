@@ -36,3 +36,13 @@ request. `--json FILE` saves a separate machine report.
 use plugin storage with a separate worklist per library.
 Use distinct file paths outside the library. Explicit paths are checked
 even for an empty selection. Defaults are validated when a lookup needs them.
+
+The JSON classification report includes the SRU query, response digest and
+time, live or cached origin, record identifiers and links, observed titles,
+contributors, identifiers, dates and formats, and the records behind each
+selected code. Work matches are reported separately from exact ISBN matches.
+Conflicting codes and unresolved matches are held for review. Use
+`--id BOOK --record-id RECORD` to choose a reviewed candidate from the
+response. A record with contradictory title, contributor, or edition
+evidence remains held. Older cache entries without provenance stay readable.
+Use `--refresh` to obtain verifiable records before applying those codes.

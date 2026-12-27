@@ -166,6 +166,12 @@ unusable cover paths. `fix_normalize_notes` runs the whole-sidecar NFC pass
 through the host's notes gate; selectors do not narrow it, and an absent or
 already-normalized sidecar is a no-op.
 
+Audit ISBNs can add a bounded evidence report with source-format digests,
+per-member or per-page locators, ISBN validation, date candidates, and
+coverage. Library Codes records classification evidence per MODS record.
+Conflicting schemes and ambiguous matches are held. Explicit record choice
+applies to one book through the existing write gate.
+
 ### Upstream Calibre worker processes
 
 Count Pages keeps its handler stdlib-only and calls the installed Calibre

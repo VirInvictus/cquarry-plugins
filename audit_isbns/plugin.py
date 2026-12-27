@@ -105,15 +105,20 @@ Exit codes:
 
 import argparse
 import contextlib
+import hashlib
+import html
+import posixpath
 import json
 import random
 import re
 import subprocess
 import sys
 import unicodedata
+import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from pathlib import Path
+from urllib.parse import unquote
 
 from cquarry.helpers import isbn_check_digit_is_valid, to_isbn13
 from vir_tui import core as ui
@@ -182,51 +187,49 @@ TAG_RE = re.compile(r"<[^>]+>")
 XHTML_SUFFIXES = (".xhtml", ".html", ".htm")
 
 
-def _opf_declared_docs(zf) -> set[str]:
-    """Archive paths the OPF manifest declares as XHTML/HTML content
-    (#110): valid EPUBs legitimately carry extensionless spine docs
-    (the Ice Hunt build names all 39 of them Text/html_split_NNN), and
-    a suffix filter alone skips every one of them."""
-    import posixpath
-    import xml.etree.ElementTree as ET
-    from urllib.parse import unquote
-
-    names = zf.namelist()
+def _opf_members(zf):
+    """Package-declared prose paths and their spine positions."""
+    names = set(zf.namelist())
     try:
-        container = ET.fromstring(zf.read("META-INF/container.xml"))
-    except KeyError, ET.ParseError:
-        package = None
-    else:
+        with zf.open("META-INF/container.xml") as stream:
+            container = ET.fromstring(stream.read(MAX_TEXT_BYTES))
         package = next(
             (
-                path
-                for rootfile in container.iter()
-                if rootfile.tag.rsplit("}", 1)[-1] == "rootfile"
-                and (path := rootfile.get("full-path")) in names
+                elem.get("full-path")
+                for elem in container.iterfind(".//{*}rootfile")
+                if elem.get("full-path") in names
             ),
             None,
         )
+    except KeyError, ET.ParseError:
+        package = None
     if package is None:
-        package = next((name for name in names if name.lower().endswith(".opf")), None)
+        package = next(
+            (name for name in zf.namelist() if name.lower().endswith(".opf")), None
+        )
     if package is None:
-        return set()
-    opf_dir = posixpath.dirname(package)
-    text = zf.read(package).decode("utf-8", "replace")
-    declared: set[str] = set()
-    for tag in re.findall(r"<item\b[^>]*>", text):
-        mhref = re.search(r'href\s*=\s*["\']([^"\']+)["\']', tag)
-        mtype = re.search(r'media-type\s*=\s*["\']([^"\']+)["\']', tag)
-        if not mhref or not mtype:
-            continue
-        if mtype.group(1).strip().lower() not in (
+        return set(), {}
+    try:
+        with zf.open(package) as stream:
+            root = ET.fromstring(stream.read(MAX_TEXT_BYTES))
+    except ET.ParseError:
+        return set(), {}
+    manifest = {}
+    for item in root.iterfind("./{*}manifest/{*}item"):
+        href = item.get("href", "")
+        if href and item.get("media-type", "").strip().lower() in (
             "application/xhtml+xml",
             "text/html",
         ):
-            continue
-        href = unquote(mhref.group(1).split("#", 1)[0])
-        full = posixpath.normpath(posixpath.join(opf_dir, href) if opf_dir else href)
-        declared.add(full)
-    return declared
+            href = unquote(href.split("#", 1)[0])
+            manifest[item.get("id")] = posixpath.normpath(
+                posixpath.join(posixpath.dirname(package), href)
+            )
+    spine = {}
+    for position, item in enumerate(root.iterfind("./{*}spine/{*}itemref"), 1):
+        if item.get("idref") in manifest:
+            spine.setdefault(manifest[item.get("idref")], position)
+    return set(manifest.values()), spine
 
 
 def _is_epub_content_doc(name: str, declared: set[str] | None = None) -> bool:
@@ -307,35 +310,36 @@ def same_registrant(a: str | None, b: str | None) -> bool:
     return a[:REGISTRANT_PREFIX_LEN] == b[:REGISTRANT_PREFIX_LEN]
 
 
-def _scan(text: str) -> tuple[set[str], set[str]]:
-    """Every labelled, checksum-valid ISBN, and the self-identifying subset.
-
-    Bare 978/979 runs join both sets only under corroboration; labelled
-    finds take the original two-tier path (everything counts as printed,
-    only corroborated ones as self-identification).
-    """
-    text = text or ""
-    every: set[str] = set()
-    mine: set[str] = set()
+def _isbn_mentions(text):
+    """Labelled candidates and corroborated bare candidates with offsets."""
+    labelled = []
     for match in ISBN_LABELLED_RE.finditer(text):
-        if not checksum_ok(match.group(1)):
-            continue
-        isbn = to_isbn13(match.group(1))
-        every.add(isbn)
-        window = text[
-            max(0, match.start() - SELF_ID_WINDOW) : match.end() + SELF_ID_WINDOW
-        ]
-        if SELF_ID_RE.search(window):
-            mine.add(isbn)
+        start, end = match.span(1)
+        labelled.append(start)
+        yield start, end, match.group(1), True, _near_rights(text, start, end)
+    starts = set(labelled)
     for match in ISBN_BARE_RE.finditer(text):
-        if not checksum_ok(match.group()):
+        start, end = match.span()
+        if start not in starts and _near_rights(text, start, end):
+            yield start, end, match.group(), False, True
+
+
+def _near_rights(text, start, end):
+    return bool(
+        SELF_ID_RE.search(text[max(0, start - SELF_ID_WINDOW) : end + SELF_ID_WINDOW])
+    )
+
+
+def _scan(text: str) -> tuple[set[str], set[str]]:
+    """Every valid printed ISBN and the corroborated self-identifying subset."""
+    every = set()
+    mine = set()
+    for _, _, raw, _, corroborated in _isbn_mentions(text or ""):
+        if not checksum_ok(raw):
             continue
-        isbn = to_isbn13(match.group())
-        window = text[
-            max(0, match.start() - SELF_ID_WINDOW) : match.end() + SELF_ID_WINDOW
-        ]
-        if SELF_ID_RE.search(window):
-            every.add(isbn)
+        isbn = to_isbn13(raw)
+        every.add(isbn)
+        if corroborated:
             mine.add(isbn)
     return every, mine
 
@@ -346,7 +350,7 @@ def _scan(text: str) -> tuple[set[str], set[str]]:
 def epub_text(path: str, full: bool = False) -> str | None:
     try:
         with zipfile.ZipFile(path) as z:
-            declared = _opf_declared_docs(z)
+            declared, _ = _opf_members(z)
             names = [n for n in z.namelist() if _is_epub_content_doc(n, declared)]
             if not names:
                 return None
@@ -428,21 +432,11 @@ def _book_directory(library_root: Path, relative: str | None) -> Path | None:
     return None
 
 
-def book_text(
-    book_dir: Path, *, library_root: Path, full: bool = False
-) -> tuple[str | None, str | None]:
-    """Body text of the first readable file, with the format that supplied it.
-
-    The returned format distinguishes two failures that look alike in a report
-    but mean opposite things: a book held only as MOBI/AZW3 was SKIPPED by
-    design (no extractor exists here), while a supported format that yielded
-    nothing is genuinely UNREADABLE and may be a damaged file.
-    """
+def _book_formats(book_dir, library_root):
     try:
         entries = sorted(book_dir.iterdir())
     except OSError:
-        return None, None
-    attempted: str | None = None
+        return
     for entry in entries:
         ext = entry.suffix.lower()
         extractor = EXTRACTORS.get(ext)
@@ -452,13 +446,213 @@ def book_text(
             path = entry.resolve()
         except OSError, ValueError:
             continue
-        if not path.is_relative_to(library_root):
-            continue
-        attempted = ext.lstrip(".")
-        text = extractor(str(path), full)
-        if text:
-            return text, attempted
-    return None, attempted
+        if path.is_relative_to(library_root) and path.is_file():
+            yield path, ext.lstrip("."), extractor
+
+
+def _book_source(book_dir, library_root, full):
+    attempted = None
+    for path, attempted, extractor in _book_formats(book_dir, library_root):
+        if text := extractor(str(path), full):
+            return text, attempted, path
+    return None, attempted, None
+
+
+def book_text(
+    book_dir: Path, *, library_root: Path, full: bool = False
+) -> tuple[str | None, str | None]:
+    """Body text of the first readable format and the format that supplied it."""
+    text, fmt, _ = _book_source(book_dir, library_root, full)
+    return text, fmt
+
+
+_MAX_EVIDENCE_UNITS = 64
+_MAX_EVIDENCE_ITEMS = 64
+_PRINT_BINDING = re.compile(
+    r"\b(?:print|paperback|pbk|hardcover|hardback|cloth)\b", re.I
+)
+_EBOOK_BINDING = re.compile(r"\b(?:e-?book|epub|kindle|digital)\b", re.I)
+_PUBLICATION_MARKER = re.compile(
+    r"\b(?:first published|published|first printing|revised edition)\b", re.I
+)
+
+
+def _located_units(path, fmt):
+    """Return extracted units, expected count if known, and a completeness flag."""
+    if fmt == "epub":
+        with zipfile.ZipFile(path) as archive:
+            declared, spine = _opf_members(archive)
+            names = [
+                name
+                for name in archive.namelist()
+                if _is_epub_content_doc(name, declared)
+            ]
+            names = sorted(
+                set(names),
+                key=lambda name: (name not in spine, spine.get(name, 0), name),
+            )
+            budget = MAX_TEXT_BYTES
+            units = []
+            complete = bool(spine) and set(spine) <= set(names)
+            for name in names[:_MAX_EVIDENCE_UNITS]:
+                if budget <= 0:
+                    break
+                with archive.open(name) as stream:
+                    payload = stream.read(budget + 1)
+                if len(payload) > budget:
+                    complete = False
+                text = payload[:budget].decode("utf-8", "replace")
+                budget -= len(payload)
+                units.append(
+                    (
+                        {"member": name, "spine_position": spine.get(name)},
+                        html.unescape(TAG_RE.sub(" ", text)),
+                    )
+                )
+            return units, len(names), complete and len(units) == len(names)
+    if fmt == "pdf":
+        total = pdf_page_count(str(path))
+        numbers = min(total or _MAX_EVIDENCE_UNITS, _MAX_EVIDENCE_UNITS)
+        text = _run(["pdftotext", "-f", "1", "-l", str(numbers), str(path), "-"])
+        if not text:
+            return [], total, False
+        parts = text.split("\f")
+        if parts[-1] == "":
+            parts.pop()
+        units = [
+            ({"page": n if "\f" in text or total == 1 else None}, page)
+            for n, page in enumerate(parts, 1)
+        ]
+        complete = total is not None and len(units) == total and text.endswith("\f")
+        return units, total, complete
+    units = []
+    budget = MAX_TEXT_BYTES
+    for page in range(1, DJVU_PAGES + 1):
+        text = _run(["djvutxt", f"--page={page}", str(path)])
+        if text is None or budget <= 0:
+            break
+        units.append(({"page": page}, text[:budget]))
+        budget -= len(text)
+    return units, None, False
+
+
+def _context(text, start, end):
+    return " ".join(text[max(0, start - 36) : end + 36].split())
+
+
+def _edition_class(text, start, end, corroborated):
+    # The binding label must be local to the number. Nearby prose and other
+    # ISBNs on the copyright page can contain different binding labels.
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    left = text[max(line_start, start - 36) : start]
+    right = text[end : min(line_end if line_end >= 0 else len(text), end + 24)]
+    left = re.split(r"[0-9Xx@]|[.;]", left)[-1]
+    right = re.split(r"[0-9]|[.;]", right, maxsplit=1)[0]
+    labels = f"{left} {right}"
+    ebook = bool(_EBOOK_BINDING.search(labels))
+    printed = bool(_PRINT_BINDING.search(labels))
+    if not corroborated:
+        return "possible_citation"
+    if ebook == printed:
+        return "ambiguous"
+    return "ebook" if ebook else "print"
+
+
+def _collect_evidence(path, fmt, stored):
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    units, expected, complete = _located_units(path, fmt)
+    with path.open("rb") as stream:
+        after = hashlib.file_digest(stream, "sha256").hexdigest()
+    if digest != after:
+        raise ValueError("the format changed during evidence extraction")
+
+    isbn_items, years = [], []
+    limit_reached = False
+    for location, text in units:
+        for start, end, raw, labelled, corroborated in _isbn_mentions(text):
+            if len(isbn_items) >= _MAX_EVIDENCE_ITEMS:
+                limit_reached = True
+                break
+            valid = checksum_ok(raw)
+            isbn_items.append(
+                {
+                    "raw": raw,
+                    "isbn13": to_isbn13(raw) if valid else None,
+                    "checksum_valid": valid,
+                    "labelled": labelled,
+                    "edition_evidence": _edition_class(text, start, end, corroborated),
+                    "locator": {**location, "text_offset": start},
+                    "context": _context(text, start, end),
+                }
+            )
+        for marker, label in (
+            (COPYRIGHT_MARKER_RE, "copyright"),
+            (_PUBLICATION_MARKER, "publication"),
+        ):
+            for year, start, end in _dated_mentions(text, marker):
+                if len(years) >= _MAX_EVIDENCE_ITEMS:
+                    limit_reached = True
+                    break
+                years.append(
+                    {
+                        "year": year,
+                        "kind": label,
+                        "locator": {**location, "text_offset": start},
+                        "context": _context(text, start, end),
+                    }
+                )
+
+    readable = any(text.strip() for _, text in units)
+    coverage = (
+        "complete" if complete and readable else "partial" if readable else "unknown"
+    )
+    claimed = [
+        row
+        for row in isbn_items
+        if row["checksum_valid"]
+        and row["edition_evidence"] in ("ebook", "print", "ambiguous")
+    ]
+    return {
+        "format": fmt,
+        "sha256": digest,
+        "coverage": coverage,
+        "units_scanned": len(units),
+        "available_units": expected,
+        "report_limited": limit_reached,
+        "stored_isbn": stored,
+        "candidates": isbn_items,
+        "dates": years,
+        "edition_identity": "candidate_evidence" if claimed else "no_verified_isbn",
+    }
+
+
+def _evidence_report(path, fmt, stored):
+    if path is not None:
+        try:
+            return _collect_evidence(path, fmt, stored)
+        except (
+            OSError,
+            ValueError,
+            zipfile.BadZipFile,
+            EOFError,
+            RuntimeError,
+            zlib.error,
+        ):
+            pass
+    return {
+        "format": fmt,
+        "sha256": None,
+        "coverage": "unknown",
+        "units_scanned": 0,
+        "available_units": None,
+        "report_limited": False,
+        "stored_isbn": stored,
+        "candidates": [],
+        "dates": [],
+        "edition_identity": "no_verified_isbn",
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -496,29 +690,20 @@ def classify(
     return "MISMATCH"
 
 
-def _copyright_years(text: str) -> list[int]:
-    """Distinct (c)-years in copyright-page shapes, ascending.
-
-    Each copyright marker opens a window over the rest of its line (a
-    real page lists "Copyright (c) 1985, 2001 by ..."; every year in
-    the window is a claimed copyright year). Bare years elsewhere
-    (dates, phone fragments) have no marker and stay out.
-    """
-    years: set[int] = set()
-    for m in COPYRIGHT_MARKER_RE.finditer(text or ""):
-        lines = text[m.end() : m.end() + 60].splitlines()
+def _dated_mentions(text, pattern):
+    for marker in pattern.finditer(text or ""):
+        lines = text[marker.end() : marker.end() + 60].splitlines()
         if not lines:
             continue
         window = lines[0]
-        for ym in _YEAR_RE.finditer(window):
-            # A year the word "Act" immediately precedes names the
-            # legislation, never a claim (#105): the UK statutory
-            # boilerplate ("...Patents Act 1988") sat on the same line
-            # as a real (c) marker and read as copyright year 1988.
-            if _ACT_BEFORE_YEAR.search(window[: ym.start()]):
-                continue
-            years.add(int(ym.group()))
-    return sorted(years)
+        for match in _YEAR_RE.finditer(window):
+            if not _ACT_BEFORE_YEAR.search(window[: match.start()]):
+                yield int(match.group()), marker.start(), marker.end() + match.end()
+
+
+def _copyright_years(text: str) -> list[int]:
+    """Distinct copyright years in the same bounded window as the evidence report."""
+    return sorted({year for year, _, _ in _dated_mentions(text, COPYRIGHT_MARKER_RE)})
 
 
 def _year_disagrees(years: list[int], pub_year: int | None) -> bool:
@@ -692,6 +877,11 @@ def scan(context, argv: list[str]) -> int:
         metavar="FILE",
         help="also write the machine report (the --format json payload) to FILE",
     )
+    ap.add_argument(
+        "--evidence",
+        action="store_true",
+        help="include bounded per-location ISBN and date evidence",
+    )
     ap.add_argument("--quiet", action="store_true", help="suppress per-book lines")
     args = ap.parse_args(argv)
     for name in ("sample", "limit", "max_printed"):
@@ -764,11 +954,13 @@ def scan(context, argv: list[str]) -> int:
         raw_isbn = target.pop("raw_isbn")
         display_isbns[target["id"]] = target["isbn"] or raw_isbn
         book_dir = _book_directory(library_root, target["path"])
-        text, fmt = (
-            book_text(book_dir, library_root=library_root)
-            if book_dir is not None
-            else (None, None)
-        )
+        source = None
+        if book_dir is None:
+            text, fmt = None, None
+        elif args.evidence:
+            text, fmt, source = _book_source(book_dir, library_root, False)
+        else:
+            text, fmt = book_text(book_dir, library_root=library_root)
         if text is None:
             # no supported format present at all vs one that yielded nothing
             verdict = "SKIPPED" if fmt is None else "UNREADABLE"
@@ -784,7 +976,12 @@ def scan(context, argv: list[str]) -> int:
                 # finds are uncorroborated citations reads the same as an
                 # empty one. The full text is a strict superset of the
                 # window, so the second pass only ever adds evidence.
-                full_text, _ = book_text(book_dir, library_root=library_root, full=True)
+                if source is not None:
+                    full_text = EXTRACTORS[source.suffix.lower()](str(source), True)
+                else:
+                    full_text, _ = book_text(
+                        book_dir, library_root=library_root, full=True
+                    )
                 if full_text:
                     printed, claimed = map(sorted, _scan(full_text))
             verdict = classify(target["isbn"], printed, args.max_printed, claimed)
@@ -801,6 +998,15 @@ def scan(context, argv: list[str]) -> int:
                 "copyright_year": years[0] if years else None,
                 "pub_year": pub_year,
                 "year_mismatch": _year_disagrees(years, pub_year),
+                **(
+                    {
+                        "evidence": _evidence_report(
+                            source, fmt, target["isbn"] or raw_isbn
+                        )
+                    }
+                    if args.evidence
+                    else {}
+                ),
             }
         )
 
@@ -811,6 +1017,22 @@ def scan(context, argv: list[str]) -> int:
         report_tsv(results, display_isbns)
     else:
         report_text(results, display_isbns, args.quiet)
+        if args.evidence:
+            for row in results:
+                evidence = row["evidence"]
+                print(
+                    f"  #{row['id']} evidence: {evidence['coverage']}, {evidence['units_scanned']} unit(s)"
+                )
+                for candidate in evidence["candidates"]:
+                    where = candidate["locator"]
+                    locator = (
+                        where.get("member") or f"page {where.get('page') or 'unknown'}"
+                    )
+                    print(
+                        f"    {candidate['raw']} [{candidate['edition_evidence']}] {locator}"
+                    )
+                for date in evidence["dates"]:
+                    print(f"    {date['kind']} {date['year']} [{date['context']}]")
     if args.json:
         # The same payload --format json prints, beside any format's human
         # output (the check_pdf.py --json FILE shape; the exit contract is

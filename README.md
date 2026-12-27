@@ -23,7 +23,7 @@ supported engine and host versions.
 | Plugin | Version | cquarry | CalibreQuarry | Purpose |
 |---|---|---|---|---|
 | [`audit_cover_aspect`](audit_cover_aspect/) | 0.2.2 | >=2.19.2 | >=3.101.0 | Find unusually narrow or wide covers |
-| [`audit_isbns`](audit_isbns/) | 0.3.3 | >=2.19.2 | >=3.101.0 | Audit printed ISBN and copyright evidence |
+| [`audit_isbns`](audit_isbns/) | 0.4.0 | >=2.19.2 | >=3.101.0 | Audit printed ISBN and copyright evidence |
 | [`audit_truncation`](audit_truncation/) | 0.2.4 | >=2.19.2 | >=3.101.0 | Compare recorded page counts and PDF pages |
 | [`comments_census`](comments_census/) | 0.3.2 | >=1.32.0 | >=3.101.0 | Find mechanical description defects and exact duplicate bodies |
 | [`compress_pdf`](compress_pdf/) | 0.3.2 | >=2.1.5 | >=3.103.0 | Inspect PDFs and export derived reading copies |
@@ -32,7 +32,7 @@ supported engine and host versions.
 | [`count_pages`](count_pages/) | 0.2.6 | >=2.19.2 | >=3.103.0 | Estimate or download page counts and report text metrics |
 | [`extract_isbn`](extract_isbn/) | 0.6.1 | >=1.32.0 | >=3.101.0 | Scan book formats and adopt non-conflicting ISBNs |
 | [`find_duplicates`](find_duplicates/) | 0.10.6 | >=2.13.0 | >=4.21.0 | Group duplicates and plan guarded merge or removal actions |
-| [`library_codes`](library_codes/) | 0.3.5 | >=2.19.2 | >=3.103.0 | Look up and store LCC or Dewey classifications |
+| [`library_codes`](library_codes/) | 0.4.0 | >=2.19.2 | >=3.103.0 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.2.5 | >=2.19.2 | >=4.21.0 | Plan ordered and fractional series indices |
 | [`modify_epub`](modify_epub/) | 0.3.7 | >=2.19.2 | >=3.103.0 | Preview, apply, or export EPUB transforms on scratch copies |
 | [`quality_check`](quality_check/) | 0.12.7 | >=2.19.2 | >=4.21.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
