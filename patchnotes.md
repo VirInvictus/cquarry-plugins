@@ -26,7 +26,7 @@ The audit_isbns and content_duplicates correctness fixes from the audit wave (#1
 
 **Deferred remainders (both issues stay open):** #153's evidence tail-window scan (units past 64 on long PDFs) and the `html.unescape` parity between `epub_text` and `_located_units`; #155's `--json` preflight in compare and the missing `reason` in text output.
 
-Manifest: audit_isbns 0.4.1 and content_duplicates 0.3.4 (repo 0.27.5, README rows moved with them). Tests: suite grew from 361 to 364 with the X-in-word edition classification, the short-cover coverage shape, and the directory-json refusal pinned.
+Manifest: audit_isbns 0.4.1 and content_duplicates 0.3.1 (repo 0.27.5, README rows moved with them). Tests: suite grew from 361 to 364 with the X-in-word edition classification, the short-cover coverage shape, and the directory-json refusal pinned.
 
 ## v0.27.4 (2026-12-27): Fix compress_pdf's probe honesty, locale pinning and report hygiene
 
