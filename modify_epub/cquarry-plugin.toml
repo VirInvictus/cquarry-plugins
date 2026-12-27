@@ -1,6 +1,6 @@
 schema = 1
 name = "modify_epub"
-version = "0.3.2"
+version = "0.3.3"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -14,7 +14,7 @@ calibrequarry = ">=3.103.0"
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
 plugin = "modify_epub"
-version = "1.8.14"
+version = "1.8.15"
 license = "GPL-3.0"
 derivation = "port"
 

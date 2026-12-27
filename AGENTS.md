@@ -18,7 +18,7 @@ import from here. No GPL bytes enter the MIT repos.**
   HEAD e14a679 as of 2026-11-23). READ-ONLY by policy; never edit it, never
   run anything in it. Sync windows: `docs/upstream-sync.md`.
 - Pinned ports: extract_isbn 1.6.7, find_duplicates 1.10.11, quality_check
-  1.15.0, count_pages 1.15.3, modify_epub 1.8.14, and manage_series 1.5.5.
+  1.15.0, count_pages 1.15.3, modify_epub 1.8.15, and manage_series 1.5.5.
 - chaley's `cbhaley/my_calibre_plugins` is NOT a source of truth: it holds
   only a returned "(old)" Quality Check fork slated for deletion upstream.
 

@@ -5,6 +5,7 @@ import errno
 import io
 import json
 import shutil
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -12,7 +13,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, mock, skipUnless
 
 from tests._harness import PluginTestCase, load_plugin, verify
-from tests.test_extract_isbn import _make_epub
+from tests.test_extract_isbn import CONTAINER, _make_epub
 
 
 class TestArchiveValidation(TestCase):
@@ -75,6 +76,118 @@ class TestModifyEPUB(PluginTestCase):
         self.assertTrue(
             any("probe 'modify --search id:0" in line for line in report.lines)
         )
+
+    @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
+    def test_native_jacket_placement_and_replacement(self):
+        from cquarry.write import WritableCalibreDB
+
+        ns = {"opf": "http://www.idpf.org/2007/opf"}
+        jacket_id = "calibre_jacket"
+        cases = (
+            (
+                "existing",
+                ["opening", "titlepage-body", "old-jacket", "final"],
+                ["opening", "titlepage-body", "old-jacket", "final"],
+            ),
+            (
+                "guide",
+                ["opening", "titlepage-body", "final"],
+                ["opening", jacket_id, "titlepage-body", "final"],
+            ),
+            (
+                "landmarks",
+                ["opening", "titlepage-body", "final"],
+                ["opening", jacket_id, "titlepage-body", "final"],
+            ),
+            (
+                "no-cover",
+                ["opening", "titlepage-body", "final"],
+                [jacket_id, "opening", "titlepage-body", "final"],
+            ),
+            (
+                "end",
+                ["opening", "titlepage-body", "final"],
+                ["opening", "titlepage-body", "final", jacket_id],
+            ),
+        )
+        for case, original_spine, expected_spine in cases:
+            with self.subTest(case=case):
+                source = self.tmp / f"{case}.epub"
+                version = "3.0" if case == "landmarks" else "2.0"
+                manifest = [
+                    f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"/>'
+                    for name in original_spine
+                ]
+                if case == "landmarks":
+                    manifest.append(
+                        '<item id="nav" href="nav/landmarks.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+                    )
+                spine = "".join(f'<itemref idref="{name}"/>' for name in original_spine)
+                guide = (
+                    '<guide><reference type="cover" href="opening.xhtml"/></guide>'
+                    if case == "guide"
+                    else ""
+                )
+                opf = (
+                    f'<package xmlns="{ns["opf"]}" version="{version}">'
+                    '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                    "<dc:title>Original title</dc:title><dc:language>en</dc:language></metadata>"
+                    f"<manifest>{''.join(manifest)}</manifest><spine>{spine}</spine>{guide}</package>"
+                )
+                with zipfile.ZipFile(source, "w") as archive:
+                    archive.writestr("mimetype", "application/epub+zip")
+                    archive.writestr("META-INF/container.xml", CONTAINER)
+                    archive.writestr("content.opf", opf)
+                    for name in original_spine:
+                        head = (
+                            '<meta name="calibre-content" content="jacket"/>'
+                            if name == "old-jacket"
+                            else ""
+                        )
+                        archive.writestr(
+                            f"{name}.xhtml",
+                            '<html xmlns="http://www.w3.org/1999/xhtml">'
+                            f"<head>{head}</head><body><p>Original {name}</p></body></html>",
+                        )
+                    if case == "landmarks":
+                        archive.writestr(
+                            "nav/landmarks.xhtml",
+                            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+                            '<body><nav epub:type="landmarks"><ol><li>'
+                            '<a epub:type="cover" href="../opening.xhtml#top">Cover</a>'
+                            "</li></ol></nav></body></html>",
+                        )
+                with WritableCalibreDB(str(self.scratch)) as writer:
+                    bid = writer.add_book(
+                        f"Catalogue {case}", ["Example"], formats=[source]
+                    )
+                args = [
+                    "modify",
+                    "--ids",
+                    str(bid),
+                    "--add-replace-jacket",
+                    "--format",
+                    "json",
+                ]
+                if case == "end":
+                    args.append("--jacket-end-book")
+                code, out, err = self.run_verb(args, apply=True)
+                self.assertEqual(code, 0, out + err)
+                with self.make_context() as context:
+                    path = context.format_paths(bid)["EPUB"]
+                with zipfile.ZipFile(path) as archive:
+                    package = ET.fromstring(archive.read("content.opf"))
+                    self.assertEqual(
+                        [
+                            ref.get("idref")
+                            for ref in package.findall("opf:spine/opf:itemref", ns)
+                        ],
+                        expected_spine,
+                    )
+                    if case == "existing":
+                        jacket = archive.read("old-jacket.xhtml")
+                        self.assertIn(b"Catalogue existing", jacket)
+                        self.assertNotIn(b"Original old-jacket", jacket)
 
     def test_saved_preset_must_have_its_own_path(self):
         epub = self.tmp / "source.epub"

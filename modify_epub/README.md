@@ -5,7 +5,7 @@ Preview or apply upstream EPUB transformations. The engine runs through the exis
 ## Upstream provenance (attribution)
 
 - Upstream repository: [kiwidude68/calibre_plugins](https://github.com/kiwidude68/calibre_plugins)
-- Upstream plugin folder: [`modify_epub`](https://github.com/kiwidude68/calibre_plugins/tree/e14a679/modify_epub), version tracked: **1.8.14**
+- Upstream plugin folder: [`modify_epub`](https://github.com/kiwidude68/calibre_plugins/tree/9bb4e541aeb5dd97cebe9a69dc90eccc747e960d/modify_epub), version tracked: **1.8.15**
 - Upstream license: GPL-3.0 (see the manifest's `[upstream]` section)
 - Derivation class: `port`
 
@@ -30,6 +30,10 @@ report. DRM-encrypted books, missing required covers, and malformed archives
 produce per-book errors. A book error cancels the batch before apply.
 Margin values must be finite. The install probe checks the CLI in a scratch
 library and uses an empty selection, so it does not need Calibre.
+
+`--add-replace-jacket` keeps an existing jacket at its spine position. A new
+jacket goes at the start, or immediately after a cover declared as the
+first spine item. Use `--jacket-end-book` to append a new jacket instead.
 
 For a standalone EPUB outside the library, use `--file INPUT` and optionally
 `--output NEW_FILE`. Applying without `--output` atomically replaces the

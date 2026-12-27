@@ -679,21 +679,26 @@ def _scan(context, argv: list[str]) -> int:
     from cquarry.search import ParseException
 
     library = context.library_dir.resolve()
-    cache_path = _external_destination(
-        args.cache or context.cache_dir() / "responses.json", library, "cache"
+    cache_path = (
+        _external_destination(args.cache, library, "cache") if args.cache else None
     )
-    misses_path = _external_destination(
-        args.misses_file or context.cache_dir() / f"misses-{context.library_key()}.txt",
-        library,
-        "misses output",
+    misses_path = (
+        _external_destination(args.misses_file, library, "misses output")
+        if args.misses_file
+        else None
     )
-    if not args.no_cache and cache_path == misses_path:
+    if not args.no_cache and cache_path is not None and cache_path == misses_path:
         raise ValueError("cache and misses output need separate destinations")
     if args.json:
         report_path = _external_destination(args.json, library, "report")
-        protected = {misses_path}
+        protected = {
+            misses_path
+            or (context.cache_dir() / f"misses-{context.library_key()}.txt").resolve()
+        }
         if not args.no_cache:
-            protected.add(cache_path)
+            protected.add(
+                cache_path or (context.cache_dir() / "responses.json").resolve()
+            )
         if report_path in protected:
             raise ValueError(
                 "the JSON report, cache and misses file need different destinations"
@@ -786,6 +791,20 @@ def _scan(context, argv: list[str]) -> int:
         )
         return finish(0)
 
+    # The host's empty-selection probe needs no default files. Validate
+    # implicit destinations only when there is work that can write them.
+    if not args.no_cache and cache_path is None:
+        cache_path = _external_destination(
+            context.cache_dir() / "responses.json", library, "cache"
+        )
+    if misses_path is None:
+        misses_path = _external_destination(
+            context.cache_dir() / f"misses-{context.library_key()}.txt",
+            library,
+            "misses output",
+        )
+    if not args.no_cache and cache_path == misses_path:
+        raise ValueError("cache and misses output need separate destinations")
     cache = {} if args.no_cache else load_cache(cache_path)
     network = context.network
     # --refresh reads past the response cache (issue #36): its contract is

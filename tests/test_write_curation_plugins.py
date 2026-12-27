@@ -6,7 +6,13 @@ import io
 import json
 from unittest import mock
 
-from tests._harness import PluginTestCase, db_connect, load_plugin, offline_network
+from tests._harness import (
+    PluginTestCase,
+    db_connect,
+    load_plugin,
+    offline_network,
+    verify,
+)
 
 SRU_RESPONSE = b"""<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
   <records><record><recordData><mods xmlns="http://www.loc.gov/mods/v3">
@@ -18,6 +24,14 @@ SRU_RESPONSE = b"""<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
 
 class TestLibraryCodes(PluginTestCase):
     PLUGIN_NAME = "library_codes"
+
+    def test_host_approval_probe_with_empty_selection(self):
+        with offline_network():
+            report, _, _ = verify(self.plugin_dir(), scratch_root=self.tmp / "verify")
+        self.assertTrue(report.ok, report.lines)
+        self.assertTrue(
+            any("probe 'scan --id 999999' exited 0" in line for line in report.lines)
+        )
 
     def test_preview_then_apply_through_the_host(self):
         from io import BytesIO

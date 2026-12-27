@@ -207,7 +207,7 @@ and word-breaking semantics.
 | Background batch size, confirmation, job failures, marked results | Foreground per-book work and results, dry-run/apply, stdout reports, stderr diagnostics |
 | Default toolbar action, icon, menus, dialog reset and keyboard shortcuts | Declined: GUI-only controls. Explicit verb and arguments select the equivalent operation |
 
-## modify_epub 1.8.14 (upstream `modify_epub/`)
+## modify_epub 1.8.15 (upstream `modify_epub/`)
 
 The worker refuses encrypted EPUBs and an unavailable cover for cover
 replacement. A per-book failure cancels the batch.
@@ -223,7 +223,7 @@ spelling follows `dialogs.py` and the order follows `modify.py`.
 | Flatten TOC and prune broken NCX links | `--flatten-toc`, `--remove-broken-ncx-links` |
 | Zero XPGT margins or remove XPGT/style references | `--zero-xpgt-margins`, `--remove-xpgt-files` |
 | Adobe and Google Play page maps; recognized DRM metadata markers | `--remove-page-map`, `--remove-gp-page-map`, `--remove-drm-meta-tags` |
-| Remove legacy or all jackets, add or replace jacket, put jacket last | `--remove-legacy-jackets`, `--remove-all-jackets`, `--add-replace-jacket`, `--jacket-end-book` |
+| Remove legacy or all jackets, add or replace jacket, put a new jacket last | `--remove-legacy-jackets`, `--remove-all-jackets`, `--add-replace-jacket`, `--jacket-end-book`. Replacement preserves the spine position. A new jacket goes before the text or just after a declared first cover. |
 | Remove broken cover refs, remove cover, insert or replace from library | `--remove-broken-covers`, `--remove-cover`, `--insert-replace-cover` |
 | Remove non-DC metadata or update from library metadata | `--remove-non-dc-elements`, `--update-metadata` |
 | Encode HTML as UTF-8, remove embedded fonts, rewrite CSS margins, append configured CSS | `--encode-html-utf8`, `--remove-embedded-fonts`, `--rewrite-css-margins`, `--append-extra-css` |

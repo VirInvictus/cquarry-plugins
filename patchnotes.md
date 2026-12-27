@@ -1,5 +1,15 @@
 # Patchnotes
 
+## v0.23.5 (2026-12-26): Preserve Modify EPUB jacket placement and restore Library Codes installation
+
+- Port Modify EPUB 1.8.15 jacket placement. Replacements keep the original
+  spine position. New jackets go before the text, after a declared first
+  cover, or at the end when explicitly requested (#98).
+- Restore Library Codes installation by deferring validation of unused
+  default output files during the host's empty-selection approval probe.
+  Explicit cache and misses paths are still checked before the selection
+  is processed (#109).
+
 ## v0.23.4 (2026-12-26): Correct ISBN evidence and classification matching
 
 - Verify full titles and compatible names in Library Codes work lookups.

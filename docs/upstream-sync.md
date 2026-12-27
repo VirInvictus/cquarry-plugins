@@ -5,6 +5,15 @@ Dated windows. The reference clone lives at `~/.gitrepos/calibre_plugins`
 what the upstream window carried. Format follows the house's upstream-triage
 idiom (see Viaduct's sync notes).
 
+## 2026-12-23: Jacket placement window (9bb4e541)
+
+- Ported Modify EPUB **1.8.15** jacket placement. Existing jackets keep
+  their spine position. New jackets recognize the EPUB 2 guide, the EPUB 3
+  cover landmark, or Calibre's title-page property.
+- Reviewed Quality Check **1.15.1–1.15.3**. The changes address GUI
+  translations, a tooltip, and Calibre 9.21's EXTH return shape. The
+  stdlib Quality Check port keeps its **1.15.0** function baseline.
+
 ## 2026-12-03
 
 - Added Count Pages **1.15.3** from the same pinned upstream window. The

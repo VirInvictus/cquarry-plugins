@@ -95,8 +95,9 @@ no stdout. Audit Truncation compares a stored count of zero with the PDF.
 Content Duplicates rejects explicitly empty selectors and distances
 outside 0–64, accepts zero fingerprints, and fingerprints EPUB text with
 scripts and styles removed and entities decoded. Library Codes uses the bounded
-network gate and plans identifier changes before apply. It validates cache and
-misses paths before processing the selection. Work fallback requires a full
+network gate and plans identifier changes before apply. It validates explicit
+cache and misses paths before processing the selection and checks default
+paths before using them. Work fallback requires a full
 title match and compatible author evidence, and caches the result by full
 title and author. An interrupted lookup
 cancels identifier writes and retains responses when caching is enabled. Existing
@@ -177,7 +178,9 @@ nonblank line from each Calibre worker stream on failure.
 
 Modify EPUB uses the same subprocess boundary. The candidate must pass
 archive checks before the format plan can reach the guarded write path. A
-book failure cancels a catalogued batch. Preset output stays separate from the
+book failure cancels a catalogued batch. Replacing a jacket preserves its
+spine position. New jackets go at the start or immediately after a declared
+first cover, with an option to append at the end. Preset output stays separate from the
 standalone EPUB paths, cover, and stylesheet. Standalone paths and options
 are validated before saving the preset. Single-file apply reports success
 after installation, and an explicit `--output` requires a new file. JSON
