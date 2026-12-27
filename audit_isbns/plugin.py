@@ -110,6 +110,7 @@ import html
 import posixpath
 import json
 import random
+import os
 import re
 import subprocess
 import sys
@@ -547,7 +548,7 @@ def _edition_class(text, start, end, corroborated):
     line_end = text.find("\n", end)
     left = text[max(line_start, start - 36) : start]
     right = text[end : min(line_end if line_end >= 0 else len(text), end + 24)]
-    left = re.split(r"[0-9Xx@]|[.;]", left)[-1]
+    left = re.split(r"[0-9@]|[.;]|(?<=[0-9])[Xx]", left)[-1]
     right = re.split(r"[0-9]|[.;]", right, maxsplit=1)[0]
     labels = f"{left} {right}"
     ebook = bool(_EBOOK_BINDING.search(labels))
@@ -606,7 +607,11 @@ def _collect_evidence(path, fmt, stored):
 
     readable = any(text.strip() for _, text in units)
     coverage = (
-        "complete" if complete and readable else "partial" if readable else "unknown"
+        "complete"
+        if complete and readable and not limit_reached
+        else "partial"
+        if readable
+        else "unknown"
     )
     claimed = [
         row
@@ -899,6 +904,17 @@ def scan(context, argv: list[str]) -> int:
                 path.parent.resolve() / path.name
             ).is_relative_to(library):
                 raise ValueError("report destination is inside the library")
+            # Usability rides the same probe (#153): a directory or an
+            # unwritable destination must fail before any book runs, or
+            # the whole report leaks to stdout on a write failure.
+            if path.is_dir():
+                raise ValueError("--json needs a report file path, not a directory")
+            if not path.parent.exists() or not path.parent.is_dir():
+                raise ValueError(
+                    "--json's parent directory is missing or not a directory"
+                )
+            if not os.access(path.parent, os.W_OK):
+                raise ValueError("--json's directory is not writable")
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2

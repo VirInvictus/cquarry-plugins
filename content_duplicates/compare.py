@@ -228,7 +228,14 @@ def _source(path, fmt, source):
     for i, (locator, text, clipped) in enumerate(parts, 1):
         text_digest, shingles = _shingles(text)
         comparable = len(shingles) >= _MIN_SHARED
-        all_readable &= bool(shingles) and "\ufffd" not in text
+        # A cover, half-title or divider carries fewer than three words
+        # and so yields no shingles; that is not unreadability (#155).
+        # Only replacement characters (extraction damage) downgrade the
+        # segment. Short-but-clean documents keep coverage complete so
+        # missing_from_right / extra_in_right still classify.
+        all_readable &= "\ufffd" not in text and (
+            bool(shingles) or len(text.split()) < 3
+        )
         stores.append(shingles)
         report["segments"].append(
             {

@@ -1,5 +1,18 @@
 # Patchnotes
 
+## v0.27.5 (2026-12-27): Fix the audit wave's edition, coverage and report-probe contracts
+
+The audit_isbns and content_duplicates correctness fixes from the audit wave (#153, #155, first halves; both issues stay open on their named remainders).
+
+- **An ISBN-10 X splits only where a check digit can be (#153).** `_edition_class` used to split the binding-label context on every `X`/`x`, so the `x` in "export" or "deluxe" discarded the real binding cue; the split now requires a digit before the X.
+- **A truncated evidence payload never reports complete (#153).** `--evidence` now reports `coverage: "partial"` when `_MAX_EVIDENCE_ITEMS` cut candidates or dates, instead of claiming complete alongside `report_limited: true`.
+- **A usable `--json` target is probed before any book runs in audit_isbns scan (#153).** A directory or an unwritable/unparented destination exits 2 up front instead of processing the library, printing the whole report to stdout, and failing at write time.
+- **A short-but-clean cover page keeps compare coverage complete (#155).** Cover, half-title and divider documents (under three words, so no shingles) no longer force `coverage: "partial"`, which had been suppressing `missing_from_right`/`extra_in_right` for ordinary single-volume-versus-omnibus comparisons; only replacement characters (extraction damage) downgrade a segment now.
+
+**Deferred remainders (both issues stay open):** #153's evidence tail-window scan (units past 64 on long PDFs) and the `html.unescape` parity between `epub_text` and `_located_units`; #155's `--json` preflight in compare and the missing `reason` in text output.
+
+Manifest: audit_isbns 0.4.1 and content_duplicates 0.3.4 (repo 0.27.5, README rows moved with them). Tests: suite grew from 361 to 364 with the X-in-word edition classification, the short-cover coverage shape, and the directory-json refusal pinned.
+
 ## v0.27.4 (2026-12-27): Fix compress_pdf's probe honesty, locale pinning and report hygiene
 
 The compress_pdf verb's four bugs from the audit wave (#156; #131's preservation-verification scope stays its own release).

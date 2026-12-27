@@ -1113,3 +1113,94 @@ class TestCurationPlugins(PluginTestCase):
         )
         self.assertEqual(rc, 2, err)
         self.assertEqual(self.scratch.read_bytes(), before)
+
+
+class TestAuditCorrectnessWave(PluginTestCase):
+    """The v0.27.5 audit-correctness wave (#153 + #155): an ISBN-10 X
+    splits only where a check digit can be, a truncated evidence payload
+    never reports complete coverage, a usable --json target is probed
+    before any book runs, and a short-but-clean cover page no longer
+    downgrades compare coverage to partial."""
+
+    PLUGIN_NAME = "audit_isbns"
+
+    def put_format(self, book_id, extension, build):
+        with db_connect(self.scratch) as con:
+            relative = con.execute(
+                "SELECT path FROM books WHERE id = ?", (book_id,)
+            ).fetchone()[0]
+            path = self.scratch.parent / relative / f"fixture.{extension}"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            build(path)
+            con.execute(
+                "INSERT INTO data(book, format, name, uncompressed_size) VALUES (?, ?, ?, ?)",
+                (book_id, extension.upper(), "fixture", path.stat().st_size),
+            )
+        return path
+
+    def test_edition_class_ignores_x_inside_words(self) -> None:
+        from audit_isbns.plugin import _edition_class
+
+        text = "Paperback (export edition) ISBN 978-0-14-044568-8 more text"
+        start = text.index("978-")
+        end = start + len("978-0-14-044568-8")
+        self.assertEqual(_edition_class(text, start, end, corroborated=True), "print")
+
+    def test_compare_short_cover_page_keeps_coverage_complete(self) -> None:
+        from tests.test_extract_isbn import CONTAINER, _opf
+
+        def build(path, names, with_cover):
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("META-INF/container.xml", CONTAINER)
+                archive.writestr(
+                    "content.opf", _opf(len(names) + (1 if with_cover else 0))
+                )
+                n = 1
+                if with_cover:
+                    archive.writestr(f"doc{n}.xhtml", "<p>Cover</p>")
+                    n += 1
+                for name in names:
+                    archive.writestr(
+                        f"doc{n}.xhtml",
+                        "<p>" + " ".join(f"{name}w{i}" for i in range(300)) + "</p>",
+                    )
+                    n += 1
+
+        loose = self.tmp / "loose.epub"
+        build(loose, ("alpha", "beta"), with_cover=True)
+        held = self.put_format(
+            1, "epub", lambda path: build(path, ("beta", "alpha"), with_cover=True)
+        )
+        report = self.tmp / "compare.json"
+        with offline_network():
+            rc, out, err = self.run_verb(
+                [
+                    "compare",
+                    "--file",
+                    str(loose),
+                    "--held",
+                    "1:EPUB",
+                    "--format",
+                    "json",
+                    "--json",
+                    str(report),
+                ],
+                plugin_name="content_duplicates",
+            )
+        self.assertEqual(rc, 0, err)
+        payload = json.loads(out)
+        self.assertEqual({row["coverage"] for row in payload["inputs"]}, {"complete"})
+        (pair,) = payload["comparisons"]
+        self.assertEqual(pair["coverage"], "complete")
+        self.assertEqual(pair["missing_from_right"], [])
+        self.assertEqual(pair["extra_in_right"], [])
+
+    def test_audit_isbns_refuses_a_directory_json_before_any_book(self) -> None:
+        outdir = self.tmp / "outdir"
+        outdir.mkdir(parents=True, exist_ok=True)
+        code, _out, err = self.run_verb(
+            ["scan", "--id", "1", "--json", str(outdir)],
+            plugin_name="audit_isbns",
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("needs a report file path", err)
