@@ -519,7 +519,14 @@ def scan(context, argv: list[str]) -> int:
     else:
         targets = set(books_by_id)
 
-    counts = {"write": 0, "same": 0, "conflict": 0, "none": 0, "noformat": 0}
+    counts = {
+        "write": 0,
+        "same": 0,
+        "conflict": 0,
+        "none": 0,
+        "noformat": 0,
+        "error": 0,
+    }
     write_rows: list[tuple[int, str]] = []
     records: list[dict] = []
     lines: list[str] = [f"scan: {len(targets)} book(s) in scope"]
@@ -536,7 +543,20 @@ def scan(context, argv: list[str]) -> int:
                     book = db.get_book(book_id, include_comments=False)
                 title = book["title"] if book else f"book {book_id}"
                 stored = (book.get("identifiers") or {}).get("isbn") if book else None
-                paths = context.format_paths(book_id)
+                try:
+                    paths = context.format_paths(book_id)
+                except ValueError as exc:
+                    # A malformed row skips the book with its recorded
+                    # reason, never an aborted scan (#160).
+                    counts["error"] += 1
+                    records.append(
+                        {
+                            "book_id": book_id,
+                            "title": title,
+                            "error": f"invalid catalogued format path ({exc})",
+                        }
+                    )
+                    continue
                 if not paths:
                     counts["noformat"] += 1
                     records.append(

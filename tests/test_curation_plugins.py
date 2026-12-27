@@ -1124,6 +1124,20 @@ class TestAuditCorrectnessWave(PluginTestCase):
 
     PLUGIN_NAME = "audit_isbns"
 
+    def _seed_author(self, name) -> int:
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO books (title, path, uuid) VALUES ('B', 'p', 'u1')"
+            )
+            bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute("INSERT INTO authors (name) VALUES (?)", (name,))
+            aid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO books_authors_link (book, author) VALUES (?, ?)",
+                (bid, aid),
+            )
+        return bid
+
     def put_format(self, book_id, extension, build):
         with db_connect(self.scratch) as con:
             relative = con.execute(
@@ -1168,7 +1182,7 @@ class TestAuditCorrectnessWave(PluginTestCase):
 
         loose = self.tmp / "loose.epub"
         build(loose, ("alpha", "beta"), with_cover=True)
-        held = self.put_format(
+        self.put_format(
             1, "epub", lambda path: build(path, ("beta", "alpha"), with_cover=True)
         )
         report = self.tmp / "compare.json"
@@ -1194,6 +1208,37 @@ class TestAuditCorrectnessWave(PluginTestCase):
         self.assertEqual(pair["coverage"], "complete")
         self.assertEqual(pair["missing_from_right"], [])
         self.assertEqual(pair["extra_in_right"], [])
+
+    def test_symlinked_format_row_errors_per_book_not_crash(self) -> None:
+        # Issue #160: cquarry's format_paths raises ValueError on a
+        # symlinked or malformed row; the plugins report the book instead
+        # of crashing with a traceback.
+        import os
+
+        bid = self._seed_author("Symlink Author")
+        # Point the book at a directory whose EPUB is a symlink out of
+        # the library: cquarry's containment check refuses it.
+        relative = "Symlink Author/Symlink Book (1)"
+        (self.scratch.parent / relative).mkdir(parents=True, exist_ok=True)
+        outside = self.scratch.parent / "outside.epub"
+        outside.write_bytes(b"epub-ish")
+        os.symlink(outside, self.scratch.parent / relative / "fixture.epub")
+        with db_connect(self.scratch) as con:
+            con.execute(
+                "INSERT INTO data(book, format, name, uncompressed_size) "
+                "VALUES (?, 'EPUB', 'fixture', 8)",
+                (bid,),
+            )
+        for plugin, argv in (
+            ("count_pages", ["estimate", "--ids", f"{bid}", "--native-pages"]),
+            ("audit_isbns", ["scan", "--ids", f"{bid}"]),
+        ):
+            with self.subTest(plugin=plugin):
+                code, out, err = self.run_verb(
+                    argv, plugin_name=plugin, capabilities=("read",)
+                )
+                self.assertNotIn("Traceback", err + out, (plugin, err[:400]))
+                self.assertNotIn("invalid catalogued format path", err, plugin)
 
     def test_audit_isbns_refuses_a_directory_json_before_any_book(self) -> None:
         outdir = self.tmp / "outdir"

@@ -370,7 +370,14 @@ def _measure(context, argv, *, download):
         path = None
         local_metrics = requested_local
         if local_metrics:
-            paths = context.format_paths(book_id)
+            try:
+                paths = context.format_paths(book_id)
+            except ValueError as exc:
+                # A malformed or symlinked format row is that book's
+                # error, not a whole-sweep crash (#160): the row carries
+                # it the same way an unknown book does.
+                row["error"] = f"invalid catalogued format path ({exc})"
+                continue
             fmt = next(
                 (
                     kind

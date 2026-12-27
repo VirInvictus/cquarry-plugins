@@ -557,9 +557,16 @@ def _compress_setup_refusal(context, args, original, export) -> str | None:
         return f"expected a readable PDF: {original}"
     if export is None:
         book_id = context.db.find_book_by_path(str(original))
-        catalogued = (
-            context.format_paths(book_id).get("PDF") if book_id is not None else None
-        )
+        try:
+            catalogued = (
+                context.format_paths(book_id).get("PDF")
+                if book_id is not None
+                else None
+            )
+        except ValueError:
+            # A malformed row reads as uncatalogued (#160): both refusal
+            # messages below already cover that state.
+            catalogued = None
         if (
             catalogued is None
             or catalogued.parent.resolve() / catalogued.name != original
@@ -576,9 +583,16 @@ def _compress(context, args, report, original, export) -> int:
         return 2
     if export is None:
         book_id = context.db.find_book_by_path(str(original))
-        catalogued = (
-            context.format_paths(book_id).get("PDF") if book_id is not None else None
-        )
+        try:
+            catalogued = (
+                context.format_paths(book_id).get("PDF")
+                if book_id is not None
+                else None
+            )
+        except ValueError:
+            # A malformed row reads as uncatalogued (#160): both refusal
+            # messages below already cover that state.
+            catalogued = None
         if (
             catalogued is None
             or catalogued.parent.resolve() / catalogued.name != original

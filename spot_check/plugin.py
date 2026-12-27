@@ -734,7 +734,19 @@ def _scan(context, argv: list[str]) -> int:
                 f"{book['series']} #{book['series_index']}" if book["series"] else ""
             )
             comment = comments.get(bid)
-            fmts = context.format_paths(bid)
+            try:
+                fmts = context.format_paths(bid)
+            except ValueError as exc:
+                # A malformed or symlinked format row skips this one book
+                # with a recorded reason in the sample report, never an
+                # aborted sample (#160).
+                fields = (str(bid), f"HARD:invalid format row ({exc})", title[:60])
+                rep.write(
+                    "\t".join(re.sub(r"[\r\n\t]", " ", field) for field in fields)
+                    + "\n"
+                )
+                hard_failures += 1
+                continue
 
             flags = lint_title(title) + lint_authors(authors) + lint_comment(comment)
             for fmt, path in fmts.items():

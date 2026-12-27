@@ -813,9 +813,17 @@ def _modify_catalogued(context, args, selected, executable, options, conversion)
     with TemporaryDirectory(prefix="cquarry-modify-epub-") as tmp:
         for book_id in selected:
             book = context.db.get_book(book_id, include_comments=True)
-            original = context.format_paths(book_id).get("EPUB") if book else None
             outcome = {"id": book_id}
             results.append(outcome)
+            original = None
+            if book is not None:
+                try:
+                    original = context.format_paths(book_id).get("EPUB")
+                except ValueError as exc:
+                    # A malformed or symlinked format row is that book's
+                    # error, not a whole-batch crash (#160).
+                    outcome["error"] = f"invalid catalogued format path ({exc})"
+                    continue
             if original is None or not original.is_file():
                 outcome["error"] = "no catalogued EPUB"
                 continue
