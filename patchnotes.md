@@ -1,5 +1,16 @@
 # Patchnotes
 
+## v0.27.1 (2026-12-27): Fix the quality_check CLI's threshold, exclusion and report-target contracts
+
+The quality_check CLI's four bugs from the audit wave (#159): every one let a malformed invocation silently do the wrong thing.
+
+- **Cover thresholds demand their arguments.** `--cover-mode dimensions` with neither `--cover-width` nor `--cover-height` used to flag every covered book (0 was a wildcard on both omitted axes); it now exits 2 demanding one positive axis, `--cover-mode size` demands a positive `--cover-size`, and negative `--cover-size`, `--cover-width`, `--cover-height`, `--cover-aspect`, `--cover-tolerance` or `--max-tags` exit 2. One omitted axis with the other supplied keeps its wildcard behavior, and `--cover-mode no-cover` is unchanged.
+- **No-op exclusions leave config.json untouched.** `exclude --remove 999` (or a duplicate `--add`) used to rewrite the config file anyway; the write now happens only when the exclusion set changed, and non-positive book ids exit 2.
+- **A failed --output never leaves a written --json file.** The report target is probed (without creating anything) before the run starts in `check` and `search-epub`, so `--json ok.json --output <existing-dir>` exits 2 with no `ok.json` on disk. The shared parse guard already owns `--json`'s own usability.
+- **A query-only guide reference no longer flags the package.** `check_guide_broken_links` strips the `?query` before the fragment, so `href="?q=1"` is skipped instead of resolving to the OPF and falsely reporting a broken link.
+
+Manifest: quality_check 0.12.9 (repo 0.27.1, README row moved with it). Tests: suite grew from 349 to 353, covering all four behaviors (the threshold refusals, the no-op exclusion's untouched config and the duplicate add's stable bytes, the gated json file, and the query-only guide href).
+
 ## v0.27.0 (2026-12-27): Fix the quality_check repair wave's dry-run/apply divergences
 
 The quality_check `fix` verb's three correctness bugs from the audit wave (#158): every one used to pass dry run and then fail, crash, or roll back at apply.

@@ -493,7 +493,10 @@ def check_guide_broken_links(book: EpubBook) -> bool | None:
         return False
     manifest_set = set(book.manifest_hrefs.values())
     for _type, href in book.guide:
-        raw = href.split("#", 1)[0]
+        # The query string dies first (#159): a query-only reference
+        # ("?q=1") must stay empty and be skipped, not fall through to
+        # the package's own name.
+        raw = href.split("?", 1)[0].split("#", 1)[0]
         if not raw:
             continue
         target = _resolve(book.opf_name, raw)

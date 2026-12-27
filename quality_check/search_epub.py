@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import tempfile
@@ -105,6 +106,24 @@ def search_epub(context, argv: list[str]) -> int:
     if args.page and args.format != "text":
         print("ERROR: --page requires text output", file=sys.stderr)
         return 2
+    if getattr(args, "output", None):
+        # Same --output preflight as check (#159): a failed report target
+        # must not leave a written --json file behind. Probed without
+        # creating anything.
+        out_target = Path(args.output).expanduser()
+        if out_target.is_dir():
+            print(
+                "ERROR: --output needs a report file path, not a directory",
+                file=sys.stderr,
+            )
+            return 2
+        out_parent = out_target.resolve().parent
+        if not out_parent.is_dir() or not os.access(out_parent, os.W_OK):
+            print(
+                "ERROR: --output's directory is missing or unwritable",
+                file=sys.stderr,
+            )
+            return 2
     if args.history:
         history = _search_history(context)
         report = json.dumps({"history": history}, indent=1)

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -237,6 +238,40 @@ def check(context, argv: list[str]) -> int:
     if args.page and args.format != "text":
         print("ERROR: --page requires text output", file=sys.stderr)
         return 2
+    for flag, value in (
+        ("--cover-size", args.cover_size),
+        ("--cover-aspect", args.cover_aspect),
+        ("--cover-tolerance", args.cover_tolerance),
+        ("--max-tags", args.max_tags),
+    ):
+        if value is not None and value < 0:
+            print(f"ERROR: {flag} needs a non-negative value", file=sys.stderr)
+            return 2
+    if args.cover_width < 0 or args.cover_height < 0:
+        print(
+            "ERROR: --cover-width/--cover-height need non-negative values",
+            file=sys.stderr,
+        )
+        return 2
+    if getattr(args, "output", None):
+        # The report target must be usable before any report (and any
+        # --json file) is written, or a failed --output leaves a stray
+        # --json file behind (#159). Probed without creating anything:
+        # the shared parse guard already owns --json's usability.
+        out_target = Path(args.output).expanduser()
+        if out_target.is_dir():
+            print(
+                "ERROR: --output needs a report file path, not a directory",
+                file=sys.stderr,
+            )
+            return 2
+        out_parent = out_target.resolve().parent
+        if not out_parent.is_dir() or not os.access(out_parent, os.W_OK):
+            print(
+                "ERROR: --output's directory is missing or unwritable",
+                file=sys.stderr,
+            )
+            return 2
     cover_mode = args.cover_mode
     if cover_mode is None:
         if args.cover_size is not None:
@@ -254,6 +289,23 @@ def check(context, argv: list[str]) -> int:
     ):
         print("ERROR: cover size accepts --cover-op lt or gt", file=sys.stderr)
         return 2
+    if args.family in ("all", "covers") and cover_mode == "dimensions":
+        # 0 stays a wildcard for one OMITTED axis when the other is
+        # supplied, but with neither axis supplied every covered book
+        # trivially matched (#159): require one positive axis.
+        if args.cover_width <= 0 and args.cover_height <= 0:
+            print(
+                "ERROR: --cover-mode dimensions needs --cover-width or --cover-height",
+                file=sys.stderr,
+            )
+            return 2
+    if args.family in ("all", "covers") and cover_mode == "size":
+        if args.cover_size is None or args.cover_size <= 0:
+            print(
+                "ERROR: --cover-mode size needs a positive --cover-size",
+                file=sys.stderr,
+            )
+            return 2
     db = context.db
     try:
         selected = _scope(args, db)
@@ -503,12 +555,25 @@ def exclusions(context, argv: list[str]) -> int:
     if args.check is None:
         print("ERROR: --add/--remove need --check KEY", file=sys.stderr)
         return 2
+    for label, value in (("--add", args.add), ("--remove", args.remove)):
+        if value is not None and value <= 0:
+            print(f"ERROR: {label} needs a positive book id", file=sys.stderr)
+            return 2
+    if getattr(args, "json", None):
+        try:
+            with open(args.json, "a"):
+                pass
+        except OSError as exc:
+            print(f"ERROR: --json unusable: {exc}", file=sys.stderr)
+            return 2
     entries = by_check.setdefault(args.check, [])
     if args.add is not None:
         added = args.add not in entries
         if added:
             entries.append(args.add)
-        context.save_config(config)
+            # A no-op exclusion leaves config.json untouched (#159), the
+            # same contract find_duplicates' exempt verb already has.
+            context.save_config(config)
         if _emit_json(
             context,
             args,
@@ -530,7 +595,7 @@ def exclusions(context, argv: list[str]) -> int:
         removed = args.remove in entries
         if removed:
             entries.remove(args.remove)
-        context.save_config(config)
+            context.save_config(config)
         if _emit_json(
             context,
             args,

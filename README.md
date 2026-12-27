@@ -35,7 +35,7 @@ supported engine and host versions.
 | [`library_codes`](library_codes/) | 0.4.0 | >=2.19.2 | >=3.103.0 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.2.5 | >=2.19.2 | >=4.21.0 | Plan ordered and fractional series indices |
 | [`modify_epub`](modify_epub/) | 0.3.7 | >=2.19.2 | >=3.103.0 | Preview, apply, or export EPUB transforms on scratch copies |
-| [`quality_check`](quality_check/) | 0.12.8 | >=2.19.2 | >=4.21.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
+| [`quality_check`](quality_check/) | 0.12.9 | >=2.19.2 | >=4.21.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
 | [`spot_check`](spot_check/) | 0.3.1 | >=1.32.0 | >=3.101.0 | Build sampled review bundles and import verdicts |
 
 ## Install and use

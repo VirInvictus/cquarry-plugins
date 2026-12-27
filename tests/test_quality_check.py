@@ -2234,5 +2234,142 @@ class TestFixCorrectnessWave(TestFixAndSearch):
         self.assertEqual(name, "Rene")
 
 
+class TestCliCorrectnessWave(PluginTestCase):
+    """The v0.27.1 CLI-correctness wave (#159): cover thresholds demand
+    their arguments, no-op exclusions leave config.json untouched, a
+    failed --output never leaves a written --json file behind, and a
+    query-only guide reference does not flag the package itself."""
+
+    PLUGIN_NAME = "quality_check"
+
+    def _seed_author(self, name) -> int:
+        with db_connect(self.scratch) as conn:
+            conn.execute("INSERT INTO books (title, path, uuid) VALUES ('B', 'p', 'u')")
+            bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute("INSERT INTO authors (name) VALUES (?)", (name,))
+            aid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            conn.execute(
+                "INSERT INTO books_authors_link (book, author) VALUES (?, ?)",
+                (bid, aid),
+            )
+        return bid
+
+    def test_cover_thresholds_demand_their_arguments(self) -> None:
+        bid = self._seed_author("Cover Author")
+        cases = (
+            [
+                "check",
+                "--family",
+                "covers",
+                "--cover-mode",
+                "dimensions",
+                "--cover-op",
+                "eq",
+                "--ids",
+                f"{bid}",
+            ],
+            [
+                "check",
+                "--family",
+                "covers",
+                "--cover-mode",
+                "size",
+                "--ids",
+                f"{bid}",
+            ],
+            ["check", "--max-tags", "-1", "--ids", f"{bid}"],
+        )
+        for argv in cases:
+            code, _out, err = self.run_verb(argv, apply=False)
+            self.assertEqual(code, 2, argv)
+            self.assertIn("ERROR", err)
+
+    def test_exclude_noop_leaves_config_untouched(self) -> None:
+        import os
+
+        home = Path(os.environ["CQUARRY_PLUGIN_HOME"])
+        code, _out, _err = self.run_verb(
+            [
+                "exclude",
+                "--check",
+                "check_title_case",
+                "--remove",
+                "999",
+                "--format",
+                "json",
+            ],
+            apply=False,
+        )
+        self.assertEqual(code, 0)
+        self.assertFalse((home / "config.json").exists())
+        code, out, _err = self.run_verb(
+            [
+                "exclude",
+                "--check",
+                "check_title_case",
+                "--add",
+                "7",
+                "--format",
+                "json",
+            ],
+            apply=False,
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(out)["added"])
+        config = home / "config" / "quality_check" / "config.json"
+        first = config.read_bytes()
+        code, out, _err = self.run_verb(
+            [
+                "exclude",
+                "--check",
+                "check_title_case",
+                "--add",
+                "7",
+                "--format",
+                "json",
+            ],
+            apply=False,
+        )
+        self.assertEqual(code, 0)
+        self.assertFalse(json.loads(out)["added"])
+        self.assertEqual(config.read_bytes(), first)
+
+    def test_check_output_preflight_gates_the_json(self) -> None:
+        bid = self._seed_author("Report Author")
+        # Outside the library root: scratch.parent IS the library root
+        # (scratch is the db path), so the reports live one level up.
+        outdir = self.scratch.parent.parent / "outdir"
+        outdir.mkdir(parents=True, exist_ok=True)
+        json_path = self.scratch.parent.parent / "ok.json"
+        code, _out, err = self.run_verb(
+            [
+                "check",
+                "--ids",
+                f"{bid}",
+                "--json",
+                str(json_path),
+                "--output",
+                str(outdir),
+            ],
+            apply=False,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--output needs a report file path", err)
+        self.assertFalse(json_path.exists())
+
+    def test_guide_query_only_href_is_not_broken(self) -> None:
+        from types import SimpleNamespace
+
+        from quality_check.checks_epub import check_guide_broken_links
+
+        book = SimpleNamespace(
+            drm=False,
+            opf_name="content.opf",
+            guide=[("text", "?q=1")],
+            manifest_hrefs={"x": "content.opf"},
+        )
+        self.assertFalse(check_guide_broken_links(book))
+
+
 if __name__ == "__main__":
     unittest.main()
