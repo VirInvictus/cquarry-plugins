@@ -168,10 +168,12 @@ def _prepare(executable, temp, original, book, cover, options, conversion):
         },
     )
     if outcome.returncode or not response.is_file():
-        details = (outcome.stderr or outcome.stdout).splitlines()
-        raise ValueError(
-            details[-1] if details else "Calibre returned no transform result"
-        )
+        details = [
+            lines[-1]
+            for stream in (outcome.stderr, outcome.stdout)
+            if (lines := (stream or "").strip().splitlines())
+        ]
+        raise ValueError("\n".join(details) or "Calibre returned no transform result")
     changed = json.loads(response.read_text(encoding="utf-8"))["changed"]
     if changed:
         _safe_zip(candidate)

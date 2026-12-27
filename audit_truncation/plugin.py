@@ -219,7 +219,9 @@ def scan(context, argv: list[str]) -> int:
             skipped += 1
             continue
         checked += 1
-        drift = abs(real - pages_claimed) / max(real, 1) if pages_claimed else 0
+        drift = (
+            abs(real - pages_claimed) / max(real, 1) if pages_claimed is not None else 0
+        )
         if drift > args.tolerance:
             findings.append(
                 {

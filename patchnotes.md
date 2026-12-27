@@ -1,5 +1,18 @@
 # Patchnotes
 
+## v0.23.3 (2026-12-26): Keep page and content audit reports accurate
+
+- Compare stored zero page counts with the actual PDF page count (#104).
+- Continue after failed Count Pages provider responses and report any
+  downloaded count even if another requested metric is unavailable.
+  Treat a null worker metric as missing and keep both Calibre output
+  streams in failure diagnostics (#106).
+- Reject empty Content Duplicates selectors and thresholds outside 0–64.
+  Keep valid zero fingerprints and extract EPUB prose without scripts or
+  styles (#110).
+- Run Comments Census prose checks on visible text and emit identical JSON
+  to stdout and the report file. Report file errors leave stdout empty (#111).
+
 ## v0.23.2 (2026-12-26): Correct Quality Check EPUB, cover, and selector results
 
 - Flag damaged EPUB members as archive corruption without repeated errors.

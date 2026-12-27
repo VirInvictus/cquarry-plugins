@@ -152,6 +152,25 @@ class TestModifyEPUB(PluginTestCase):
                 writer.assert_not_called()
         self.assertFalse(preset.exists())
 
+    def test_worker_failure_reports_stdout_with_stderr(self):
+        source = self.tmp / "source.epub"
+        _make_epub(source, ["<p>Fixture.</p>"])
+        with (
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+            mock.patch(
+                "subprocess.run",
+                return_value=CompletedProcess(
+                    [], 1, stdout="Calibre rejected the transform", stderr="Qt warning"
+                ),
+            ),
+        ):
+            rc, out, err = self.run_verb(
+                ["modify", "--file", str(source), "--remove-os-artifacts"]
+            )
+        self.assertEqual((rc, out), (1, ""), err)
+        self.assertIn("Calibre rejected the transform", err)
+        self.assertIn("Qt warning", err)
+
     def test_standalone_install_failure_does_not_publish_a_success_report(self):
         source = self.tmp / "source.epub"
         _make_epub(source, ["<p>Fixture.</p>"])

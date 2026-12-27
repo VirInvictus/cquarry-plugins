@@ -88,7 +88,13 @@ curation tools acquire their library data from the host context. Their
 explicitly requested reports and Spot Check ledger writes use guarded paths
 outside the library. Quiet text output from the cover, truncation, and
 conversion audits carries distinct book IDs. Library Codes, Compress PDF,
-Comments Census, and Conversion Overrides can emit JSON on stdout. Library Codes uses the bounded
+Comments Census, and Conversion Overrides can emit JSON on stdout. Comments
+Census checks prose outside tags and comments. The report file and stdout
+carry identical JSON when both are requested. A report write failure emits
+no stdout. Audit Truncation compares a stored count of zero with the PDF.
+Content Duplicates rejects explicitly empty selectors and distances
+outside 0–64, accepts zero fingerprints, and fingerprints EPUB text with
+scripts and styles removed and entities decoded. Library Codes uses the bounded
 network gate and plans identifier changes before apply. An interrupted lookup
 cancels identifier writes and retains responses when caching is enabled. Existing
 classification codes are preserved
@@ -155,8 +161,11 @@ measurements for a selection and returns a result or error for each input. Plugi
 host and route all catalog changes through its normal write gates. Count
 Pages validates editable integer or float metric columns before measuring.
 Unavailable requested metrics are row errors. A row error cancels all
-writes in the selection. Downloaded native counts record an
-external algorithm marker and an empty source format.
+writes in the selection and preserves available metrics in the report.
+Download failures are recorded per provider and allow the next provider
+to be tried. Downloaded native counts record an external algorithm marker
+and an empty source format. Count Pages and Modify EPUB include the last
+nonblank line from each Calibre worker stream on failure.
 
 Modify EPUB uses the same subprocess boundary. The candidate must pass
 archive checks before the format plan can reach the guarded write path. A

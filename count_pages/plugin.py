@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import http.client
 import json
 import os
 import re
@@ -196,9 +197,13 @@ def _local_statistics(jobs, args):
             },
         )
         if result.returncode or not result_path.is_file():
-            details = (result.stderr or result.stdout).splitlines()
+            details = [
+                lines[-1]
+                for stream in (result.stderr, result.stdout)
+                if (lines := (stream or "").strip().splitlines())
+            ]
             raise ValueError(
-                details[-1] if details else "calibre-debug returned no statistics"
+                "\n".join(details) or "calibre-debug returned no statistics"
             )
         results = json.loads(result_path.read_text(encoding="utf-8"))
         if not isinstance(results, list) or len(results) != len(jobs):
@@ -228,7 +233,7 @@ def _download_pages(context, book, sources):
             match = re.search(pattern, payload.decode("utf-8", errors="replace"), re.I)
             if match and (pages := int(match[1])) > 0:
                 return pages, source, failures
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             failures.append(f"{source}: {exc}")
     return None, None, failures
 
@@ -342,11 +347,12 @@ def _measure(context, argv, *, download):
                 list(SOURCES) if args.all_sources else ["goodreads"]
             )
             value, source, failures = _download_pages(context, book, sources)
+            if failures:
+                row["source_errors"] = failures
             if value is not None:
                 values["pages"] = value
+                row["metrics"] = values
                 row["source"] = source
-                if failures:
-                    row["source_errors"] = failures
             else:
                 row["error"] = "no page count found in the selected sources"
                 if failures:
@@ -406,7 +412,9 @@ def _measure(context, argv, *, download):
             values.update(result["metrics"])
             row["format"] = fmt
             missing = [
-                metric for metric in jobs[job_index]["metrics"] if metric not in values
+                metric
+                for metric in jobs[job_index]["metrics"]
+                if values.get(metric) is None
             ]
             if missing:
                 message = (

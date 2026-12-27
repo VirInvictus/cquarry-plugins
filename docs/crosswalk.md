@@ -199,8 +199,8 @@ and word-breaking semantics.
 | Exact PDF, CBR, CBZ page counts | `estimate` chooses the native page-count path for those formats |
 | Standard or ICU word count | `estimate --metrics words` uses ICU by default. The standard counter runs with `--no-icu-words` or when ICU returns no count. |
 | Flesch Reading Ease (including German), Flesch-Kincaid grade, Gunning Fog | `estimate --metrics ease,grade,fog`, using the upstream tokenizer and formulae with the operator-supplied pinned English model |
-| Six page-download providers; selected provider or ordered configured providers; try all sources | `download --source` (repeatable), `--all-sources`; network calls use the host gate |
-| Optional word and readability estimates alongside downloaded pages | `download --metrics` combines the downloaded page count with local statistics |
+| Six page-download providers; selected provider or ordered configured providers; try all sources | `download --source` (repeatable), `--all-sources`. Network calls use the host gate. Failed responses are reported by source and the next provider is tried. |
+| Optional word and readability estimates alongside downloaded pages | `download --metrics` combines downloaded counts with local statistics and retains the count if a local metric is unavailable. |
 | Column routing, overwrite-existing, update-if-unchanged | Explicit metric-to-column mapping with `--column METRIC=LABEL`; `--native-pages` for native page rows; overwrite controls the plan |
 | Show totals, count/average/range for selection | `totals --column METRIC=LABEL` over the same scope |
 | Per-library settings and ordered source preferences | Explicit repeatable flags, with automation supplying the same arguments for subsequent runs |

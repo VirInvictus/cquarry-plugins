@@ -33,3 +33,4 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.23.0 | 2026-12-21 | Plan and export standalone EPUB batches with collision checks and per-file reports. |
 | v0.23.1 | 2026-12-26 | Make duplicate and author write plans safe and validate Spot Check, EPUB, and PDF destinations before writing. |
 | v0.23.2 | 2026-12-26 | Correct Quality Check EPUB findings, validate selectors and cover/exclusion options, and preflight MOBI headers. |
+| v0.23.3 | 2026-12-26 | Correct page-count and content audit results, preserve partial metrics, and align machine reports. |

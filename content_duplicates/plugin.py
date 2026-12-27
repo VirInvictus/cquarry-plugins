@@ -46,6 +46,7 @@ Usage:
 
 import argparse
 import hashlib
+import html
 import json
 import posixpath
 import re
@@ -63,6 +64,9 @@ _OMNIBUS_CONTAINMENT = 0.80
 _NEAR_JACCARD = 0.90
 
 _TAG_RE = re.compile(r"<[^>]+>")
+_NON_PROSE_RE = re.compile(
+    r"<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>", re.IGNORECASE | re.DOTALL
+)
 _WORD_RE = re.compile(r"[a-z0-9']+")
 _READABLE = {"EPUB", "KEPUB", "PDF", "TXT", "TEXT", "MD", "MARKDOWN"}
 
@@ -71,15 +75,15 @@ def _h64(data: bytes) -> int:
     return int.from_bytes(hashlib.md5(data).digest()[:8], "big")
 
 
-def simhash(text: str) -> tuple[int, dict[str, int]]:
+def simhash(text: str) -> tuple[int | None, dict[str, int]]:
     """64-bit simhash over 3-word shingles, plus the per-shingle hashes.
 
-    Returns (0, {}) when the document is too short to fingerprint.
+    Returns (None, {}) when the document is too short to fingerprint.
     """
     words = _WORD_RE.findall(text.lower())
     shingles = {" ".join(words[i : i + 3]) for i in range(max(0, len(words) - 2))}
     if len(shingles) < MIN_SHINGLES:
-        return 0, {}
+        return None, {}
     v = [0] * 64
     hashes = {sh: _h64(sh.encode("utf-8")) for sh in shingles}
     for sh, h in hashes.items():
@@ -184,7 +188,7 @@ def epub_text(path: Path) -> str:
                 raw = z.read(name).decode("utf-8", "replace")
             except KeyError:
                 continue
-            parts.append(_TAG_RE.sub(" ", raw))
+            parts.append(html.unescape(_TAG_RE.sub(" ", _NON_PROSE_RE.sub(" ", raw))))
     return " ".join(parts)
 
 
@@ -283,8 +287,9 @@ def scan(context, argv: list[str]) -> int:
         "--json", type=Path, metavar="FILE", help="also write the JSON report"
     )
     args = parser.parse_args(argv)
-    if args.ids is not None:
-        args.ids = ",".join(args.ids)
+    if not 0 <= args.threshold <= 64:
+        print("ERROR: --threshold must be between 0 and 64", file=sys.stderr)
+        return 2
     if args.json:
         try:
             path = args.json.expanduser()
@@ -299,25 +304,24 @@ def scan(context, argv: list[str]) -> int:
             return 2
 
     id_filter: set[int] | None = None
-    if args.ids:
-        id_filter = set()
-        for part in args.ids.split(","):
-            part = part.strip()
-            if part:
-                try:
-                    id_filter.add(int(part))
-                except ValueError:
-                    print(f"ERROR: invalid id {part!r}.", file=sys.stderr)
-                    return 2
-
-    if args.search:
-        try:
+    try:
+        if args.ids is not None:
+            id_filter = {
+                int(part)
+                for token in args.ids
+                for part in token.split(",")
+                if part.strip()
+            }
+            if not id_filter:
+                raise ValueError("name at least one book ID")
+        elif args.search is not None:
+            if not args.search.strip():
+                raise ValueError("search may not be blank")
             id_filter = set(context.db.search(args.search))
-        except (ValueError, ParseException) as exc:
-            print(
-                f"ERROR: could not parse the search expression: {exc}", file=sys.stderr
-            )
-            return 2
+    except (ValueError, ParseException) as exc:
+        flag = "--search" if args.search is not None else "--ids"
+        print(f"ERROR: invalid {flag}: {exc}", file=sys.stderr)
+        return 2
 
     books = collect_books(context.db, id_filter)
     # The scan pass holds only the compact per-book state (#94): the
@@ -338,7 +342,7 @@ def scan(context, argv: list[str]) -> int:
             continue
         fingerprint, shingles = simhash(text)
         del text
-        if not fingerprint:
+        if fingerprint is None:
             skipped += 1
             continue
         sketches[bid] = bottom_sketch(shingles)

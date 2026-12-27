@@ -5,6 +5,7 @@ import io
 import json
 import shutil
 import zipfile
+from http.client import BadStatusLine, IncompleteRead
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock, skipUnless
@@ -64,6 +65,87 @@ class TestCountPages(PluginTestCase):
         )
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(output)["metrics"]["pages"]["total"], 144)
+
+    def test_download_keeps_counts_after_http_failure_and_missing_local_format(self):
+        with db_connect(self.scratch) as db:
+            db.executemany(
+                "INSERT INTO identifiers(book, type, val) VALUES (?, ?, ?)",
+                [
+                    (1, "goodreads", "123"),
+                    (1, "babelio_id", "Fixture/456"),
+                    (2, "goodreads", "789"),
+                ],
+            )
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=[
+                    IncompleteRead(b"partial"),
+                    io.BytesIO(b'<div class="livre_refs">144 pages</div>'),
+                    BadStatusLine("fixture malformed response"),
+                ],
+            ) as request,
+        ):
+            code, out, err = self.run_verb(
+                [
+                    "download",
+                    "--ids",
+                    "1,2",
+                    "--source",
+                    "goodreads",
+                    "--source",
+                    "babelio.com",
+                    "--metrics",
+                    "pages,words",
+                    "--native-pages",
+                    "--format",
+                    "json",
+                ],
+                apply=True,
+                capabilities=("read", "write", "network"),
+            )
+        self.assertEqual(code, 1, err)
+        rows = json.loads(out)
+        self.assertEqual(rows["planned_actions"], 0)
+        self.assertEqual(rows["books"][0]["metrics"], {"pages": 144})
+        self.assertIn("IncompleteRead", rows["books"][0]["source_errors"][0])
+        self.assertIn("no supported format available", rows["books"][0]["error"])
+        self.assertIn("fixture malformed response", rows["books"][1]["error"])
+        self.assertEqual(request.call_count, 3)
+
+    def test_missing_pdf_page_metric_and_worker_error_are_reported(self):
+        from cquarry.write import WritableCalibreDB
+
+        source = self.tmp / "fixture.pdf"
+        source.write_bytes(b"%PDF-1.4")
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            book = writer.add_book("Fixture", ["Example"], formats=[source])
+
+        def worker(argv, **kwargs):
+            Path(argv[-1]).write_text('[{"metrics": {"pages": null}}]')
+            return CompletedProcess(argv, 0, stdout="", stderr="")
+
+        args = ["estimate", "--ids", str(book), "--native-pages", "--format", "json"]
+        for effect, expected in (
+            (worker, "PDF did not provide requested metrics: pages"),
+            (
+                lambda argv, **_: CompletedProcess(
+                    argv, 1, stdout="invalid PDF", stderr="Qt warning"
+                ),
+                "invalid PDF",
+            ),
+        ):
+            with (
+                self.subTest(expected=expected),
+                mock.patch("shutil.which", return_value="/mock/calibre-debug"),
+                mock.patch("subprocess.run", side_effect=effect),
+            ):
+                code, out, err = self.run_verb(args, apply=True)
+                self.assertEqual(code, 1, err)
+                payload = json.loads(out)
+                self.assertIn(expected, payload["books"][0]["error"])
+                self.assertEqual(payload["planned_actions"], 0)
 
     def test_bad_selection_and_column_arguments_return_usage_error(self):
         from cquarry.write import WritableCalibreDB

@@ -42,6 +42,8 @@ with `--no-icu-words` or when ICU returns no count. `--overwrite` is the default
 also plans actions for values that already match. On `download`,
 `--all-sources` tries the supported providers in order until one returns
 a count, unless `--source` selects providers explicitly.
+Failed responses are reported by source and the download continues.
+Any downloaded count stays in the report if a local metric fails.
 
 Downloaded native counts use algorithm `-1` to mark an external count and
 leave the source format empty. Provider errors appear in the report.

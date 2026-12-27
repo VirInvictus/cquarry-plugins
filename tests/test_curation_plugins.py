@@ -38,6 +38,7 @@ class TestCurationPlugins(PluginTestCase):
                 "INSERT INTO data(book, format, name, uncompressed_size) VALUES (?, ?, ?, ?)",
                 (book_id, extension.upper(), "fixture", path.stat().st_size),
             )
+        return path
 
     def test_cover_aspect_reports_a_square_cover(self):
         with db_connect(self.scratch) as con:
@@ -183,6 +184,30 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual(rc, 2, err)
         self.assertEqual(out, "")
         self.assertEqual(self.scratch.read_bytes(), before)
+
+    def test_comments_census_checks_prose_and_publishes_one_json_format(self):
+        plugin = load_plugin("comments_census")
+        text = '<p><!-- hidden -- text --><a href="https://example.test/a--b" title="a - b">Café</a></p>'
+        prose_checks = {"double_hyphen", "spaced_hyphen_dash"}
+        self.assertFalse(
+            prose_checks & {row["kind"] for row in plugin.sweep_text(text)}
+        )
+        finding = "<p>Café -- a - b</p>"
+        self.assertTrue(
+            prose_checks <= {row["kind"] for row in plugin.sweep_text(finding)}
+        )
+        with db_connect(self.scratch) as con:
+            con.execute("INSERT INTO comments(book, text) VALUES (1, ?)", (finding,))
+        report = self.tmp / "report.json"
+        rc, out, err = self.run_scan(
+            "comments_census", "--format", "json", "--json", report
+        )
+        self.assertEqual(rc, 1, err)
+        self.assertEqual(out.encode(), report.read_bytes())
+        self.assertIn("Café", out)
+        rc, out, err = self.run_scan("comments_census", "--json", self.tmp)
+        self.assertEqual(rc, 2, err)
+        self.assertEqual(out, "")
 
     def test_curation_machine_output_accepts_compatible_selectors(self):
         with db_connect(self.scratch) as conn:
@@ -390,6 +415,14 @@ class TestCurationPlugins(PluginTestCase):
         self.assertTrue(
             any("format_size 0" in row["detail"] for row in json.loads(out)["findings"])
         )
+        self.assertIn(
+            {
+                "book": 1,
+                "class": "page_count_mismatch",
+                "detail": "claimed 0, real 4 (100% off)",
+            },
+            json.loads(out)["findings"],
+        )
 
     def test_truncation_counts_unresolvable_catalog_rows_as_skips(self):
         # A PDF catalog row the engine's bulk read cannot resolve (an
@@ -461,6 +494,50 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual(json.loads(out), {"clusters": [], "scanned": 1, "skipped": 1})
         rc, out, err = self.run_scan("content_duplicates", "--quiet")
         self.assertEqual((rc, out), (0, ""), err)
+
+    def test_content_duplicates_rejects_empty_scope_and_invalid_distances(self):
+        with mock.patch(
+            "cquarry_cli.plugins.gates.PluginContext.db",
+            new_callable=mock.PropertyMock,
+            side_effect=AssertionError("library opened for invalid scope"),
+        ):
+            for option, value in (
+                ("--search", ""),
+                ("--search", "  "),
+                ("--ids", ""),
+                ("--threshold", "-1"),
+                ("--threshold", "65"),
+            ):
+                with self.subTest(option=option, value=value):
+                    rc, _, err = self.run_scan("content_duplicates", option, value)
+                    self.assertEqual(rc, 2, err)
+
+    def test_content_duplicates_keeps_zero_fingerprint_and_uses_prose(self):
+        plugin = load_plugin("content_duplicates")
+        self.assertEqual(plugin.simhash("short document"), (None, {}))
+        text = " ".join(f"word{i} separator" for i in range(300))
+        book = self.put_format(
+            1,
+            "epub",
+            lambda path: write_epub_fixture(
+                path,
+                f"<style>hidden css</style><script>hidden script</script>Caf&eacute; {text}",
+            ),
+        )
+        extracted = plugin.epub_text(book)
+        self.assertIn("Café", extracted)
+        self.assertNotIn("hidden", extracted)
+        with (
+            self.make_context(capabilities=("read",)) as context,
+            mock.patch.object(plugin, "_h64", return_value=0),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            self.assertEqual(
+                plugin.scan(context, ["--ids", "1", "--format", "json"]), 0
+            )
+        self.assertEqual(
+            json.loads(stdout.getvalue()), {"clusters": [], "scanned": 1, "skipped": 0}
+        )
 
     def test_spot_check_preflights_outputs_and_continues_after_file_errors(self):
         self.put_format(

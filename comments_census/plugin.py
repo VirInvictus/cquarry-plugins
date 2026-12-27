@@ -43,6 +43,7 @@ _LOST_LIGATURE = re.compile(r"\w\?\w|\s\?\w")
 _HTML_TAG = re.compile(
     r"""</?[a-z][\w:-]*(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>""", re.IGNORECASE
 )
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _PARAGRAPH_START = re.compile(r"<p(?=[\s>])", re.IGNORECASE)
 _ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\ufeff]")
 _SOFT_HYPHEN = re.compile("\u00ad")
@@ -67,12 +68,13 @@ def sweep_text(text: str) -> list[dict]:
     def add(kind: str, count: int, samples: list[str] | None = None):
         findings.append({"kind": kind, "count": count, "samples": samples or []})
 
-    if "--" in text:
-        add("double_hyphen", text.count("--"), _samples(text, _DOUBLE_HYPHEN))
-    spaced = _SPACED_HYPHEN_DASH.findall(text)
+    prose = _HTML_TAG.sub(" ", _HTML_COMMENT.sub(" ", text))
+    if "--" in prose:
+        add("double_hyphen", prose.count("--"), _samples(prose, _DOUBLE_HYPHEN))
+    spaced = _SPACED_HYPHEN_DASH.findall(prose)
     if spaced:
         add("spaced_hyphen_dash", len(spaced), spaced[:2])
-    stars = text.count("**")
+    stars = prose.count("**")
     if stars:
         add("markdown_bold", stars)
     debris = _TAG_DEBRIS.findall(text)
@@ -91,7 +93,6 @@ def sweep_text(text: str) -> list[dict]:
         hits = pattern.findall(text)
         if hits:
             add(kind, len(hits), _samples(text, pattern))
-    prose = _HTML_TAG.sub(" ", text)
     lost_ligatures = _LOST_LIGATURE.findall(prose)
     if lost_ligatures:
         add("lost_ligature", len(lost_ligatures), _samples(prose, _LOST_LIGATURE))
@@ -158,7 +159,6 @@ def scan(context, argv: list[str]) -> int:
         selector = "--search" if args.search is not None else "--id"
         print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
         return 2
-    verbose = not args.quiet and args.format == "text"
     bodies = {
         book_id: body
         for book_id, body in sorted(context.db.get_comments().items())
@@ -166,44 +166,46 @@ def scan(context, argv: list[str]) -> int:
     }
 
     report = {"scanned": len(bodies), "books": [], "duplicate_groups": []}
-    books_with_findings = 0
     for book_id in sorted(bodies):
         findings = sweep_text(bodies[book_id])
         if findings:
-            books_with_findings += 1
             report["books"].append({"id": book_id, "findings": findings})
-            if verbose:
-                for f in findings:
-                    detail = ""
-                    if f["samples"]:
-                        shown = " | ".join(repr(s)[:60] for s in f["samples"])
-                        detail = f" ({shown})"
-                    print(f"#{book_id}: {f['kind']} x{f['count']}{detail}")
-
     groups = find_duplicates(bodies)
-    for group in groups:
-        report["duplicate_groups"].append(group)
-        if verbose:
-            ids_str = ", ".join(f"#{i}" for i in group)
-            print(f"duplicate_body: identical description on {ids_str}")
-
-    report["books_with_findings"] = books_with_findings
-    if args.format == "json":
-        print(json.dumps(report, indent=2, ensure_ascii=False))
-    else:
-        print(
-            f"{len(bodies)} description(s) scanned: "
-            f"{books_with_findings} with mechanical defects, "
-            f"{len(groups)} exact-duplicate group(s)."
-        )
+    report["duplicate_groups"] = groups
+    report["books_with_findings"] = len(report["books"])
+    machine_report = (
+        json.dumps(report, indent=2, ensure_ascii=False)
+        if args.json or args.format == "json"
+        else None
+    )
     if args.json:
         try:
-            with context.open_output(args.json) as (f, _):
-                json.dump(report, f, indent=1)
-                f.write("\n")
+            with context.open_output(args.json) as (stream, _):
+                print(machine_report, file=stream)
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2
+    if args.format == "json":
+        print(machine_report)
+    else:
+        if not args.quiet:
+            for book in report["books"]:
+                for finding in book["findings"]:
+                    detail = ""
+                    if finding["samples"]:
+                        shown = " | ".join(repr(s)[:60] for s in finding["samples"])
+                        detail = f" ({shown})"
+                    print(
+                        f"#{book['id']}: {finding['kind']} x{finding['count']}{detail}"
+                    )
+            for group in groups:
+                ids_str = ", ".join(f"#{i}" for i in group)
+                print(f"duplicate_body: identical description on {ids_str}")
+        print(
+            f"{len(bodies)} description(s) scanned: "
+            f"{report['books_with_findings']} with mechanical defects, "
+            f"{len(groups)} exact-duplicate group(s)."
+        )
 
     return 1 if (report["books"] or groups) else 0
 
