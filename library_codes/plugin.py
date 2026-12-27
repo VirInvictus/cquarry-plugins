@@ -419,6 +419,13 @@ def _match_record(record, target, via):
     )
     names = record["authors"]
     author = next(iter(target.get("authors") or ()), "")
+    if author and not author_surname(author):
+        # Calibre's "Unknown" placeholder (any author whose surname is
+        # empty) carries no contributor evidence (#154): treat it as
+        # absent, so an exact ISBN + title match classifies as "edition"
+        # instead of a false conflict. compatible_author stays False, so
+        # a work-level fallback still requires a real surname.
+        author = ""
     compatible_author = author_matches(names, author) if author else False
     full_name = bool(
         author
@@ -967,14 +974,13 @@ def _scan(context, argv: list[str]) -> int:
         if not machine:
             print(message)
 
-    if not quiet:
-        ui.print_header("Library Codes")
-
-    if args.delay < 1.0:
-        print(
-            "warning: a delay below 1.0s gets you rate-limited by LoC", file=sys.stderr
-        )
-
+    # Usage validation precedes the banner (#154): an exit-2 run emits
+    # nothing to stdout, and --record-id is stripped once here so its
+    # match in _select_classifications sees the same spelling.
+    if args.record_id is not None:
+        args.record_id = args.record_id.strip()
+    if args.record_id is not None and (not args.record_id or not args.id):
+        raise ValueError("--record-id requires one explicit book ID")
     try:
         if args.search is not None and not args.search.strip():
             raise ValueError("--search may not be blank")
@@ -986,12 +992,17 @@ def _scan(context, argv: list[str]) -> int:
     except (ValueError, ParseException) as exc:
         selector = "--search" if args.search is not None else "--id"
         print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
-        return finish(2)
-
-    if args.record_id is not None and (
-        not args.record_id.strip() or not args.id or len(ids or ()) != 1
-    ):
+        return 2
+    if args.record_id is not None and len(ids or ()) != 1:
         raise ValueError("--record-id requires one explicit book ID")
+
+    if not quiet:
+        ui.print_header("Library Codes")
+
+    if args.delay < 1.0:
+        print(
+            "warning: a delay below 1.0s gets you rate-limited by LoC", file=sys.stderr
+        )
 
     prefixes = (
         [p.strip() for p in args.tag.split(",") if p.strip()] if args.tag else None
@@ -1154,6 +1165,17 @@ def _scan(context, argv: list[str]) -> int:
                     or (
                         args.record_id is not None and not candidate_evidence["records"]
                     )
+                    or (
+                        # A reviewed work-level record id that none of
+                        # the ISBN response's stub records carried must
+                        # stay reachable (#152): the stubs cannot block
+                        # the fallback that was reviewed for.
+                        args.record_id is not None
+                        and not any(
+                            row.get("record_id") == args.record_id
+                            for row in candidate_evidence["records"]
+                        )
+                    )
                 )
             ):
                 # A clean ISBN miss, fresh OR cached-out (a resume re-run
@@ -1194,6 +1216,18 @@ def _scan(context, argv: list[str]) -> int:
                         }
                         consecutive_failures += 1
                         if reached_failure_limit():
+                            # The triggering book lands in the report like
+                            # the primary ISBN failure path's row (#154):
+                            # the abort must not swallow it.
+                            results.append(
+                                {
+                                    **t,
+                                    "lcc": None,
+                                    "ddc": None,
+                                    "via": "work",
+                                    "classification": dict(candidate_evidence),
+                                }
+                            )
                             aborted = True
                             break
                     else:

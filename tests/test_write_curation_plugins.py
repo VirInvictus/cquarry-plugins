@@ -915,3 +915,50 @@ class TestCompressPDF(PluginTestCase):
                 self.assertIn(reason, json.loads(out)["reason"])
                 self.assertEqual(probe.call_count, int(fields is not None))
                 self.assertFalse(output.exists())
+
+
+class TestLibraryCodesCorrectnessWave(PluginTestCase):
+    """The v0.27.3 library_codes wave (#152 + #154): the "Unknown"
+    placeholder carries no contributor evidence, a reviewed record id
+    keeps the work fallback reachable, and usage errors neither clobber
+    --json nor print to stdout."""
+
+    PLUGIN_NAME = "library_codes"
+
+    def test_unknown_author_does_not_conflict_on_exact_isbn(self) -> None:
+        record = {
+            "titles": ["Scratch Two"],
+            "authors": ["Smith, Alice"],
+            "identifiers": [{"type": "isbn", "value": "9780140445688"}],
+        }
+        target = {
+            "id": 2,
+            "title": "Scratch Two",
+            "isbn": "9780140445688",
+            "authors": ["Unknown"],
+        }
+        match, reason = load_plugin("library_codes")._match_record(
+            record, target, "isbn"
+        )
+        self.assertEqual(match, "edition")
+        self.assertIsNone(reason)
+
+    def test_usage_error_neither_clobbers_json_nor_prints_it(self) -> None:
+        existing = self.tmp / "existing.json"
+        existing.write_text('{"keep": true}')
+        code, out, err = self.run_verb(
+            [
+                "scan",
+                "--id",
+                "notanint",
+                "--format",
+                "json",
+                "--json",
+                str(existing),
+            ],
+            apply=False,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("ERROR", err)
+        self.assertNotIn("{", out)
+        self.assertEqual(existing.read_text(), '{"keep": true}')

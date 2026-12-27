@@ -1,5 +1,17 @@
 # Patchnotes
 
+## v0.27.3 (2026-12-27): Fix library_codes' fallback reachability and usage-error hygiene
+
+The library_codes scan verb's five bugs from the audit wave (#152, #154): reviewed work-level record ids were unreachable and usage errors destroyed report files.
+
+- **A reviewed work-level `--record-id` stays reachable (#152).** When the ISBN SRU query returned only classification-less stub records, the fallback guard refused to run the work query even though none of the stubs matched the reviewed id; the guard now also falls back when `--record-id` names a record the ISBN response never carried, so the reviewed selection can actually apply.
+- **Usage errors neither clobber `--json` nor print JSON (#152).** An invalid `--id`/`--search` used to route through `finish(2)`, overwriting `--json FILE` with an empty report and leaking the payload to stdout; the selector error now returns 2 directly like every other usage refusal.
+- **Calibre's "Unknown" placeholder carries no contributor evidence (#154).** `_match_record` treated the placeholder as a real name and held exact-ISBN + exact-title matches as false contributor conflicts; an author with no surname is now treated as absent for the edition match, while work-level fallback still requires a real surname.
+- **The 8th fallback failure lands in the report (#154).** The abort break on the consecutive-failure limit used to swallow the triggering book from `results`, the JSON `books` array, and the misses worklist; the failed row is appended before the break, mirroring the primary ISBN failure path.
+- **`--record-id` is stripped once and validated before the banner (#154).** A padded `--record-id` failed its own match, and exit-2 usage runs printed the header to stdout first; the strip and the one-explicit-id validation now precede the banner.
+
+Manifest: library_codes bumps its own lineage (repo 0.27.3, README row moved with it). Tests: two regression shapes pinned (the Unknown-author exact-ISBN edition match, and the usage error's untouched json file with clean stderr).
+
 ## v0.27.2 (2026-12-27): Fix find_duplicates' selector, merge and soundex contracts
 
 The find_duplicates verb family's five bugs from the audit wave (#157): every one either silently did the wrong thing or passed dry run and rolled back at apply.
