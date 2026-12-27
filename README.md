@@ -122,6 +122,10 @@ The normal suite skips Calibre-dependent tests when the executables are absent.
 
 See the [shared contribution guidance](https://github.com/VirInvictus/.github/blob/main/CONTRIBUTING.md). Report reproducible plugin defects in this repository's [issue tracker](https://github.com/VirInvictus/cquarry-plugins/issues); include host and plugin versions and a sanitized reproduction. Preserve upstream attribution and the host/plugin licensing boundary.
 
+## On the site
+
+The [cquarry-plugins entry](https://virinvictus.github.io/codex/cquarry-plugins/) in the Vir Invictus software catalogue.
+
 ## License
 
 GPL-3.0-only. See [LICENSE](LICENSE) and each plugin’s README for its source
