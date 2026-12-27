@@ -1,8 +1,8 @@
 # Patchnotes
 
-## v0.27.6 (2026-12-27): Report malformed catalogued format rows per book
+## v0.27.6 (2026-12-27): Report malformed format rows per book and fix modify_epub's report ordering
 
-The cross-plugin defect from the audit wave (#160): cquarry's `format_paths()` raises `ValueError` on a malformed or symlinked catalogued row, and five plugins let it escape as a traceback that killed the whole run.
+The audit wave's write-path correctness fixes (#160, #161, #163): cquarry's `format_paths()` raises `ValueError` on a malformed or symlinked catalogued row and five plugins let it escape as a run-killing traceback; Modify EPUB wrote literal pipe characters into author metadata and published success reports before the catalog write ran; Count Pages left `needs_scan` flags stuck and misclassified setup refusals as per-row errors.
 
 - **count_pages estimate/download**: the book's row carries `invalid catalogued format path (...)` exactly like an unknown book does, and the sweep continues.
 - **modify_epub modify**: the outcome is a per-book error; a genuinely unknown book keeps its existing `no catalogued EPUB` shape.
@@ -10,7 +10,10 @@ The cross-plugin defect from the audit wave (#160): cquarry's `format_paths()` r
 - **extract_isbn scan**: the book lands in the report with its reason under a new `error` count bucket.
 - **compress_pdf inspect/compress**: a malformed row reads as uncatalogued, which both flows' existing `use --out-dir` refusal already covers.
 
-Manifests: count_pages, modify_epub, spot_check, extract_isbn and compress_pdf each bump their own lineage (repo 0.27.6, README rows moved with them). Tests: a symlinked EPUB row errors per book across the battery instead of raising, suite 364 → 365.
+- **modify_epub carries display author spellings and applies before reporting (#161).** The worker request unpipes Calibre's internal `Last| First` form, so EPUB `<dc:creator>` and jacket writes no longer embed literal pipes; a malformed worker `response.json` is a per-book error instead of an uncaught `KeyError`; and the catalogued flow runs the WriteGate apply before the report is emitted, with `applied` and `exit_code` in the JSON so a failed catalog write is never reported as success.
+- **count_pages refuses a missing worker up front and applies before reporting (#163).** A missing `calibre-debug` is one clean exit 2 before any rows are written instead of per-row errors after all the network fetches ran; a host network-capability refusal surfaces immediately; a `needs_scan` flag counts as staleness so `--overwrite` clears it after a same-size format swap; and the catalogued flow applies before the report, carrying `applied` and `exit_code`.
+
+Manifests: count_pages 0.2.7, modify_epub 0.3.8, spot_check 0.3.2, extract_isbn 0.6.2 and compress_pdf 0.3.4 each bump their own lineage (repo 0.27.6, README rows moved with them). Tests: a symlinked EPUB row errors per book across the battery instead of raising, and the modify_epub request/report pins cover the unpiped spellings and the apply-first ordering, suite 364 → 367.
 
 ## v0.27.5 (2026-12-27): Fix the audit wave's edition, coverage and report-probe contracts
 

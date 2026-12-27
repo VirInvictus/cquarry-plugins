@@ -76,7 +76,12 @@ Report files use the host's guarded output API. The pager is opt-in for text
 written to stdout. Interactive progress stays out of JSON reports. A verb
 with JSON output can also save the same report with `--json FILE` outside
 the library. Its normal output format and exit status still apply when the
-report is saved successfully. Find Duplicates `remove-duplicate-formats`
+report is saved successfully, and a catalogued write through PlanGate and
+WriteGate runs before the report is emitted, so a failed apply is reflected
+in the saved file and the stdout payload (Modify EPUB and Count Pages carry
+`applied` and `exit_code` in those reports; Modify EPUB also unpipes
+Calibre's internal `Last| First` author spellings before any EPUB metadata
+or jacket write). Find Duplicates `remove-duplicate-formats`
 selects stdout JSON with `--output-format json` and uses `--format` for the
 ebook format filter. Spot Check uses TSV and text files. Quiet mode suppresses
 progress or detail while retaining results and errors.
