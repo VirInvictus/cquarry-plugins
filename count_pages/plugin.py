@@ -240,6 +240,11 @@ def _download_pages(context, book, sources):
             match = re.search(pattern, payload.decode("utf-8", errors="replace"), re.I)
             if match and (pages := int(match[1])) > 0:
                 return pages, source, failures
+        except PermissionError:
+            # The host capability refusal (no "network" capability) is a
+            # setup condition (#163): surface it immediately instead of
+            # recording one failure string per provider per book.
+            raise
         except (OSError, ValueError, http.client.HTTPException) as exc:
             failures.append(f"{source}: {exc}")
     return None, None, failures
@@ -370,6 +375,8 @@ def _measure(context, argv, *, download):
         path = None
         local_metrics = requested_local
         if local_metrics:
+            if shutil.which("calibre-debug") is None:
+                raise OSError("calibre-debug is required to estimate these statistics")
             try:
                 paths = context.format_paths(book_id)
             except ValueError as exc:
@@ -473,8 +480,14 @@ def _measure(context, argv, *, download):
                     metadata.get(key)
                     for key in ("pages", "algorithm", "format", "format_size")
                 )
+                # A needs_scan flag survives a same-size format swap
+                # (#163): the tuple comparison alone would see old == new
+                # and leave the flag stuck for audit_truncation. The flag
+                # counts as staleness whenever an update is otherwise
+                # allowed, so --overwrite clears it.
+                stale_flag = bool(metadata.get("needs_scan"))
                 if (args.overwrite or old[0] in (None, 0)) and (
-                    args.update_if_unchanged or old != new
+                    args.update_if_unchanged or old != new or stale_flag
                 ):
                     actions.append(
                         context.plan.plan_set_pages(
@@ -487,11 +500,13 @@ def _measure(context, argv, *, download):
                     )
 
     failed = any("error" in row for row in rows)
-    report_code = _report(context, args, rows, 0 if failed else len(actions))
-    if report_code:
-        return report_code
     if failed:
-        return 1
+        report_code = _report(context, args, rows, 0)
+        return report_code or 1
+    # The WriteGate apply runs BEFORE the report is emitted (#163): a
+    # failed catalog write is reflected in the saved --json file and the
+    # stdout payload, never reported as success after the fact.
+    apply_code = 0
     if actions and not context.dry_run:
         output = (
             contextlib.redirect_stdout(sys.stderr)
@@ -499,15 +514,17 @@ def _measure(context, argv, *, download):
             else contextlib.nullcontext()
         )
         with output:
-            rc = context.write.apply(
+            apply_code = context.write.apply(
                 context.db_path,
                 actions,
                 backup_dir=context.backup_dir,
                 quiet=args.quiet or args.format == "json",
             )
-        if rc:
-            return rc
-    return 0
+        if apply_code:
+            report_code = _report(context, args, rows, apply_code)
+            return report_code or apply_code
+    report_code = _report(context, args, rows, len(actions))
+    return report_code or apply_code
 
 
 def estimate(context, argv):
