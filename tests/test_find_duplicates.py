@@ -31,6 +31,15 @@ plugin = load_plugin("find_duplicates")
 
 
 class TestMatcherLadder(unittest.TestCase):
+    def test_group_size_sort_uses_numeric_sizes(self):
+        algorithm = plugin.algorithms.AuthorOnlyAlgorithm(
+            plugin.similar_authors_match, book_exemptions=[], author_exemptions=[]
+        )
+        groups = {"a": set(range(9_999)), "z": set(range(10_000))}
+        self.assertEqual(
+            list(algorithm.sort_candidates(groups, None, False)), ["z", "a"]
+        )
+
     def test_format_preference_ranks_any_format_above_no_format(self):
         books = {1: {}, 2: {"formats": ["CBZ", "DJVU"]}, 3: {"formats": ["EPUB"]}}
         self.assertEqual(

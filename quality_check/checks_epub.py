@@ -654,6 +654,9 @@ def check_css_justify(book: EpubBook) -> bool | None:
     return True
 
 
+_CSS_MARGIN_RULE = re.compile(r"(body|@page)\s*\{[^}]*margin")
+
+
 def check_css_margins(book: EpubBook) -> bool | None:
     if book.drm:
         return None
@@ -664,7 +667,7 @@ def check_css_margins(book: EpubBook) -> bool | None:
             text = book.read_text(name)
         except MEMBER_READ_ERRORS:
             continue
-        if re.search(r"(body|@page)\s*\{[^}]*margin", text):
+        if _CSS_MARGIN_RULE.search(text):
             return True
     return False
 
@@ -680,7 +683,7 @@ def check_css_no_margins(book: EpubBook) -> bool | None:
             text = book.read_text(name)
         except MEMBER_READ_ERRORS:
             continue
-        if re.search(r"(body|@page)\s*\{[^}]*margin", text):
+        if _CSS_MARGIN_RULE.search(text):
             has_margins = True
     if has_margins:
         return False
@@ -689,7 +692,7 @@ def check_css_no_margins(book: EpubBook) -> bool | None:
             head = book.read_text(name)[:1000]
         except MEMBER_READ_ERRORS:
             continue
-        if re.search(r"(body|@page)\s*\{[^}]*margin", head):
+        if _CSS_MARGIN_RULE.search(head):
             return False
     return True
 
@@ -704,7 +707,7 @@ def check_inline_margins(book: EpubBook) -> bool | None:
             head = book.read_text(name)[:1000]
         except MEMBER_READ_ERRORS:
             continue
-        if re.search(r"(body|@page)\s*\{[^}]*margin", head):
+        if _CSS_MARGIN_RULE.search(head):
             return True
     return False
 

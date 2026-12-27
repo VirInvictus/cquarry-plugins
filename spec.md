@@ -62,6 +62,11 @@ custom-column entity renames (Find Duplicates also carries CalibreQuarry
 
 ### API 4 storage and report behavior
 
+Plugin selectors reject an explicitly blank search. Where selectors accept
+repeated ID flags, duplicate IDs do not repeat work. CLI contract tests
+exercise selection, report containment, and encoded EPUB package paths
+against the independently loaded plugins.
+
 Persistent exemptions and exclusions use the host library key (UUID first,
 path hash for libraries without a UUID). Reads fall back to the old resolved
 database path when the host key is absent. Editing that entry saves it under

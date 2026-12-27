@@ -69,9 +69,13 @@ def _input_rows(context, args):
         return raw
     if args.ids is not None:
         try:
-            return [
-                {"id": int(value)} for token in args.ids for value in token.split(",")
-            ]
+            ids = dict.fromkeys(
+                int(value)
+                for token in args.ids
+                for value in token.split(",")
+                if value.strip()
+            )
+            return [{"id": book_id} for book_id in ids]
         except ValueError as exc:
             raise ValueError("--ids needs comma-separated book IDs") from exc
     if not args.search.strip():

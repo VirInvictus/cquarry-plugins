@@ -246,7 +246,7 @@ class _Base:
         else:
             keys = sorted(
                 candidates.keys(),
-                key=lambda k: "%04d%s" % (len(candidates[k]), str(k)),
+                key=lambda k: (len(candidates[k]), str(k)),
                 reverse=True,
             )
         return {k: candidates[k] for k in keys}
@@ -303,19 +303,6 @@ class AuthorOnlyAlgorithm(_Base):
             ids |= self.author_bookids.get(author, set())
         return ids
 
-    def sort_candidates(
-        self, candidates, context, sort_by_title=True, *, books_by_id=None
-    ):
-        if sort_by_title:
-            keys = sorted(candidates.keys())
-        else:
-            keys = sorted(
-                candidates.keys(),
-                key=lambda k: "%04d%s" % (len(candidates[k]), str(k)),
-                reverse=True,
-            )
-        return {k: candidates[k] for k in keys}
-
 
 class IdentifierAlgorithm(_Base):
     def __init__(self, identifier_type=DEFAULT_IDENTIFIER_TYPE, **kw) -> None:
@@ -342,7 +329,7 @@ class IdentifierAlgorithm(_Base):
         else:
             keys = sorted(
                 candidates.keys(),
-                key=lambda k: "%04d%s" % (len(candidates[k]), str(k)),
+                key=lambda k: (len(candidates[k]), str(k)),
                 reverse=True,
             )
         return {k: candidates[k] for k in keys}

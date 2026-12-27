@@ -1,5 +1,13 @@
 # Patchnotes
 
+## v0.23.9 (2026-12-27): Align plugin helpers and their contracts
+
+- Align blank-search refusal and repeated-ID handling. Exercise local
+  contracts for selectors, report containment, and EPUB spine paths (#116).
+- Unify Modify EPUB's JSON report encoding and split its preset and
+  catalogue paths. Reuse MODS traversal and EPUB margin patterns, and
+  sort Find Duplicates groups by numeric size (#116).
+
 ## v0.23.8 (2026-12-27): Reduce repeat scan work and cover plugin edge cases
 
 - Index nearby content fingerprints before exact distance checks. Load and

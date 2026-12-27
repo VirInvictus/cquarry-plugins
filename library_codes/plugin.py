@@ -297,33 +297,30 @@ def _title_matches(mods: ET.Element, title: str) -> bool:
     return False
 
 
-def parse_mods(raw: bytes) -> dict[str, str]:
-    """Return {'lcc': ..., 'ddc': ...} from the first record carrying each,
-    validated by the classification guards (issue #10): a junk 050 on the
-    first record is skipped, not stored, and a later record's real
-    classification still wins."""
-    root = _parse_srw(raw)
-    out: dict[str, str] = {}
-    # Walk record by record so a code is never taken from a sibling record
-    # that happens to sit later in the same response.
-    for mods in root.findall(f".//{SRW_NS}recordData/mods:mods", MODS_NS):
+def _mod_records(raw):
+    return _parse_srw(raw).iterfind(f".//{SRW_NS}recordData/mods:mods", MODS_NS)
+
+
+def _first_codes(records):
+    out = {}
+    for mods in records:
         for authority, value in _record_codes(mods).items():
             out.setdefault(authority, value)
     return out
+
+
+def parse_mods(raw: bytes) -> dict[str, str]:
+    """Return the first valid classification for each authority."""
+    return _first_codes(_mod_records(raw))
 
 
 def parse_mods_for_author(raw: bytes, author: str, title: str) -> dict[str, str]:
     """Accept classifications from records matching the full work title and author."""
-    root = _parse_srw(raw)
-    out: dict[str, str] = {}
-    for mods in root.findall(f".//{SRW_NS}recordData/mods:mods", MODS_NS):
-        if not _title_matches(mods, title) or not author_matches(
-            _record_authors(mods), author
-        ):
-            continue
-        for authority, value in _record_codes(mods).items():
-            out.setdefault(authority, value)
-    return out
+    return _first_codes(
+        mods
+        for mods in _mod_records(raw)
+        if _title_matches(mods, title) and author_matches(_record_authors(mods), author)
+    )
 
 
 def fetch_codes(

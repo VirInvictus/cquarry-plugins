@@ -106,7 +106,7 @@ def scan(context, argv: list[str]) -> int:
         return 2
 
     id_filter: set[int] | None = None
-    if args.ids:
+    if args.ids is not None:
         id_filter = set()
         for part in args.ids.split(","):
             part = part.strip()
@@ -123,8 +123,10 @@ def scan(context, argv: list[str]) -> int:
     checked = 0
     skipped = 0
     db = context.db
-    if args.search:
+    if args.search is not None:
         try:
+            if not args.search.strip():
+                raise ValueError("--search must not be blank")
             id_filter = set(db.search(args.search))
         except Exception as e:
             print(

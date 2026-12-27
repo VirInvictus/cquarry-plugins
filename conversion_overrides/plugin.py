@@ -71,6 +71,8 @@ def scan(context, argv: list[str]) -> int:
     db = context.db
     try:
         if args.search is not None:
+            if not args.search.strip():
+                raise ValueError("--search must not be blank")
             selected = db.search(args.search)
         elif args.ids is not None:
             selected = {

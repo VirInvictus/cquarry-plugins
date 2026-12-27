@@ -335,9 +335,15 @@ def _custom_metadata(db, book_id):
 def _ids(context, args):
     if args.ids is not None:
         try:
-            return sorted(
-                {int(part) for token in args.ids for part in token.split(",")}
-            )
+            ids = {
+                int(part)
+                for token in args.ids
+                for part in token.split(",")
+                if part.strip()
+            }
+            if not ids:
+                raise ValueError("empty selection")
+            return sorted(ids)
         except ValueError as exc:
             raise ValueError("--ids needs comma-separated integers") from exc
     if args.search is None or not args.search.strip():
@@ -359,18 +365,23 @@ def _same_path(first: Path, second: Path) -> bool:
         return False
 
 
-def _json_report(context, args, payload, *, ensure_ascii=True):
-    if args.json:
-        try:
-            with context.open_output(args.json) as (stream, _):
-                json.dump(payload, stream, ensure_ascii=ensure_ascii)
-                stream.write("\n")
-        except (OSError, ValueError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 2
-    if args.format == "json":
-        print(json.dumps(payload, ensure_ascii=ensure_ascii))
-    return 0
+@contextlib.contextmanager
+def _json_report(context, args):
+    output = (
+        context.open_output(args.json)
+        if args.json
+        else contextlib.nullcontext((None, None))
+    )
+    with output as (stream, _):
+
+        def encode(payload):
+            text = json.dumps(payload, ensure_ascii=False)
+            if stream is not None:
+                print(text, file=stream)
+                stream.flush()
+            return text
+
+        yield encode
 
 
 def _validate_standalone_paths(context, original, destination):
@@ -460,19 +471,14 @@ def _standalone(context, args, paths, executable, options, conversion):
                 options,
                 conversion,
             )
-            payload = json.dumps(
-                {"path": str(original), "output": str(destination), "changed": changed},
-            )
+            payload = {
+                "path": str(original),
+                "output": str(destination),
+                "changed": changed,
+            }
             error_code = 2
-            output = (
-                context.open_output(args.json)
-                if args.json
-                else contextlib.nullcontext((None, None))
-            )
-            with output as (report, _):
-                if report is not None:
-                    print(payload, file=report)
-                    report.flush()
+            with _json_report(context, args) as encode:
+                report_text = encode(payload)
                 if not context.dry_run and changed:
                     error_code = 1
                     _install_standalone(candidate, digest, original, destination)
@@ -481,7 +487,7 @@ def _standalone(context, args, paths, executable, options, conversion):
         print(f"ERROR: {exc}", file=sys.stderr)
         return error_code
     if args.format == "json":
-        print(payload)
+        print(report_text)
     else:
         print(f"{original}: {'changed' if changed else 'unchanged'}")
     return 0
@@ -541,12 +547,7 @@ def _batch_export(context, args, exports, executable, options, conversion):
     results = []
     try:
         cover = args.cover.expanduser().resolve() if args.cover else None
-        output = (
-            context.open_output(args.json)
-            if args.json
-            else contextlib.nullcontext((None, None))
-        )
-        with output as (report, _):
+        with _json_report(context, args) as encode:
             for original, destination in exports:
                 row = {"path": str(original), "output": str(destination)}
                 results.append(row)
@@ -575,15 +576,13 @@ def _batch_export(context, args, exports, executable, options, conversion):
                 except _EPUB_ERRORS as exc:
                     row.update(status="failed", error=str(exc) or type(exc).__name__)
 
-            payload = {"dry_run": context.dry_run, "files": results}
-            if report is not None:
-                print(json.dumps(payload), file=report)
+            report_text = encode({"dry_run": context.dry_run, "files": results})
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     failures = sum(row["status"] == "failed" for row in results)
     if args.format == "json":
-        print(json.dumps(payload))
+        print(report_text)
     else:
         for row in results:
             if context.dry_run or not args.quiet or "error" in row:
@@ -594,7 +593,7 @@ def _batch_export(context, args, exports, executable, options, conversion):
     return int(failures > 0)
 
 
-def modify(context, argv):
+def _modify_parser():
     parser = argparse.ArgumentParser(
         prog="cquarry plugin run modify_epub modify", allow_abbrev=False
     )
@@ -643,6 +642,48 @@ def modify(context, argv):
             action=argparse.BooleanOptionalAction,
             default=None,
         )
+    return parser
+
+
+def _load_options(args):
+    preset = (
+        json.loads(args.preset.expanduser().read_text(encoding="utf-8"))
+        if args.preset
+        else {}
+    )
+    if not isinstance(preset, dict) or any(
+        key not in OPERATIONS or not isinstance(value, bool)
+        for key, value in preset.items()
+    ):
+        raise ValueError("the preset must map known operation names to booleans")
+    options = {
+        name: getattr(args, name)
+        if getattr(args, name) is not None
+        else preset.get(name, False)
+        for name in OPERATIONS
+    }
+    conversion = {
+        "page_setup": {
+            field: value
+            for field in (
+                "margin_left",
+                "margin_right",
+                "margin_top",
+                "margin_bottom",
+                "output_profile",
+            )
+            if (value := getattr(args, field)) is not None
+        },
+    }
+    if args.extra_css:
+        conversion["look_and_feel"] = {
+            "extra_css": args.extra_css.expanduser().read_text(encoding="utf-8")
+        }
+    return options, conversion
+
+
+def modify(context, argv):
+    parser = _modify_parser()
     args = parser.parse_args(argv)
     for margin in ("margin_top", "margin_right", "margin_bottom", "margin_left"):
         value = getattr(args, margin)
@@ -689,6 +730,10 @@ def modify(context, argv):
                 raise ValueError(
                     "the JSON report needs a separate path from inputs and other outputs"
                 )
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    try:
         if not args.file and (args.output or args.cover):
             parser.error("--output and --cover require a standalone --file")
         try:
@@ -696,39 +741,7 @@ def modify(context, argv):
         except ValueError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2
-        preset = (
-            json.loads(args.preset.expanduser().read_text(encoding="utf-8"))
-            if args.preset
-            else {}
-        )
-        if not isinstance(preset, dict) or any(
-            key not in OPERATIONS or not isinstance(value, bool)
-            for key, value in preset.items()
-        ):
-            raise ValueError("the preset must map known operation names to booleans")
-        options = {
-            name: getattr(args, name)
-            if getattr(args, name) is not None
-            else preset.get(name, False)
-            for name in OPERATIONS
-        }
-        conversion = {
-            "page_setup": {
-                field: value
-                for field in (
-                    "margin_left",
-                    "margin_right",
-                    "margin_top",
-                    "margin_bottom",
-                    "output_profile",
-                )
-                if (value := getattr(args, field)) is not None
-            },
-        }
-        if args.extra_css:
-            conversion["look_and_feel"] = {
-                "extra_css": args.extra_css.expanduser().read_text(encoding="utf-8")
-            }
+        options, conversion = _load_options(args)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if not any(options.values()):
@@ -787,6 +800,10 @@ def modify(context, argv):
             )
         return _standalone(context, args, standalone, executable, options, conversion)
 
+    return _modify_catalogued(context, args, selected, executable, options, conversion)
+
+
+def _modify_catalogued(context, args, selected, executable, options, conversion):
     actions = []
     results = []
     needs_cover = any(
@@ -840,10 +857,15 @@ def modify(context, argv):
         payload = {"books": results, "planned_actions": 0 if aborted else len(actions)}
         if aborted:
             payload["aborted"] = True
-        report_code = _json_report(context, args, payload, ensure_ascii=False)
-        if report_code:
-            return report_code
-        if args.format != "json":
+        try:
+            with _json_report(context, args) as encode:
+                report_text = encode(payload)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+        if args.format == "json":
+            print(report_text)
+        else:
             for row in results:
                 if "error" in row or not args.quiet:
                     detail = row.get("error") or (

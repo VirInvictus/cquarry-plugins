@@ -121,7 +121,14 @@ def _parser(verb):
 def _selection(context, args):
     if args.ids is not None:
         try:
-            ids = {int(item.strip()) for token in args.ids for item in token.split(",")}
+            ids = {
+                int(item)
+                for token in args.ids
+                for item in token.split(",")
+                if item.strip()
+            }
+            if not ids:
+                raise ValueError("empty selection")
         except ValueError as exc:
             raise ValueError("--ids needs a comma-separated list of integers") from exc
     elif args.search is not None:

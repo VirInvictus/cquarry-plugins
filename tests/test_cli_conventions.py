@@ -95,6 +95,87 @@ class TestCLIConventions(PluginTestCase):
             write.assert_not_called()
         self.assertEqual(list(self.backup_dir.iterdir()), [])
 
+    def test_read_selectors_reject_blank_search_before_querying(self):
+        cases = (
+            ("audit_cover_aspect", ["scan"]),
+            ("audit_isbns", ["scan"]),
+            ("audit_truncation", ["scan"]),
+            ("comments_census", ["scan"]),
+            ("content_duplicates", ["scan"]),
+            ("conversion_overrides", ["scan"]),
+            ("count_pages", ["totals"]),
+            ("find_duplicates", ["search"]),
+            ("quality_check", ["check"]),
+        )
+        with mock.patch(
+            "cquarry.db.CalibreDB.search",
+            side_effect=AssertionError("blank selection queried"),
+        ):
+            for plugin, args in cases:
+                for blank in ("", "  "):
+                    with self.subTest(plugin=plugin, blank=blank):
+                        rc, _, err = self.run_verb(
+                            [*args, "--search", blank], plugin_name=plugin
+                        )
+                        self.assertEqual(rc, 2, err)
+
+    def test_comma_separated_and_repeated_ids_are_coalesced(self):
+        cases = (
+            ("audit_isbns", ["scan"], lambda payload: [row["id"] for row in payload]),
+            ("count_pages", ["totals"], lambda payload: payload["selected"]),
+            (
+                "manage_series",
+                ["renumber", "--series", "Fixture"],
+                lambda payload: [row["id"] for row in payload["books"]],
+            ),
+            (
+                "modify_epub",
+                ["modify", "--remove-os-artifacts"],
+                lambda payload: [row["id"] for row in payload["books"]],
+            ),
+        )
+        with mock.patch("shutil.which", return_value="/mock/calibre-debug"):
+            for plugin, args, selected in cases:
+                with self.subTest(plugin=plugin):
+                    rc, out, err = self.run_verb(
+                        [*args, "--ids", "1,", "--id", "1", "--format", "json"],
+                        plugin_name=plugin,
+                    )
+                    self.assertIn(rc, (0, 1), err)
+                    self.assertEqual(
+                        selected(json.loads(out)), 1 if plugin == "count_pages" else [1]
+                    )
+
+    def test_epub_readers_resolve_declared_encoded_spine_members(self):
+        import zipfile
+
+        from tests._harness import load_plugin
+        from tests.test_extract_isbn import CONTAINER, _opf
+
+        source = self.tmp / "spine.epub"
+        isbn_text = "<p>Copyright 2010. ISBN 9780140445688.</p>"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr(
+                "META-INF/container.xml",
+                CONTAINER.replace("content.opf", "OPS/content.opf"),
+            )
+            archive.writestr(
+                "OPS/content.opf",
+                _opf(1).replace("doc1.xhtml", "chapter%20one.xhtml#start"),
+            )
+            archive.writestr(
+                "OPS/chapter one.xhtml", isbn_text + "<p>fixture body text</p>" * 1500
+            )
+        extractor = load_plugin("extract_isbn")
+        self.assertEqual(extractor._spine_paths(source), ["OPS/chapter one.xhtml"])
+        self.assertIn(
+            "9780140445688", load_plugin("audit_isbns").epub_text(str(source))
+        )
+        self.assertIn(
+            "9780140445688", load_plugin("content_duplicates").epub_text(source)
+        )
+        self.assertEqual(load_plugin("spot_check").check_epub(source), [])
+
     def test_report_verbs_use_the_same_json_for_file_and_stdout(self):
         pdf = self.tmp / "fixture.pdf"
         pdf.write_bytes(b"%PDF-1.4")
@@ -171,13 +252,21 @@ class TestCLIConventions(PluginTestCase):
         marker.write_text("prior report")
         link = self.scratch.parent / "report.json"
         link.symlink_to(marker)
-        rc, out, err = self.run_verb(
-            ["delete", "--id", "1", "--json", str(link)],
-            plugin_name="find_duplicates",
-            apply=True,
-        )
-        self.assertEqual((rc, out), (2, ""), err)
-        self.assertIn("inside the library", err)
+        for plugin, args in (
+            ("find_duplicates", ["delete", "--id", "1"]),
+            ("modify_epub", ["modify", "--id", "1", "--remove-os-artifacts"]),
+            ("count_pages", ["totals", "--id", "1"]),
+            ("quality_check", ["check", "--id", "1"]),
+            ("audit_isbns", ["scan", "--id", "1"]),
+            ("conversion_overrides", ["scan", "--id", "1"]),
+            ("comments_census", ["scan", "--id", "1"]),
+        ):
+            with self.subTest(plugin=plugin):
+                rc, out, err = self.run_verb(
+                    [*args, "--json", str(link)], plugin_name=plugin, apply=True
+                )
+                self.assertEqual((rc, out), (2, ""), err)
+                self.assertIn("inside the library", err)
         self.assertTrue(link.is_symlink())
         self.assertEqual(marker.read_text(), "prior report")
         with db_connect(self.scratch) as conn:
