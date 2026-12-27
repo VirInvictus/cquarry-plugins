@@ -1209,6 +1209,42 @@ class TestAuditCorrectnessWave(PluginTestCase):
         self.assertEqual(pair["missing_from_right"], [])
         self.assertEqual(pair["extra_in_right"], [])
 
+    def test_audit_truncation_refuses_missing_pdfinfo(self) -> None:
+        # Issue #167: a library with real PDFs and no pdfinfo on PATH is
+        # a setup refusal (exit 2), never a silent "everything matches".
+        self.put_format(1, "pdf", lambda path: path.write_bytes(b"%PDF-1.4 fixture"))
+        # audit_truncation compares claimed pages (books_pages_link, the
+        # plugin's own table) against real pdfinfo output: give book 1 a
+        # claim so the scan has something to audit.
+        with db_connect(self.scratch) as con:
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS books_pages_link "
+                "(book INTEGER PRIMARY KEY, pages INTEGER, algorithm INTEGER, "
+                " format TEXT, format_size INTEGER, timestamp TEXT, needs_scan INTEGER)"
+            )
+            con.execute(
+                "INSERT OR REPLACE INTO books_pages_link "
+                "(book, pages, algorithm, format, format_size) "
+                "VALUES (1, 42, -1, 'PDF', 20)"
+            )
+        with mock.patch("shutil.which", return_value=None):
+            code, _out, err = self.run_verb(
+                ["scan", "--id", "1"], plugin_name="audit_truncation"
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("pdfinfo", err)
+
+    def test_comments_census_tag_abutting_hyphen_no_finding(self) -> None:
+        # Issue #166: an inline tag directly abutting a hyphen must not
+        # fabricate a spaced_hyphen_dash finding.
+        from comments_census.plugin import sweep_text
+
+        findings = sweep_text("<p><b>multi</b>-word title</p>")
+        self.assertEqual([f for f in findings if f["kind"] == "spaced_hyphen_dash"], [])
+        # Real spaced-hyphen prose still reports.
+        findings = sweep_text("<p>value - value</p>")
+        self.assertTrue(any(f["kind"] == "spaced_hyphen_dash" for f in findings))
+
     def test_symlinked_format_row_errors_per_book_not_crash(self) -> None:
         # Issue #160: cquarry's format_paths raises ValueError on a
         # symlinked or malformed row; the plugins report the book instead

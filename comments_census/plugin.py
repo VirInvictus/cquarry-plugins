@@ -68,7 +68,20 @@ def sweep_text(text: str) -> list[dict]:
     def add(kind: str, count: int, samples: list[str] | None = None):
         findings.append({"kind": kind, "count": count, "samples": samples or []})
 
-    prose = _HTML_TAG.sub(" ", _HTML_COMMENT.sub(" ", text))
+    # A tag directly abutting a hyphen collapses to nothing rather than
+    # a space (#166): "<b>multi</b>-word" must not become "multi -word"
+    # and read as a spaced hyphen. Tags in normal prose still become
+    # spaces; the re-check below only runs when the spliced form looks
+    # flagged AND the original carried inline markup.
+    stripped = _HTML_COMMENT.sub(" ", text)
+    prose = _HTML_TAG.sub(" ", stripped)
+    if _SPACED_HYPHEN_DASH.search(prose) and _HTML_TAG.search(stripped):
+        # Re-check with tags removed entirely when the space-spliced form
+        # looks flagged and the original carried inline markup, so a tag
+        # abutting its hyphen cannot fabricate the finding.
+        prose_no_tags = _HTML_TAG.sub("", stripped)
+        if not _SPACED_HYPHEN_DASH.search(prose_no_tags):
+            prose = prose_no_tags
     if "--" in prose:
         add("double_hyphen", prose.count("--"), _samples(prose, _DOUBLE_HYPHEN))
     spaced = _SPACED_HYPHEN_DASH.findall(prose)

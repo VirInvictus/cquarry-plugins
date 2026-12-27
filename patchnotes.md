@@ -1,5 +1,14 @@
 # Patchnotes
 
+## v0.27.7 (2026-12-27): Refuse without Poppler and quiet the census's false hyphen findings
+
+Two more audit-wave bugs (#167, #166), both in the read-only census surface.
+
+- **audit_truncation refuses without Poppler (#167).** A library with catalogued PDFs and no `pdfinfo` on PATH used to exit 0 reporting "Count Pages data matches the real PDFs" with `checked: 0`; it now exits 2 with a setup refusal, matching compress_pdf, modify_epub and manage_series. Libraries without PDF formats keep the quiet empty report.
+- **comments_census stops fabricating spaced-hyphen findings (#166).** An inline tag directly abutting a hyphen (`<b>multi</b>-word`) spliced into `multi -word` during tag stripping and fabricated a `spaced_hyphen_dash` finding; when the space-spliced form looks flagged and the original carried inline markup, the scan re-checks with tags removed entirely, so only real spaced-hyphen prose reports.
+
+Manifests: audit_truncation and comments_census each bump their own lineage (repo 0.27.7, README rows moved with them). Tests: suite grew from 367 to 369 with the missing-Poppler refusal (a seeded claimed-pages PDF row refuses with exit 2) and the tag-abutting-hyphen non-finding plus the real-prose control.
+
 ## v0.27.6 (2026-12-27): Report malformed format rows per book and fix modify_epub's report ordering
 
 The audit wave's write-path correctness fixes (#160, #161, #163): cquarry's `format_paths()` raises `ValueError` on a malformed or symlinked catalogued row and five plugins let it escape as a run-killing traceback; Modify EPUB wrote literal pipe characters into author metadata and published success reports before the catalog write ran; Count Pages left `needs_scan` flags stuck and misclassified setup refusals as per-row errors.

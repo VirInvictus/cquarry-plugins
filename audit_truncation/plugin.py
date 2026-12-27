@@ -40,6 +40,7 @@ import argparse
 import json
 import math
 import subprocess
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -201,6 +202,16 @@ def scan(context, argv: list[str]) -> int:
     findings: list[dict] = []
     checked = 0
     skipped = 0
+    if pdf_paths and shutil.which("pdfinfo") is None:
+        # A missing Poppler tool is a setup refusal (#167), not a silent
+        # "everything matches" with checked: 0 — compare compress_pdf,
+        # modify_epub and manage_series, which fail cleanly with exit 2
+        # when their required external tool is missing.
+        print(
+            "ERROR: pdfinfo is required to audit truncation (install Poppler)",
+            file=sys.stderr,
+        )
+        return 2
     for bid, meta in sorted(page_meta.items()):
         if id_filter is not None and bid not in id_filter:
             continue

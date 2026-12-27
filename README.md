@@ -24,8 +24,8 @@ supported engine and host versions.
 |---|---|---|---|---|
 | [`audit_cover_aspect`](audit_cover_aspect/) | 0.2.2 | >=2.19.2 | >=3.101.0 | Find unusually narrow or wide covers |
 | [`audit_isbns`](audit_isbns/) | 0.4.1 | >=2.19.2 | >=3.101.0 | Audit printed ISBN and copyright evidence |
-| [`audit_truncation`](audit_truncation/) | 0.2.4 | >=2.19.2 | >=3.101.0 | Compare recorded page counts and PDF pages |
-| [`comments_census`](comments_census/) | 0.3.2 | >=1.32.0 | >=3.101.0 | Find mechanical description defects and exact duplicate bodies |
+| [`audit_truncation`](audit_truncation/) | 0.2.5 | >=2.19.2 | >=3.101.0 | Compare recorded page counts and PDF pages |
+| [`comments_census`](comments_census/) | 0.3.3 | >=1.32.0 | >=3.101.0 | Find mechanical description defects and exact duplicate bodies |
 | [`compress_pdf`](compress_pdf/) | 0.3.4 | >=2.1.5 | >=3.103.0 | Inspect PDFs and export derived reading copies |
 | [`content_duplicates`](content_duplicates/) | 0.3.1 | >=1.32.0 | >=3.101.0 | Find near-duplicates and compare explicit book formats and omnibus segments |
 | [`conversion_overrides`](conversion_overrides/) | 0.3.2 | >=2.19.2 | >=3.101.0 | List books with manual conversion recipes |
