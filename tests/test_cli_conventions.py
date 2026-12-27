@@ -226,6 +226,28 @@ class TestCLIConventions(PluginTestCase):
             for plugin, argv in cases:
                 with self.subTest(plugin=plugin, verb=argv[0]):
                     report.unlink(missing_ok=True)
+                    if plugin == "compress_pdf" and argv[0] == "compress":
+                        # #156: a setup-refused compress (this case's
+                        # input is missing) exits 2 writing no report and
+                        # no stdout payload, by design.
+                        flag = (
+                            "--output-format"
+                            if argv[0] == "remove-duplicate-formats"
+                            else "--format"
+                        )
+                        out_code, stdout, err = self.run_verb(
+                            [*argv, "--quiet", flag, "json"], plugin_name=plugin
+                        )
+                        self.assertEqual(out_code, 2)
+                        self.assertIn("expected a readable PDF", err)
+                        self.assertNotIn("{", stdout)
+                        file_code, _t, _e = self.run_verb(
+                            [*argv, "--quiet", "--json", str(report)],
+                            plugin_name=plugin,
+                        )
+                        self.assertEqual(file_code, 2)
+                        self.assertFalse(report.is_file())
+                        continue
                     flag = (
                         "--output-format"
                         if argv[0] == "remove-duplicate-formats"

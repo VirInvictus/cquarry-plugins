@@ -112,6 +112,7 @@ def _pdfinfo_fields(path: Path) -> list[tuple[str, str]]:
             text=True,
             errors="replace",
             timeout=PROBE_TIMEOUT,
+            env={**os.environ, "LC_ALL": "C"},
         )
     except OSError, subprocess.SubprocessError:
         return []
@@ -144,9 +145,9 @@ def pdf_features(path: Path) -> dict:
         "optimized": None,
         "form": None,  # 'AcroForm', 'XFA', or 'none'
         "javascript": None,  # True / False
-        "attachments": 0,
+        "attachments": None,
         "avg_dpi": None,
-        "image_count": 0,
+        "image_count": None,
         "tagged": None,
     }
     try:
@@ -180,6 +181,7 @@ def pdf_features(path: Path) -> dict:
                 text=True,
                 errors="replace",
                 timeout=PROBE_TIMEOUT,
+                env={**os.environ, "LC_ALL": "C"},
             )
             # Count entries; pdfdetach prefixes "0 embedded files" or a numbered list
             for line in out.splitlines():
@@ -201,6 +203,7 @@ def pdf_features(path: Path) -> dict:
                 text=True,
                 errors="replace",
                 timeout=PROBE_TIMEOUT,
+                env={**os.environ, "LC_ALL": "C"},
             )
             dpis: list[int] = []
             for line in out.splitlines()[2:]:  # skip 2 header lines
@@ -236,7 +239,7 @@ def recommend(features: dict) -> tuple[str, str]:
     form = (features["form"] or "").lower()
     has_form = form not in ("", "none")
     has_js = bool(features["javascript"])
-    has_attachments = features["attachments"] > 0
+    has_attachments = (features["attachments"] or 0) > 0
     optimized = features["optimized"]
     dpi = features["avg_dpi"]
 
@@ -392,6 +395,15 @@ def _check_json_path(context, report, *protected):
     if report is None:
         return
     path = report.expanduser()
+    # The usability checks run BEFORE any inspection (#159's contract,
+    # mirrored here): a directory or an unwritable destination must fail
+    # before the report is emitted, never after the whole tree ran.
+    if path.is_dir():
+        raise ValueError("--json needs a report file path, not a directory")
+    if not path.parent.exists() or not path.parent.is_dir():
+        raise ValueError("--json's parent directory is missing or not a directory")
+    if not os.access(path.parent, os.W_OK):
+        raise ValueError("--json's directory is not writable")
     library = context.library_dir.resolve()
     targets = (path.resolve(), path.parent.resolve() / path.name)
     if any(target.is_relative_to(library) for target in targets):
@@ -502,6 +514,13 @@ def compress(context, argv: list[str]) -> int:
     try:
         export = _plan_export(context, args, original) if args.out_dir else None
         _check_json_path(context, args.json, original, export)
+        refusal = _compress_setup_refusal(context, args, original, export)
+        if refusal:
+            # A setup refusal (missing input, uncatalogued without
+            # --out-dir, missing gs) is a usage error: exit 2 with no
+            # report file and no stdout payload (#156).
+            print(f"ERROR: {refusal}", file=sys.stderr)
+            return 2
         report_output = (
             context.open_output(args.json)
             if args.json
@@ -529,6 +548,26 @@ def compress(context, argv: list[str]) -> int:
     if machine:
         print(report)
     return code
+
+
+def _compress_setup_refusal(context, args, original, export) -> str | None:
+    """The setup refusals _compress turns into exit 2 (#156), surfaced
+    before the report output opens so a refused run writes nothing."""
+    if not original.is_file() or original.suffix.lower() != ".pdf":
+        return f"expected a readable PDF: {original}"
+    if export is None:
+        book_id = context.db.find_book_by_path(str(original))
+        catalogued = (
+            context.format_paths(book_id).get("PDF") if book_id is not None else None
+        )
+        if (
+            catalogued is None
+            or catalogued.parent.resolve() / catalogued.name != original
+        ):
+            return "use --out-dir for an uncatalogued PDF."
+    if not shutil.which("gs"):
+        return "Ghostscript (gs) is required on PATH."
+    return None
 
 
 def _compress(context, args, report, original, export) -> int:

@@ -1,5 +1,16 @@
 # Patchnotes
 
+## v0.27.4 (2026-12-27): Fix compress_pdf's probe honesty, locale pinning and report hygiene
+
+The compress_pdf verb's four bugs from the audit wave (#156; #131's preservation-verification scope stays its own release).
+
+- **Absent tools mean unknown, not zero.** `pdf_features` reported `attachments: 0` and `images: 0` when `pdfdetach`/`pdfimages` were missing or failed; both now stay `None` (unknown), matching the docstring, and `recommend()` handles the unknown cleanly.
+- **Every Poppler probe pins `LC_ALL=C`.** `_pdfinfo_fields` and the `pdfdetach`/`pdfimages` calls rode the ambient locale, making `Pages:` and `embedded files` parsing fragile under non-English environments; all three now pin the locale exactly like `_probe_pdf` already did.
+- **`--json` usability is checked before the inspection runs.** A directory or an unwritable/unparented `--json` destination now refuses up front instead of processing the whole tree, printing the full report to stdout, and only then failing at write time.
+- **A setup-refused compress writes no report.** The input, cataloguing and Ghostscript refusals that `_compress` turns into exit 2 are surfaced through `_compress_setup_refusal()` before the report output opens, so `compress --json FILE` on a bad input exits 2 with no file and no stdout payload.
+
+Manifest: compress_pdf bumps its own lineage (repo 0.27.4, README row moved with it). Tests: the existing compress_pdf battery stays green over the reshaped contract.
+
 ## v0.27.3 (2026-12-27): Fix library_codes' fallback reachability and usage-error hygiene
 
 The library_codes scan verb's five bugs from the audit wave (#152, #154): reviewed work-level record ids were unreachable and usage errors destroyed report files.
