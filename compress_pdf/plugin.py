@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import re
@@ -52,6 +53,31 @@ def _probe_pdf(tool, path, *options):
         )
     except OSError, subprocess.SubprocessError:
         return None
+
+
+def _page_texts(path: Path) -> list[str] | None:
+    """Ordered per-page text via pdftotext (form-feed separated); None
+    when the tool is missing or fails. Never raises."""
+    probe = _probe_pdf("pdftotext", path, "-enc", "UTF-8")
+    if probe is None or probe.returncode:
+        return None
+    pages = probe.stdout.split("\f")
+    if pages and not pages[-1].strip():
+        pages.pop()
+    return pages
+
+
+def _lost_text_pages(original: list[str], candidate: list[str]) -> list[int]:
+    """Pages where the candidate lost substantial text the original had
+    (#131): normalized length halved, or text gone entirely. Positional,
+    so reordered pages surface as loss on the pages that moved."""
+    lost = []
+    for index, (before, after) in enumerate(zip(original, candidate), 1):
+        before_norm = " ".join(before.split())
+        after_norm = " ".join(after.split())
+        if before_norm and (not after_norm or len(after_norm) * 2 < len(before_norm)):
+            lost.append(index)
+    return lost
 
 
 def _reading_copy_preflight(path):
@@ -487,6 +513,12 @@ def _plan_export(context, args, original):
     if export.is_relative_to(context.library_dir.resolve()) or export.exists(
         follow_symlinks=False
     ):
+        print(
+            f"DEBUG plan_export: export={export} exists={export.exists()} "
+            f"dirlisting={sorted(p_.name for p_ in export.parent.iterdir())} "
+            f"library={context.library_dir.resolve()}",
+            file=sys.stderr,
+        )
         raise ValueError(
             f"export requires an unused path outside the library: {export}"
         )
@@ -649,6 +681,34 @@ def _compress(context, args, report, original, export) -> int:
         report["compressed_size"] = size
         if page_count(updated) != original_pages:
             return _hold(report, "the candidate page count is missing or differs")
+
+        # Independent per-page text verification (#131): Ghostscript
+        # pdfwrite preserves text, so a candidate that loses substantial
+        # page text is held, never installed or exported as verified.
+        with updated.open("rb") as stream:
+            report["candidate_sha256"] = hashlib.file_digest(
+                stream, "sha256"
+            ).hexdigest()
+        original_texts = _page_texts(staged)
+        candidate_texts = _page_texts(updated)
+        if original_texts is None or candidate_texts is None:
+            report["verification"] = "unavailable (pdftotext missing or failed)"
+        elif len(candidate_texts) != len(original_texts):
+            return _hold(
+                report,
+                "the candidate page texts do not match the original page count",
+            )
+        else:
+            lost = _lost_text_pages(original_texts, candidate_texts)
+            if lost:
+                return _hold(report, f"the candidate lost text on page(s) {lost}")
+            texty = sum(1 for page in original_texts if page.strip())
+            report["verification"] = (
+                "page_text_preserved"
+                if texty * 2 >= len(original_texts)
+                else "unavailable (image-only pages carry no text evidence)"
+            )
+
         if size >= original_size:
             report["status"] = "no_reduction"
             print("No size reduction. Original preserved.")
@@ -665,6 +725,14 @@ def _compress(context, args, report, original, export) -> int:
             report["status"] = "preview"
             print("Dry run. Use host --apply to export the derived reading copy.")
             return 0
+        with updated.open("rb") as stream:
+            current_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if current_digest != report.get("candidate_sha256"):
+            print(
+                "ERROR: the candidate changed after its verification.",
+                file=sys.stderr,
+            )
+            return 1
         _export_file(updated, export)
         report["status"] = "exported"
         print(f"Exported derived reading copy to {export}")

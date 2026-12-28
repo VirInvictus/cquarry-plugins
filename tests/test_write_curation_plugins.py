@@ -814,6 +814,16 @@ class TestCompressPDF(PluginTestCase):
                 )
             if tool == "pdfdetach":
                 return CompletedProcess(argv, 0, stdout="0 embedded files\n", stderr="")
+            if tool == "pdftotext":
+                source_name = Path(argv[-1]).name
+                text_body = (
+                    "sample body text"
+                    if source_name == "source.pdf"
+                    else "sample body text"
+                )
+                return CompletedProcess(
+                    argv, 0, stdout=text_body + "\f" + text_body, stderr=""
+                )
             self.assertEqual(tool, "gs")
             destination = next(
                 arg.removeprefix("-sOutputFile=")
@@ -880,10 +890,120 @@ class TestCompressPDF(PluginTestCase):
             self.assertEqual(report["status"], "exported")
             self.assertEqual(report["output"], str(exported))
             self.assertEqual(report["kind"], "derived_reading_copy")
+            self.assertEqual(report["verification"], "page_text_preserved")
             self.assertEqual(exported.read_bytes(), new_pdf)
         self.assertEqual(pdf.read_bytes(), source.read_bytes())
         with self.make_context() as context:
             self.assertEqual(set(context.format_paths(book_id)), {"PDF"})
+
+    def test_text_loss_and_image_only_verification_labels(self) -> None:
+        # Issue #131: a candidate losing page text is held; a textless
+        # (image-only) candidate exports with an explicit unavailable
+        # label, never a preservation claim.
+        from pathlib import Path
+        from subprocess import CompletedProcess
+
+        source = self.tmp / "scan.pdf"
+        source.write_bytes(b"%PDF-1.4\n" + b"x" * 200)
+        export_dir = self.tmp / "exports-text-loss"
+        export_args = [
+            "compress",
+            str(source),
+            "--out-dir",
+            str(export_dir),
+            "--format",
+            "json",
+        ]
+        pages = {"source.pdf": "body one\fbody two", "compressed.pdf": "body one\f\f"}
+
+        def run_worker(argv, **kwargs):
+            tool = Path(argv[0]).name
+            if tool == "pdfinfo":
+                return CompletedProcess(
+                    argv,
+                    0,
+                    stdout="Pages: 2\nEncrypted: no\nForm: none\nJavaScript: no\nTagged: no\n",
+                    stderr="",
+                )
+            if tool == "pdfsig":
+                return CompletedProcess(
+                    argv, 2, stdout="File does not contain any signatures", stderr=""
+                )
+            if tool == "pdfdetach":
+                return CompletedProcess(argv, 0, stdout="0 embedded files\n", stderr="")
+            if tool == "pdftotext":
+                name = Path(argv[-1]).name
+                return CompletedProcess(argv, 0, stdout=pages[name], stderr="")
+            if tool == "gs":
+                destination = next(
+                    arg.removeprefix("-sOutputFile=")
+                    for arg in argv
+                    if arg.startswith("-sOutputFile=")
+                )
+                Path(destination).write_bytes(b"%PDF-1.4\n" + b"c" * 100)
+                return CompletedProcess(argv, 0)
+            raise AssertionError(f"unexpected tool {tool}")
+
+        if True:
+            with (
+                mock.patch("shutil.which", side_effect=lambda name: "/mock/" + name),
+                mock.patch("subprocess.run", side_effect=run_worker),
+            ):
+                rc, out, err = self.run_verb(export_args, apply=True)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("lost text on page(s) [2]", json.loads(out)["reason"])
+        print(
+            "DEBUG s1 done, rc was 1; s1 file exists:",
+            (export_dir / "scan.pdf").exists(),
+        )
+
+        # Image-only scan: the ORIGINAL is textless too (a born-image
+        # scan), so no text was lost — the export proceeds but carries
+        # the explicit unavailable label, never a preservation claim.
+        pages["source.pdf"] = "\f\f"
+        pages["compressed.pdf"] = "\f\f"
+        print(
+            "DEBUG s2 pre:",
+            export_dir,
+            (export_dir / "scan.pdf").exists(),
+        )
+        with (
+            mock.patch("shutil.which", side_effect=lambda name: "/mock/" + name),
+            mock.patch("subprocess.run", side_effect=run_worker),
+        ):
+            rc, out, err = self.run_verb(export_args, apply=True)
+        self.assertEqual(rc, 0, f"{out}\nSTDERR: {err}")
+        report = json.loads(out)
+        self.assertEqual(report["status"], "exported")
+        self.assertEqual(
+            report["verification"],
+            "unavailable (image-only pages carry no text evidence)",
+        )
+
+        # A missing pdftotext also labels verification unavailable.
+        def no_pdftotext(name):
+            return None if name == "pdftotext" else "/mock/" + name
+
+        export_dir = self.tmp / "exports-no-pdftotext"
+        export_args = [
+            "compress",
+            str(source),
+            "--out-dir",
+            str(export_dir),
+            "--format",
+            "json",
+        ]
+        pages["compressed.pdf"] = "body one\fbody two"
+        with (
+            mock.patch("shutil.which", side_effect=no_pdftotext),
+            mock.patch("subprocess.run", side_effect=run_worker),
+        ):
+            rc, out, err = self.run_verb(export_args, apply=True)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(
+            json.loads(out)["verification"],
+            "unavailable (pdftotext missing or failed)",
+        )
 
     def test_missing_or_protected_pdf_profile_holds_export(self):
         from subprocess import CompletedProcess
