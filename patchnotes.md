@@ -1,5 +1,18 @@
 # Patchnotes
 
+## v0.27.8 (2026-12-27): Verify compress_pdf exports page by page before they leave the plugin
+
+The compress_pdf half of the safety audit's priority-high pair (#131; #130's modify_epub half consumes the bindery interface contract and stays its own lane). The catalogued-replacement path has held unconditionally since the plugin shipped; this adds the export-side content verification so a derived reading copy is never silently trusted.
+
+- **Per-page text verification.** After Ghostscript produces the candidate, `pdftotext` extracts ordered per-page text from the original and the candidate; a candidate losing substantial text on any page is HELD (`lost text on page(s) N`), and pages compare positionally so reordered content surfaces as loss on the pages that moved.
+- **Explicit verification labels, never a preservation claim.** The report carries `verification: page_text_preserved` when text evidence confirms the candidate, `unavailable (image-only pages carry no text evidence)` for born-image scans (text equality on textless pages proves nothing), and `unavailable (pdftotext missing or failed)` when the tool is absent.
+- **Candidate digest binding.** The candidate SHA-256 is recorded at verification time and re-checked before the export copy is written; a candidate that changed after verification exits 1 without exporting.
+- **The catalogued path stays held unconditionally** (independent preservation verification remains required there), matching the issue's "reject unknown verification, bind exact input/output SHA-256 to guarded install".
+
+Deferred remainders kept on #131: rendering/image evidence for image-only books, structural (bookmark/annotation/form) deltas, and the reviewed quality-threshold lane.
+
+Manifest: compress_pdf 0.3.5 (repo 0.27.8, README row moved with it). Tests: suite grew from 369 to 370 with the text-loss hold, the image-only unavailable label, the missing-pdftotext label, and the verified-export digest pins.
+
 ## v0.27.7 (2026-12-27): Refuse without Poppler and quiet the census's false hyphen findings
 
 Two more audit-wave bugs (#167, #166), both in the read-only census surface.
