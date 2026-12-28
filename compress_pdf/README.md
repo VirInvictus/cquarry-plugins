@@ -28,8 +28,11 @@ Compression defaults to a dry run. Use `--out-dir` to preview or export
 a derived reading copy. Before running Ghostscript, the plugin uses Poppler's
 `pdfinfo`, `pdfsig`, and `pdfdetach` to hold signed, encrypted, tagged, or
 interactive documents, documents with attachments, and unknown profiles.
-The candidate must be smaller and keep the same page count. The report
-labels exports as derived reading copies, since image quality and content
-preservation have not been established. Catalogued replacement is held
-pending independent preservation verification. Exports use a new path
-outside the library, including on filesystems without hard links.
+The candidate must be smaller and keep the same page count. Exports carry
+an explicit `verification` label: `page_text_preserved` when ordered
+per-page text from `pdftotext` confirms the candidate, or an unavailable
+label for image-only pages or a missing tool. Exports remain derived
+reading copies, since image quality is not verified. Catalogued
+replacement is held pending independent preservation verification.
+Exports use a new path outside the library, including on filesystems
+without hard links.
