@@ -762,15 +762,21 @@ class TestCurationPlugins(PluginTestCase):
                 "(book, pages, format, format_size, timestamp, needs_scan) VALUES (1, 12, 'PDF', 8, '2100-01-01 00:00:00', 1)"
             )
         result = CompletedProcess(["pdfinfo"], 0, stdout="Pages: 4\n")
-        with mock.patch("subprocess.run", return_value=result) as run:
-            rc, out, err = self.run_scan("audit_truncation", "--format", "json")
+        # The tool-present scenario (#167's contract): which() must point
+        # at a real pdfinfo or the new setup refusal fires first.
+        with mock.patch("shutil.which", return_value="/usr/bin/pdfinfo"):
+            with mock.patch("subprocess.run", return_value=result) as run:
+                rc, out, err = self.run_scan("audit_truncation", "--format", "json")
         self.assertEqual(rc, 1, err)
         self.assertEqual(run.call_args.args[0][0], "pdfinfo")
         self.assertEqual(
             [finding["class"] for finding in json.loads(out)["findings"]],
             ["page_count_mismatch", "stale_plugin_data"],
         )
-        with mock.patch("subprocess.run", return_value=result):
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/pdfinfo"),
+            mock.patch("subprocess.run", return_value=result),
+        ):
             rc, out, err = self.run_scan("audit_truncation", "--quiet")
         self.assertEqual((rc, out), (1, "1\n"), err)
 
