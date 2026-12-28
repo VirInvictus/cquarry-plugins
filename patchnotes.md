@@ -1,3 +1,26 @@
+## v0.32.0 (2026-12-28): verify_formats reconcile, the replica reconciliation (#132)
+
+The third `verify_formats` verb: `reconcile --replica LABEL=DIR`
+(repeatable, `--domain LABEL=DOMAIN` annotations) verifies explicit
+independent copies byte by byte against the trusted baseline
+manifest. States: CONFIRMED-UNCHANGED (byte-verified this pass,
+never a manifest-only claim), UNEXPECTED-CHANGE (digest recorded for
+the later #304 receipt reconciliation), MISSING, UNKNOWN (unreadable,
+counted, never skipped silently), UNVERIFIED-NEW (replica payloads
+the baseline never saw: recorded, never blessed), and BASELINE-DRIFT
+(the live library bytes moved off the baseline, stated before any
+replica comparison). The tool flags what only a human can judge:
+matching-corrupt replica sets (identical wrong bytes with the
+baseline as the only witness), undeclared domains, and single-domain
+exposure -- independence is the human's declaration, never an
+inference. The report is a read-only plan of known-good candidates
+matched to previous trusted digests; no restore, transfer, or delete
+is ever automatic, and a scan that cannot read a replica fails that
+entry as UNKNOWN rather than passing the replica as clean. Refuses
+without a trustworthy baseline: matching corrupt replicas would be
+indistinguishable from good ones. Receipt-linked expected changes
+(#304) are the next slice.
+
 ## v0.31.0 (2026-12-28): verify_formats, the whole-library scan and the bitrot baseline (#121)
 
 The new read-only `verify_formats` plugin closes the gap between

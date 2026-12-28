@@ -18,6 +18,20 @@ Two read-only verbs:
   reports the diff, and rewrites the manifest — never silently.
   `#132`'s replica reconciliation consumes this manifest.
 
+`reconcile` (#132) verifies explicit independent replica copies byte
+by byte against the trusted baseline: `--replica LABEL=DIR` (a local
+or mounted copy mirroring the library layout, repeatable) with
+user-declared `--domain LABEL=DOMAIN` annotations (independence is
+the human's call; the tool never infers it). States: CONFIRMED-
+UNCHANGED (byte-verified this pass), UNEXPECTED-CHANGE (digest
+recorded for the later #304 receipt reconciliation), MISSING,
+UNKNOWN (unreadable), UNVERIFIED-NEW (replica payloads the baseline
+never saw, recorded and never blessed), BASELINE-DRIFT (the live
+library bytes moved off the baseline). Flags: matching-corrupt
+replica sets, unknown domains, single-domain exposure. The report is
+a read-only plan of known-good candidates — no restore, transfer, or
+delete is ever automatic.
+
 Read-only against `metadata.db`; the only writes are the plugin-cache
 manifest and an explicit `--json` report outside the library. Stdlib
 only, zero network.

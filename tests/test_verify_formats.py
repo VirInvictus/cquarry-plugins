@@ -280,3 +280,177 @@ class BaselineTests(PluginTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HOST_AVAILABLE, "the calibrequarry host is not installed")
+class ReconcileTests(PluginTestCase):
+    """#132: replica reconciliation over the shipped baseline -- byte
+    verification, the state vocabulary, domain flags, and the read-only
+    plan."""
+
+    PLUGIN_NAME = PLUGIN_DIR_NAME
+
+    def setUp(self):
+        super().setUp()
+        self.live_path = _install_format(self.scratch, 1, "EPUB", b"replica payload")
+        self.report = self.tmp / "reconcile-report.json"
+        code, out, err = self.run_verb(["baseline", "--update"], capabilities=("read",))
+        assert code == 0, err or out
+
+    def _replica_root(self, label: str, payload: bytes | None = None) -> Path:
+        """A replica dir mirroring the engine's ACTUAL layout (the live
+        file's relative path), with the EPUB copied in."""
+        root = self.tmp / f"replica-{label}"
+        relative = self.live_path.resolve().relative_to(self.scratch.parent.resolve())
+        mirror = root / relative.parent
+        mirror.mkdir(parents=True, exist_ok=True)
+        (mirror / relative.name).write_bytes(
+            self.live_path.read_bytes() if payload is None else payload
+        )
+        return root
+
+    def _replica_file(self, root: Path) -> Path:
+        """The mirrored EPUB inside a replica root, at the engine's own
+        relative path."""
+        relative = self.live_path.resolve().relative_to(self.scratch.parent.resolve())
+        return root / relative
+
+    def _reconcile(self, *argv) -> tuple[int, dict]:
+        code, out, err = self.run_verb(
+            ["reconcile", *argv, "--format", "json", "--json", str(self.report)],
+            capabilities=("read",),
+        )
+        payload = json.loads(self.report.read_text(encoding="utf-8"))
+        return code, payload
+
+    def test_no_replica_refuses(self):
+        code, out, err = self.run_verb(["reconcile"], capabilities=("read",))
+        self.assertEqual(code, 2)
+        self.assertIn("--replica", err)
+
+    def test_no_baseline_refuses_cleanly(self):
+        import shutil
+
+        from cquarry_cli.plugins.gates import PluginContext
+
+        with PluginContext(
+            plugin_name=PLUGIN_DIR_NAME,
+            capabilities=("read",),
+            db_path=str(self.scratch),
+            dry_run=True,
+            backup_dir=None,
+        ) as ctx:
+            shutil.rmtree(ctx.cache_dir())
+        root = self._replica_root("a")
+        code, out, err = self.run_verb(
+            ["reconcile", "--replica", f"a={root}"], capabilities=("read",)
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("baseline", err)
+
+    def test_matching_replica_confirms_byte_by_byte(self):
+        root = self._replica_root("a")
+        code, payload = self._reconcile(
+            "--replica", f"a={root}", "--domain", "a=nas-shelf"
+        )
+        self.assertEqual(code, 0, json.dumps(payload["flags"]))
+        self.assertEqual(payload["counts"]["confirmed"], 1)
+        row = payload["rows"][0]
+        self.assertEqual(row["status"], "CONFIRMED-UNCHANGED")
+        self.assertEqual(row["domain"], "nas-shelf")
+
+    def test_same_size_bitrot_is_unexpected_change(self):
+        root = self._replica_root("a")
+        mirror = self._replica_file(root)
+        flipped = bytearray(mirror.read_bytes())
+        flipped[0] ^= 0xFF
+        mirror.write_bytes(bytes(flipped))
+        code, payload = self._reconcile("--replica", f"a={root}")
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["unexpected_change"], 1)
+        row = payload["rows"][0]
+        self.assertNotEqual(row["sha256"], row["baseline_sha256"])
+
+    def test_matching_corrupt_replicas_are_flagged(self):
+        corrupt = bytes(b"corrupt identical bytes")
+        root_a = self._replica_root("a", payload=corrupt)
+        root_b = self._replica_root("b", payload=corrupt)
+        code, payload = self._reconcile(
+            "--replica",
+            f"a={root_a}",
+            "--replica",
+            f"b={root_b}",
+        )
+        self.assertEqual(code, 1)
+        self.assertTrue(any(f.startswith("match-corrupt") for f in payload["flags"]))
+
+    def test_moved_replica_reports_missing(self):
+        # an existing but payload-less replica dir: the mirrored file is
+        # simply not there
+        moved = self.tmp / "moved-replica"
+        moved.mkdir()
+        code, payload = self._reconcile("--replica", f"a={moved}")
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["missing_on_replica"], 1)
+
+    def test_unreadable_replica_file_is_unknown(self):
+        root = self._replica_root("a")
+        mirror = self._replica_file(root)
+        mirror.chmod(0o000)
+        try:
+            if os.geteuid() == 0:
+                self.skipTest("root reads anything; the unknown state is untestable")
+            code, payload = self._reconcile("--replica", f"a={root}")
+            self.assertEqual(code, 1)
+            self.assertEqual(payload["counts"]["unknown"], 1)
+        finally:
+            mirror.chmod(0o644)
+
+    def test_unverified_new_payloads_are_recorded_not_blessed(self):
+        root = self._replica_root("a")
+        extra = root / "stray.txt"
+        extra.write_text("a file the baseline never saw")
+        code, payload = self._reconcile("--replica", f"a={root}")
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["counts"]["unverified_new"], 1)
+        statuses = {row["status"] for row in payload["rows"]}
+        self.assertIn("UNVERIFIED-NEW", statuses)
+
+    def test_unknown_domain_is_flagged(self):
+        root = self._replica_root("a")
+        code, payload = self._reconcile("--replica", f"a={root}")
+        self.assertTrue(any("unknown-domain" in f for f in payload["flags"]))
+
+    def test_single_domain_exposure_is_flagged(self):
+        root = self._replica_root("a")
+        root2 = self._replica_root("b")
+        code, payload = self._reconcile(
+            "--replica",
+            f"a={root}",
+            "--replica",
+            f"b={root2}",
+            "--domain",
+            "a=one-usb-stick",
+            "--domain",
+            "b=one-usb-stick",
+        )
+        self.assertTrue(any("single-domain" in f for f in payload["flags"]))
+
+    def test_baseline_drift_is_reported(self):
+        self.live_path.write_bytes(b"library bytes moved on")
+        root = self._replica_root("a")
+        code, payload = self._reconcile("--replica", f"a={root}")
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["baseline_drift"], 1)
+
+    def test_plan_names_known_good_candidates_and_never_acts(self):
+        root = self._replica_root("a")
+        code, payload = self._reconcile(
+            "--replica", f"a={root}", "--domain", "a=nas-shelf"
+        )
+        self.assertEqual(payload["counts"]["confirmed"], 1)
+        self.assertTrue(
+            any("1:EPUB" in line and "known-good" in line for line in payload["plan"])
+        )
+        self.assertTrue(all("human decision" in line for line in payload["plan"]))
+        self.assertEqual(payload["counts"]["unexpected_change"], 0)

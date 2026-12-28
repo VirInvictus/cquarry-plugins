@@ -94,3 +94,36 @@ description = "Write the machine report to this file (outside the library)"
 [verbs.baseline.input.properties.quiet]
 type = "boolean"
 default = false
+
+[verbs.reconcile]
+summary = "Reconcile explicit independent replica copies byte by byte against the trusted baseline; a read-only plan of known-good candidates, never a recovery action."
+effects = ["library_read"]
+scope = "none"
+version = 1
+
+[verbs.reconcile.output]
+type = "object"
+
+[verbs.reconcile.input.properties.replica]
+type = "string"
+description = "An independent copy mirroring the library layout (LABEL=DIR); repeatable"
+
+[verbs.reconcile.input.properties.domain]
+type = "string"
+description = "The user-declared failure domain of a replica (LABEL=DOMAIN); repeatable; independence is never inferred"
+
+[verbs.reconcile.input.properties.ids]
+type = "string"
+description = "Comma-separated book ids to scope the pass"
+
+[verbs.reconcile.input.properties.formats]
+type = "string"
+description = "Comma-separated format filter; default every baselined format"
+
+[verbs.reconcile.input.properties.json]
+type = "string"
+description = "Write the machine report to this file (outside the library)"
+
+[verbs.reconcile.input.properties.quiet]
+type = "boolean"
+default = false

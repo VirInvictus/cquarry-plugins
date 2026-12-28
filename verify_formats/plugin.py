@@ -507,13 +507,24 @@ def _emit(context, payload: dict, args, exit_code: int) -> int:
     if text_mode and not args.quiet:
         _print_text(payload)
     elif not args.quiet:
-        counts = payload.get("counts")
-        if counts is not None:
+        verb = payload["verb"]
+        if verb == "baseline":
+            counts = payload["counts"]
             print(
                 f"baseline: {counts['bitrot']} bitrot, {counts['missing']} missing, "
                 f"{counts['changed']} changed, {counts['new']} new, "
                 f"{counts['unchanged']} unchanged "
                 f"({counts['not_rehashed']} not rehashed)"
+            )
+        elif verb == "reconcile":
+            counts = payload["counts"]
+            print(
+                f"reconcile: {counts['confirmed']} confirmed, "
+                f"{counts['unexpected_change']} unexpected, "
+                f"{counts['missing_on_replica']} missing, "
+                f"{counts['unknown']} unknown, "
+                f"{counts['unverified_new']} unverified new across "
+                f"{payload['replica_count']} replica(s)"
             )
         else:
             print(
@@ -525,7 +536,8 @@ def _emit(context, payload: dict, args, exit_code: int) -> int:
 
 
 def _print_text(payload: dict) -> None:
-    if payload["verb"] == "scan":
+    verb = payload["verb"]
+    if verb == "scan":
         print(
             f"scan: {payload['defect_count']} defect(s) across "
             f"{payload['defect_books']} book(s) "
@@ -538,6 +550,30 @@ def _print_text(payload: dict) -> None:
             )
         for skip in payload["validators_skipped"]:
             print(f"  skipped: {skip}")
+        return
+    if verb == "reconcile":
+        counts = payload["counts"]
+        print(
+            f"reconcile: {counts['confirmed']} confirmed, "
+            f"{counts['unexpected_change']} unexpected, "
+            f"{counts['missing_on_replica']} missing, "
+            f"{counts['unknown']} unknown, {counts['unverified_new']} "
+            f"unverified new across {payload['replica_count']} replica(s)"
+        )
+        for row in payload["rows"]:
+            if row["status"] == "CONFIRMED-UNCHANGED":
+                continue
+            line = (
+                f"  [{row['replica']}] #{row['book_id']:<6} "
+                f"{row['format']:<5} {row['status']}"
+            )
+            if row.get("detail"):
+                line += f" {row['detail']}"
+            print(line)
+        for flag in payload["flags"]:
+            print(f"  FLAG {flag}")
+        for line in payload["plan"]:
+            print(f"  PLAN {line}")
         return
     counts = payload["counts"]
     print(
@@ -563,5 +599,305 @@ def _validate_report_path(context, path: Path) -> Path:
     return resolved
 
 
+def reconcile(context, argv: list[str]) -> int:
+    try:
+        return _reconcile(context, argv)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+def _reconcile(context, argv: list[str]) -> int:
+    """Replica reconciliation over the baseline manifest (#132): every
+    declared replica is verified BYTE BY BYTE against the trusted
+    baseline digests, and the report is a read-only plan of known-good
+    candidates -- never a recovery action."""
+    ap = argparse.ArgumentParser(
+        prog="cquarry plugin run verify_formats reconcile",
+        allow_abbrev=False,
+        description="Reconcile independent replica copies against the baseline.",
+    )
+    ap.add_argument(
+        "--replica",
+        action="append",
+        default=None,
+        metavar="LABEL=DIR",
+        help="an independent copy mirroring the library layout "
+        "(<replica>/<books.path>/<name>.<fmt>); repeatable",
+    )
+    ap.add_argument(
+        "--domain",
+        action="append",
+        default=None,
+        metavar="LABEL=DOMAIN",
+        help="the user-declared failure domain of a replica (only the "
+        "human can know independence; the tool never infers it)",
+    )
+    ap.add_argument("--ids", default=None)
+    ap.add_argument("--formats", default=None)
+    ap.add_argument("--format", choices=("text", "json"), default=None)
+    ap.add_argument("--json", default=None)
+    ap.add_argument("--quiet", action="store_true")
+    args = ap.parse_args(argv)
+    if not args.replica:
+        raise ValueError(
+            "reconcile needs at least one --replica LABEL=DIR (an explicit "
+            "local or mounted copy; nothing is ever fetched)"
+        )
+    replicas: dict[str, Path] = {}
+    for spec in args.replica:
+        label, sep, dirpart = spec.partition("=")
+        if not sep or not label.strip() or not dirpart.strip():
+            raise ValueError(f"--replica wants LABEL=DIR, got {spec!r}")
+        if label in replicas:
+            raise ValueError(f"replica label {label!r} declared twice")
+        root = Path(dirpart).expanduser()
+        if not root.is_dir():
+            raise ValueError(
+                f"replica {label!r} is not an accessible directory: {root}"
+            )
+        replicas[label] = root
+    domains: dict[str, str] = {}
+    for spec in args.domain or []:
+        label, sep, domain = spec.partition("=")
+        if not sep or not label.strip():
+            raise ValueError(f"--domain wants LABEL=DOMAIN, got {spec!r}")
+        domains[label] = domain.strip()
+
+    manifest = _load_manifest(_manifest_path(context))
+    prior = manifest.get("entries") or {}
+    if not prior:
+        raise ValueError(
+            "no trustworthy baseline exists yet; matching corrupt replicas "
+            "would be indistinguishable from good ones -- record a baseline "
+            "first (verify_formats baseline --update)"
+        )
+
+    books, reason = _scoped_books(context, args.ids, None)
+    if books is None:
+        raise ValueError(reason)
+
+    library = context.library_dir
+    rows: list[dict] = []
+    counts = {
+        "confirmed": 0,
+        "unexpected_change": 0,
+        "missing_on_replica": 0,
+        "unknown": 0,
+        "unverified_new": 0,
+        "baseline_drift": 0,
+    }
+    flags: list[str] = []
+    plan: list[str] = []
+    # digest -> [(replica, key)] for the matching-corrupt-replicas flag
+    disagreement: dict[str, dict[str, list[str]]] = {}
+
+    scoped_keys = []
+    for book in books:
+        book_id = book["id"]
+        detail = context.db.get_formats(book_id)
+        for fmt, info in _scoped_formats(detail, args.formats).items():
+            if not info.get("path"):
+                continue
+            scoped_keys.append(
+                (f"{book_id}:{fmt.upper()}", book_id, fmt, Path(info["path"]))
+            )
+    tracked_relative = {
+        live.resolve().relative_to(library.resolve()).as_posix()
+        for _, _, _, live in scoped_keys
+    }
+
+    good_replicas: dict[str, list[str]] = {}
+    for key, book_id, fmt, live in scoped_keys:
+        entry = prior.get(key)
+        if entry is None:
+            continue  # not in the baseline: out of this verb's scope
+        trusted = entry.get("sha256")
+        live_digest = None
+        if live.is_file():
+            live_digest = _sha256_file(live)
+            if live_digest != trusted:
+                counts["baseline_drift"] += 1
+                rows.append(
+                    {
+                        "replica": "(library)",
+                        "book_id": book_id,
+                        "format": fmt,
+                        "status": "BASELINE-DRIFT",
+                        "detail": "the live bytes no longer match the trusted "
+                        "baseline; reconcile against the baseline as recorded",
+                        "sha256": live_digest,
+                        "baseline_sha256": trusted,
+                    }
+                )
+        by_replica: dict[str, str] = {}
+        for label, root in replicas.items():
+            replica_file = root / live.relative_to(library)
+            if not replica_file.is_file():
+                counts["missing_on_replica"] += 1
+                rows.append(
+                    {
+                        "replica": label,
+                        "book_id": book_id,
+                        "format": fmt,
+                        "status": "MISSING",
+                        "detail": "no copy at the mirrored layout path",
+                    }
+                )
+                continue
+            try:
+                digest = _sha256_file(replica_file)
+            except OSError as exc:
+                counts["unknown"] += 1
+                rows.append(
+                    {
+                        "replica": label,
+                        "book_id": book_id,
+                        "format": fmt,
+                        "status": "UNKNOWN",
+                        "detail": f"unreadable ({type(exc).__name__})",
+                    }
+                )
+                continue
+            by_replica[label] = digest
+            if digest == trusted:
+                counts["confirmed"] += 1
+                good_replicas.setdefault(key, []).append(label)
+                rows.append(
+                    {
+                        "replica": label,
+                        "book_id": book_id,
+                        "format": fmt,
+                        "status": "CONFIRMED-UNCHANGED",
+                        "sha256": digest,
+                        "domain": domains.get(label),
+                    }
+                )
+            else:
+                counts["unexpected_change"] += 1
+                disagreement.setdefault(key, {}).setdefault(digest, []).append(label)
+                rows.append(
+                    {
+                        "replica": label,
+                        "book_id": book_id,
+                        "format": fmt,
+                        "status": "UNEXPECTED-CHANGE",
+                        "detail": "bytes differ from the trusted baseline "
+                        "(receipt reconciliation is a later slice)",
+                        "sha256": digest,
+                        "baseline_sha256": trusted,
+                        "domain": domains.get(label),
+                    }
+                )
+
+    # replica payloads the baseline never saw: recorded, never blessed
+    unverified = _unverified_replica_files(replicas, tracked_relative)
+    counts["unverified_new"] = len(unverified)
+    for item in unverified:
+        rows.append(
+            {
+                "replica": item["replica"],
+                "status": "UNVERIFIED-NEW",
+                "detail": f"{item['relative_path']} ({item['size']} bytes, "
+                "not in the baseline; recorded, never blessed)",
+                "sha256": item["sha256"],
+            }
+        )
+
+    for key, digests in disagreement.items():
+        if len(digests) == 1:
+            labels = sorted(next(iter(digests.values())))
+            flags.append(
+                f"match-corrupt: every disagreeing replica of {key} holds the "
+                f"IDENTICAL wrong bytes ({', '.join(labels)}) -- a matching "
+                "corrupt set, and the baseline is the only witness"
+            )
+
+    domain_counts: dict[str, int] = {}
+    for label in replicas:
+        domain = domains.get(label)
+        if domain is None:
+            flags.append(
+                f"unknown-domain: replica {label!r} has no declared failure "
+                "domain; independence is the human's call, not the tool's"
+            )
+            continue
+        domain_counts[domain] = domain_counts.get(domain, 0) + 1
+    if len(domain_counts) == 1 and replicas:
+        domain = next(iter(domain_counts))
+        flags.append(
+            f"single-domain: every replica is declared in the {domain!r} "
+            "domain -- one event there takes every copy at once"
+        )
+
+    for key in sorted(good_replicas):
+        labels = sorted(good_replicas[key])
+        domains_txt = ", ".join(
+            sorted({domains.get(label, "unknown") for label in labels})
+        )
+        plan.append(
+            f"{key}: known-good copies on {', '.join(labels)} "
+            f"(declared domains: {domains_txt}); recovery stays a human decision"
+        )
+    for key, book_id, fmt, live in scoped_keys:
+        if key in good_replicas:
+            continue
+        if key in prior:
+            plan.append(f"{key}: no known-good replica matches the trusted baseline")
+
+    anomalies = (
+        counts["unexpected_change"]
+        + counts["missing_on_replica"]
+        + counts["unknown"]
+        + counts["baseline_drift"]
+    )
+    payload = {
+        "tool": "cquarry-plugins",
+        "plugin": "verify_formats",
+        "verb": "reconcile",
+        "replica_count": len(replicas),
+        "domains": {label: domains.get(label) for label in replicas},
+        "counts": counts,
+        "rows": rows,
+        "flags": flags,
+        "plan": plan,
+        "notes": [
+            "the plan is a read-only report of known-good candidates; no "
+            "restore, transfer, or delete is ever automatic",
+            "manifest-only claims are not counted as confirmed: every "
+            "CONFIRMED-UNCHANGED row was byte-verified this pass",
+            "receipt-linked expected changes (#304) are a later slice; an "
+            "unexpected change records its digest for that reconciliation",
+        ],
+    }
+    exit_code = 1 if anomalies else 0
+    return _emit(context, payload, args, exit_code)
+
+
+def _unverified_replica_files(
+    replicas: dict[str, Path], tracked_relative: set[str]
+) -> list[dict]:
+    """Replica files the baseline never saw, by mirrored relative path."""
+    out = []
+    for label, root in replicas.items():
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(root).as_posix()
+            if relative in tracked_relative:
+                continue
+            if relative.endswith("metadata.db"):
+                continue
+            out.append(
+                {
+                    "replica": label,
+                    "relative_path": relative,
+                    "size": path.stat().st_size,
+                    "sha256": _sha256_file(path),
+                }
+            )
+    return out
+
+
 def register(context):
-    return {"scan": scan, "baseline": baseline}
+    return {"scan": scan, "baseline": baseline, "reconcile": reconcile}
