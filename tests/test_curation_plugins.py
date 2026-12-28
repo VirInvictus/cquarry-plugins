@@ -781,14 +781,20 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual((rc, out), (1, "1\n"), err)
 
         failure = CompletedProcess(["pdfinfo"], 1, stdout="")
-        with mock.patch("subprocess.run", return_value=failure):
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/pdfinfo"),
+            mock.patch("subprocess.run", return_value=failure),
+        ):
             rc, out, err = self.run_scan("audit_truncation", "--format", "json")
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out), {"findings": [], "checked": 0, "skipped": 1})
 
         with db_connect(self.scratch) as con:
             con.execute("UPDATE books_pages_link SET pages = 0, format_size = 0")
-        with mock.patch("subprocess.run", return_value=result):
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/pdfinfo"),
+            mock.patch("subprocess.run", return_value=result),
+        ):
             rc, out, err = self.run_scan("audit_truncation", "--format", "json")
         self.assertEqual(rc, 1, err)
         self.assertTrue(
