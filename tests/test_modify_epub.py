@@ -998,6 +998,7 @@ class TestModifyVerificationBridge(PluginTestCase):
                 ({"verification": "unavailable (bindery not on PATH)"}, False),
             )
 
+    @skipUnless(shutil.which('calibre-debug'), 'Calibre CLI is unavailable')
     def test_loss_verdict_holds_the_standalone_install(self) -> None:
         book = self.tmp / "book.epub"
         _make_epub(
@@ -1029,6 +1030,7 @@ class TestModifyVerificationBridge(PluginTestCase):
             destination.exists(), "a loss-verdict candidate installed anyway"
         )
 
+    @skipUnless(shutil.which('calibre-debug'), 'Calibre CLI is unavailable')
     def test_clean_verdict_installs_and_labels(self) -> None:
         book = self.tmp / "book.epub"
         _make_epub(
@@ -1058,6 +1060,7 @@ class TestModifyVerificationBridge(PluginTestCase):
         self.assertNotIn("held", payload)
         self.assertTrue(destination.exists())
 
+    @skipUnless(shutil.which('calibre-debug'), 'Calibre CLI is unavailable')
     def test_catalogued_loss_cancels_the_batch(self) -> None:
         from cquarry.write import WritableCalibreDB
 
@@ -1104,6 +1107,7 @@ class TestModifyVerificationBridge(PluginTestCase):
             "the catalogued EPUB was replaced despite the loss verdict",
         )
 
+    @skipUnless(shutil.which('calibre-debug'), 'Calibre CLI is unavailable')
     def test_replacement_shaped_loss_installs_with_a_label(self) -> None:
         # The net-shrink gate (decided 2026-12-28): a transform that
         # replaces text and adds at least as much as it lost -- Calibre's
