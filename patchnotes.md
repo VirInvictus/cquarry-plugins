@@ -1,5 +1,15 @@
 # Patchnotes
 
+## v0.27.9 (2026-12-28): Repair the audit wave's CLI contract defects
+
+Issues #164, #165, and #168: nine small defects across extract_isbn, manage_series, and spot_check, all in the machine-surface and evidence-handling class.
+
+- **extract_isbn.** `scan --ids ""` exits 2 instead of running a silent zero-book scan (#164.1); the `--json` preflight refuses a directory destination and a non-directory parent before any book runs, and the dead in-write directory check (open_output already refuses) is gone (#164.2); `scan_pdf` surfaces a failed rear window even when the front window produced text without an ISBN, so a corrupt tail explains the miss instead of a bare "no isbn" (#164.3); `_spine_paths` normalizes the container's `full-path` (percent escapes, dot segments) and strips `?query` from OPF hrefs, so valid EPUBs with `./OEBPS/content.opf`, `My%20Book/book.opf`, or query-bearing hrefs scan (#164.4).
+- **manage_series.** `_ordered` takes the last nonblank line from stderr AND stdout when calibre-debug's title sort fails, so a stdout-only diagnostic is never masked (count_pages' pattern, #165.3); the `--json` preflight refuses directory destinations and non-directory parents (the --plan collision check already existed) (#165.2); under `--apply`, the JSON surfaces wait until the write gate succeeds: a failed apply publishes neither `--json FILE` nor stdout JSON, and the human text report keeps its pre-write plan-display slot (#165.1).
+- **spot_check.** `check_epub` resolves the container's `full-path` through `unquote` + `posixpath.normpath`, so valid encoded or dot-segmented declarations no longer flag `EPUB_OPF_UNREADABLE:KeyError` (#168.1); `--against` reads UTF-8 and refuses non-integer tokens (including Unicode digits like `superscript two`) instead of silently shrinking the emitted-id set (#168.2); `--review` validates the ledger path like every report destination (library containment, broken symlink) before reading it (#168.3).
+
+Manifests: extract_isbn 0.6.3, manage_series 0.2.6, spot_check 0.3.3 (repo 0.27.9, README rows moved with them). Tests: suite grew from 370 to 380: the four extract_isbn regressions, the three manage_series contracts (stdout diagnostics, destination refusals, the failed-apply silence), and the three spot_check regressions.
+
 ## v0.27.8 (2026-12-27): Verify compress_pdf exports page by page before they leave the plugin
 
 The compress_pdf half of the safety audit's priority-high pair (#131; #130's modify_epub half consumes the bindery interface contract and stays its own lane). The catalogued-replacement path has held unconditionally since the plugin shipped; this adds the export-side content verification so a derived reading copy is never silently trusted.

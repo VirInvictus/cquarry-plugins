@@ -43,7 +43,15 @@ def _ordered(rows, order):
                 env={**os.environ, "CALIBRE_CONFIG_DIRECTORY": config},
             )
             if result.returncode:
-                raise ValueError(result.stderr.strip() or "Calibre title sort failed")
+                # calibre-debug can write the real error to stdout; take
+                # the last nonblank line from either stream (count_pages'
+                # pattern) so the diagnostic is never masked.
+                details = [
+                    lines[-1]
+                    for stream in (result.stderr, result.stdout)
+                    if (lines := (stream or "").strip().splitlines())
+                ]
+                raise ValueError("\n".join(details) or "Calibre title sort failed")
             order_path = Path(config) / "order.json"
             return [
                 rows[index]
@@ -256,6 +264,12 @@ def renumber(context, argv):
                 raise ValueError("report destination is inside the library")
             if args.plan and path.resolve() == args.plan.expanduser().resolve():
                 raise ValueError("--json and --plan need different paths")
+            resolved = path.resolve()
+            if resolved.is_dir():
+                raise ValueError(f"report destination is a directory: {resolved}")
+            parent = path.parent.resolve()
+            if parent.exists() and not parent.is_dir():
+                raise ValueError(f"report parent is not a directory: {parent}")
         rows, label = _prepare(context, args)
         series = (
             args.series if args.series is not None else rows[0]["original_series"] or ""
@@ -279,29 +293,43 @@ def renumber(context, argv):
         return 2
 
     payload = {"series": series, "column": label, "books": rows}
-    if args.json:
+
+    def _write_json_file() -> int:
+        if not args.json:
+            return 0
         try:
             with context.open_output(args.json) as (stream, _):
                 json.dump(payload, stream, ensure_ascii=False)
                 stream.write("\n")
+            return 0
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2
-    if args.format == "json":
-        print(json.dumps(payload, ensure_ascii=False))
-    elif args.quiet:
-        conflicts = sum(not row["valid"] for row in rows)
-        print(f"{len(rows)} book(s) in {series}, {conflicts} index conflict(s)")
-    else:
-        for row in rows:
-            suffix = "" if row["valid"] else " [index conflict]"
-            print(
-                f"{row['id'] or 'new'}  {series} #{row['index']:g}  {row['title']}{suffix}"
-            )
-    if not args.allow_conflicts and any(not row["valid"] for row in rows):
-        return 1
-    if context.dry_run:
-        return 0
+
+    def _print_stdout_json() -> None:
+        if args.format == "json":
+            print(json.dumps(payload, ensure_ascii=False))
+
+    if args.format != "json":
+        # The human report is a plan display: it prints before any write,
+        # like repair's preview. The JSON surfaces wait until they are
+        # truthful (nothing applied, or the apply already succeeded).
+        if args.quiet:
+            n_conflicts = sum(not row["valid"] for row in rows)
+            print(f"{len(rows)} book(s) in {series}, {n_conflicts} index conflict(s)")
+        else:
+            for row in rows:
+                suffix = "" if row["valid"] else " [index conflict]"
+                print(
+                    f"{row['id'] or 'new'}  {series} #{row['index']:g}  {row['title']}{suffix}"
+                )
+    conflicts = not args.allow_conflicts and any(not row["valid"] for row in rows)
+    if conflicts or context.dry_run:
+        rc = _write_json_file()
+        if rc:
+            return rc
+        _print_stdout_json()
+        return 1 if conflicts else 0
 
     actions = []
     for row in rows:
@@ -342,6 +370,10 @@ def renumber(context, argv):
             actions.append(context.plan.plan_set_series(book_id, series, row["index"]))
 
     if not actions:
+        rc = _write_json_file()
+        if rc:
+            return rc
+        _print_stdout_json()
         return 0
     output = (
         contextlib.redirect_stdout(sys.stderr)
@@ -349,12 +381,21 @@ def renumber(context, argv):
         else contextlib.nullcontext()
     )
     with output:
-        return context.write.apply(
+        code = context.write.apply(
             context.db_path,
             actions,
             backup_dir=context.backup_dir,
             quiet=args.quiet or args.format == "json",
         )
+    if code != 0:
+        # The write gate failed: publishing the plan now would read as a
+        # success report, so nothing is written or printed (#165).
+        return code
+    rc = _write_json_file()
+    if rc:
+        return rc
+    _print_stdout_json()
+    return 0
 
 
 def register(context):

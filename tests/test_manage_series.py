@@ -298,3 +298,61 @@ class TestSeriesPlanning(TestCase):
         with mock.patch("subprocess.run", return_value=result):
             with self.assertRaisesRegex(ValueError, "ICU unavailable"):
                 plugin._ordered([{"title": "A"}], "title")
+
+    @mock.patch("shutil.which", return_value="calibre-debug")
+    def test_title_order_reports_stdout_errors_too(self, which):
+        # #165.3: calibre-debug can write the real error on stdout only.
+        result = mock.Mock(returncode=1, stderr="", stdout="  no ICU\n")
+        with mock.patch("subprocess.run", return_value=result):
+            with self.assertRaisesRegex(ValueError, "no ICU"):
+                plugin._ordered([{"title": "A"}], "title")
+
+
+class TestIssue165VerbContracts(PluginTestCase):
+    PLUGIN_NAME = "manage_series"
+
+    def test_json_directory_and_plan_collision_refuse(self):
+        # #165.2: a directory destination or a non-directory parent
+        # refuses before anything runs; --json and --plan still collide.
+        plan = self.tmp / "plan.json"
+        plan.write_text("[]", encoding="utf-8")
+        rc, out, err = self.run_verb(
+            ["renumber", "--plan", str(plan), "--json", str(self.tmp)]
+        )
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("directory", err)
+        rc, out, err = self.run_verb(
+            ["renumber", "--plan", str(plan), "--json", str(plan)]
+        )
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("different paths", err)
+
+    def test_failed_apply_publishes_no_report(self):
+        # #165.1: under --apply, the JSON surfaces wait until the write
+        # gate succeeds; a failed apply publishes nothing at all.
+        plan = self.tmp / "plan.json"
+        plan.write_text(
+            json.dumps([{"id": 1, "lock": 1, "title": "One"}]),
+            encoding="utf-8",
+        )
+        out_path = self.tmp / "out.json"
+        args = [
+            "renumber",
+            "--plan",
+            str(plan),
+            "--series",
+            "Cycle",
+            "--format",
+            "json",
+            "--json",
+            str(out_path),
+        ]
+        from cquarry_cli.plugins.gates import WriteGate
+
+        with mock.patch.object(WriteGate, "apply", return_value=1):
+            rc, out, err = self.run_verb(args, apply=True)
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual(out, "", "stdout JSON published despite a failed apply")
+        self.assertFalse(
+            out_path.exists(), "--json FILE written despite a failed apply"
+        )

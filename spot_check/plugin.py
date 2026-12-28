@@ -248,6 +248,9 @@ def check_epub(path: Path) -> list[str]:
             opf_path = rootfile.get("full-path") if rootfile is not None else None
             if not opf_path:
                 return flags + ["EPUB_OPF_UNREADABLE:NoRootfile"]
+            # Percent escapes and dot segments are valid in the
+            # declaration; the archive lookup wants the member name.
+            opf_path = posixpath.normpath(unquote(opf_path))
             opf = ET.fromstring(z.read(opf_path))
         except Exception as e:
             return flags + [f"EPUB_OPF_UNREADABLE:{e.__class__.__name__}"]
@@ -483,7 +486,19 @@ def record_verdicts(
         return 1
 
     if ids_path is not None:
-        emitted = {int(x) for x in ids_path.read_text().split() if x.strip().isdigit()}
+        # Strict read: a corrupted or non-decimal token is a refusal, not
+        # a silent drop (a dropped real id would look like a short
+        # reviewer list, the exact failure this check exists to catch).
+        tokens = ids_path.read_text(encoding="utf-8").split()
+        bad = [t for t in tokens if not (t.isascii() and t.isdigit())]
+        if bad:
+            print(
+                f"REFUSED: {ids_path.name} carries {len(bad)} non-integer "
+                f"token(s): {bad[:5]}",
+                file=sys.stderr,
+            )
+            return 1
+        emitted = {int(t) for t in tokens}
         invented = set(verdicts) - emitted
         missing = emitted - set(verdicts)
         if invented:
@@ -687,6 +702,10 @@ def _scan(context, argv: list[str]) -> int:
     pool = all_ids
     already = 0
     if args.review and not args.include_reviewed:
+        # The ledger is an input here, not an output: it still gets the
+        # report-path validation (library containment, broken symlink)
+        # before anything reads it.
+        _validate_report_path(context, ledger_path)
         reviewed = set(load_ledger(ledger_path))
         pool = [b for b in all_ids if b not in reviewed]
         already = len(all_ids) - len(pool)

@@ -727,5 +727,81 @@ class TestVerbEndToEnd(PluginTestCase):
             self.assertEqual(app_payload["applied"], 1)
 
 
+@unittest.skipUnless(ENGINE_AVAILABLE, "the cquarry engine is not installed")
+class TestIssue164Regressions(unittest.TestCase):
+    def test_url_encoded_container_and_query_hrefs_resolve(self) -> None:
+        # #164.4: percent-encoded full-path declarations and ?query hrefs
+        # are valid; the archive lookup wants the member names.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "book.epub"
+            opf = (
+                '<?xml version="1.0"?>'
+                '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">'
+                "<metadata/><manifest>"
+                '<item id="d1" href="ch one.xhtml" media-type="application/xhtml+xml"/>'
+                '<item id="d2" href="two.xhtml?src=feed" media-type="application/xhtml+xml"/>'
+                "</manifest>"
+                '<spine><itemref idref="d1"/><itemref idref="d2"/></spine></package>'
+            )
+            container = (
+                '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="./My%20Book/book.opf" '
+                'media-type="application/oebps-package+xml"/></rootfiles></container>'
+            )
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("mimetype", "application/epub+zip")
+                z.writestr("META-INF/container.xml", container)
+                z.writestr("My Book/book.opf", opf)
+                z.writestr("My Book/ch one.xhtml", "<html><p>one</p></html>")
+                z.writestr("My Book/two.xhtml", f"<html><p>{GOOD_13}</p></html>")
+            names = plugin._spine_paths(path)
+            self.assertEqual(names, ["My Book/ch one.xhtml", "My Book/two.xhtml"])
+            isbn, detail = plugin.scan_epub(path, plugin.DEFAULT_ISBN13_PREFIXES)
+            self.assertEqual(isbn, GOOD_13)
+
+    def test_rear_window_error_surfaces_after_front_text_without_isbn(self) -> None:
+        # #164.3: front pages yield text but no ISBN, the rear window
+        # fails; the error is the detail, not a bare "no isbn".
+        def fake_spawn(cmd, timeout=300):
+            if cmd[0] == "pdfinfo":
+                return 0, "Pages:          20\n", ""
+            first = int(cmd[cmd.index("-f") + 1])
+            if first == 16:
+                return 1, "", "corrupt page"
+            return 0, "x" * 200, ""
+
+        with mock.patch.object(plugin, "_spawn", side_effect=fake_spawn):
+            isbn, detail = plugin.scan_pdf(
+                Path("book.pdf"), plugin.DEFAULT_ISBN13_PREFIXES
+            )
+        self.assertIsNone(isbn)
+        self.assertIn("pdftotext failed", detail)
+        self.assertIn("pages 16-20", detail)
+
+
+@unittest.skipUnless(ENGINE_AVAILABLE, "the cquarry engine is not installed")
+class TestIssue164VerbExits(PluginTestCase):
+    PLUGIN_NAME = "extract_isbn"
+
+    def test_empty_ids_refuses_with_exit_2(self) -> None:
+        # #164.1: --ids "" ran a silent zero-book scan.
+        for raw in ("", " , "):
+            code, out, err = self.run_verb(["scan", "--ids", raw])
+            self.assertEqual(code, 2, out + err)
+            self.assertIn("--ids is empty", err)
+
+    def test_json_directory_and_bad_parent_refuse_before_scanning(self) -> None:
+        # #164.2: the preflight catches a directory destination and a
+        # non-directory parent before any book is scanned.
+        code, out, err = self.run_verb(["scan", "--json", str(self.tmp)])
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("directory", err)
+        parent = self.tmp / "parent.txt"
+        parent.write_text("not a dir")
+        code, out, err = self.run_verb(["scan", "--json", str(parent / "r.json")])
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("not a directory", err)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -205,7 +205,9 @@ def _spine_paths(epub_path: Path) -> list[str]:
         opf_path = None
         for el in container.iter():
             if _local(el.tag) == "rootfile" and el.get("full-path"):
-                opf_path = el.get("full-path")
+                # Percent escapes and dot segments are valid in the
+                # declaration; the archive lookup wants the member name.
+                opf_path = posixpath.normpath(unquote(el.get("full-path")))
                 break
         if opf_path is None:
             raise ValueError("no rootfile in the container.xml")
@@ -223,7 +225,7 @@ def _spine_paths(epub_path: Path) -> list[str]:
             href = hrefs.get(idref)
             if href is None:
                 continue
-            href = unquote(href.split("#", 1)[0])
+            href = unquote(href.split("#", 1)[0].split("?", 1)[0])
             joined = f"{opf_dir}/{href}" if opf_dir else href
             names.append(posixpath.normpath(joined))
         return names
@@ -357,7 +359,10 @@ def scan_pdf(path: Path, prefixes: tuple[str, ...]) -> tuple[str | None, str]:
         isbn = scan_texts([text or ""], forward=True, prefixes=prefixes)
         if isbn:
             return isbn, span
-    if not had_text and errors:
+    if errors:
+        # A failed rear window is reported even when the front window
+        # produced text without an ISBN: the error explains the miss
+        # better than a bare "no isbn" does.
         return None, "; ".join(errors)
     if not had_text and empty_spans:
         return (
@@ -479,6 +484,12 @@ def scan(context, argv: list[str]) -> int:
                 for target in (path.resolve(), path.parent.resolve() / path.name)
             ):
                 raise ValueError("report destination is inside the library")
+            resolved = path.resolve()
+            if resolved.is_dir():
+                raise ValueError(f"report destination is a directory: {resolved}")
+            parent = path.parent.resolve()
+            if parent.exists() and not parent.is_dir():
+                raise ValueError(f"report parent is not a directory: {parent}")
         if (
             args.json
             and args.output
@@ -502,6 +513,9 @@ def scan(context, argv: list[str]) -> int:
             ids = set(_parse_ids(",".join(args.ids)))
         except ValueError as exc:
             print(f"ERROR: invalid --ids: {exc}", file=sys.stderr)
+            return 2
+        if not ids:
+            print("ERROR: --ids is empty; name at least one book id", file=sys.stderr)
             return 2
     search = args.search
     db = context.db
@@ -671,11 +685,9 @@ def scan(context, argv: list[str]) -> int:
             else contextlib.nullcontext((None, None))
         )
         with (
-            context.open_output(args.output) as (stream, resolved),
+            context.open_output(args.output) as (stream, _resolved),
             json_output as (json_stream, _),
         ):
-            if resolved is not None and Path(resolved).is_dir():
-                raise ValueError(f"output path is a directory: {resolved}")
             if not json_mode and not args.page:
                 print("\n".join(lines), file=stream)
             if effective_write and write_rows:

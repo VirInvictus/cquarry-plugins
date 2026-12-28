@@ -1297,3 +1297,90 @@ class TestAuditCorrectnessWave(PluginTestCase):
         )
         self.assertEqual(code, 2)
         self.assertIn("needs a report file path", err)
+
+
+class TestIssue168Regressions(PluginTestCase):
+    """#168: URL-encoded container declarations resolve; --against tokens
+    are strict; --review validates the ledger path like every report
+    destination."""
+
+    PLUGIN_NAME = "spot_check"
+
+    def run_scan(self, name, *args):
+        return self.run_verb(
+            ["scan", *map(str, args)], plugin_name=name, capabilities=("read",)
+        )
+
+    def test_check_epub_resolves_encoded_and_relative_full_paths(self):
+        import zipfile
+
+        from spot_check import plugin
+
+        opf = (
+            '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" '
+            'version="2.0" unique-identifier="id"><metadata/><manifest>'
+            '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
+            '</manifest><spine><itemref idref="c1"/></spine></package>'
+        )
+        for full_path, member, doc in (
+            ("./OEBPS/book.opf", "OEBPS/book.opf", "OEBPS/c1.xhtml"),
+            ("My%20Dir/book.opf", "My Dir/book.opf", "My Dir/c1.xhtml"),
+        ):
+            path = self.tmp / "book.epub"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr(
+                    "META-INF/container.xml",
+                    '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    f"<rootfiles><rootfile full-path='{full_path}'/></rootfiles></container>",
+                )
+                z.writestr(member, opf)
+                z.writestr(
+                    doc,
+                    "<html><head><title>t</title></head><body><p>"
+                    + ("wordy prose paragraph. " * 1400)
+                    + "</p></body></html>",
+                )
+            flags = plugin.check_epub(path)
+            self.assertEqual(flags, [], f"{full_path}: {flags}")
+
+    def test_against_refuses_non_integer_tokens(self):
+        ids = self.tmp / "ids.txt"
+        ids.write_text("1 2 sup\u00b2\n", encoding="utf-8")
+        verdicts = self.tmp / "verdicts.tsv"
+        verdicts.write_text("1\tOK\tOK\tOK\n2\tOK\tOK\tOK\n", encoding="utf-8")
+        ledger = self.tmp / "ledger.tsv"
+        rc, out, err = self.run_scan(
+            "spot_check",
+            "--record",
+            verdicts,
+            "--against",
+            ids,
+            "--ledger",
+            ledger,
+        )
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("non-integer", err)
+        self.assertFalse(ledger.exists())
+
+    def test_review_ledger_inside_library_or_broken_symlink_refuses(self):
+        inside = self.scratch.parent / "ledger.tsv"
+        broken = self.tmp / "broken.tsv"
+        broken.symlink_to(self.tmp / "missing-target.tsv")
+        for bad in (inside, broken):
+            rc, out, err = self.run_scan(
+                "spot_check",
+                "--n",
+                1,
+                "--seed",
+                0,
+                "--review",
+                "--report",
+                self.tmp / "report.tsv",
+                "--bundle",
+                self.tmp / "bundle.txt",
+                "--review-prefix",
+                self.tmp / "chunk",
+                "--ledger",
+                bad,
+            )
+            self.assertEqual(rc, 2, out + err)
