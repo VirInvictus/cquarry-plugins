@@ -999,6 +999,7 @@ class TestModifyVerificationBridge(PluginTestCase):
             )
 
     @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
+    @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
     def test_reviewed_loss_flag_installs_with_the_label(self) -> None:
         book = self.tmp / "book.epub"
         _make_epub(
@@ -1032,6 +1033,7 @@ class TestModifyVerificationBridge(PluginTestCase):
         self.assertNotIn("held", payload)
         self.assertTrue(destination.exists(), "a reviewed-loss install still held")
 
+    @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
     def test_ambiguous_reviewed_ops_keep_the_hold(self) -> None:
         book = self.tmp / "book.epub"
         _make_epub(
