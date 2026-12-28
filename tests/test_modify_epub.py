@@ -999,7 +999,6 @@ class TestModifyVerificationBridge(PluginTestCase):
             )
 
     @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
-    @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
     def test_reviewed_loss_flag_installs_with_the_label(self) -> None:
         book = self.tmp / "book.epub"
         _make_epub(
@@ -1067,6 +1066,7 @@ class TestModifyVerificationBridge(PluginTestCase):
             destination.exists(), "an ambiguous attribution installed anyway"
         )
 
+    @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
     def test_loss_verdict_holds_the_standalone_install(self) -> None:
         book = self.tmp / "book.epub"
         _make_epub(
