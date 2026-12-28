@@ -39,7 +39,7 @@ jobs:
       - if: matrix.dependencies == 'published'
         run: pip install calibrequarry
       - if: matrix.dependencies == 'minimum-engine'
-        run: pip install cquarry==2.19.2 calibrequarry==5.13.0
+        run: pip install cquarry==3.4.0 calibrequarry==5.13.0
       - name: Install and check the real Calibre workers
         if: matrix.dependencies == 'published'
         run: |
