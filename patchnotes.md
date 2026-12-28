@@ -1,5 +1,26 @@
 # Patchnotes
 
+## v0.30.0 (2026-12-28): The reviewed-loss vocabulary for modify_epub (#130 remainder 1)
+
+The net-shrink gate's deferred remainder: naming which operations lose
+text BY DESIGN, so their holds become explicit approvals instead of
+gate comments.
+
+Five operations are in the vocabulary (remove-legacy-jackets,
+remove-all-jackets, smarten-punctuation, remove-page-map,
+remove-calibre-bookmarks). When a run enables exactly ONE of them and
+its candidate is held by the net-shrink gate, `--allow-reviewed-loss`
+turns the hold into a labeled install: the report carries
+`loss_review` (operation + the design reason), the human line names
+the operation, and the catalogued path plans the install with the
+label instead of aborting the batch. Without the flag the hold stands
+exactly as before, and an ambiguous attribution (two or more
+vocabulary operations enabled) never installs -- there is no
+approve-all.
+
+Suite: 389 tests (the reviewed-loss install and the ambiguous-hold
+cases pinned).
+
 ## v0.29.0 (2026-12-28): Declare every plugin's verbs in its manifests (#174)
 
 All 15 plugins now carry `[verbs.NAME]` tables: 28 verbs declared with

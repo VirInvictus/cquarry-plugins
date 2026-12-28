@@ -383,7 +383,35 @@ def _same_path(first: Path, second: Path) -> bool:
         return False
 
 
-def _bindery_verification(original: Path, candidate: Path) -> tuple[dict, bool]:
+# The reviewed-exception vocabulary (#130 remainder 1): operations whose
+# whole point is to remove or rewrite text. A net-shrink hold is
+# attributable to one of these when exactly one of them is enabled, and
+# --allow-reviewed-loss turns that hold into an explicit, labeled
+# approval instead of a gate comment. The flag never auto-approves: no
+# flag, no install -- exactly as before.
+REVIEWED_LOSS_OPERATIONS = {
+    "remove_legacy_jackets": "legacy jacket removal deletes jacket pages by design",
+    "remove_all_jackets": "jacket removal deletes jacket pages by design",
+    "smarten_punctuation": "punctuation smartening rewrites quote glyphs by design",
+    "remove_page_map": "page-number layer removal deletes page-number text by design",
+    "remove_calibre_bookmarks": "Calibre bookmark removal deletes bookmark markup by design",
+}
+
+
+def _reviewed_loss_operation(args) -> str | None:
+    """The one reviewed-loss operation enabled on this run, or None
+    (none enabled, or several: attribution must be unambiguous)."""
+    enabled = [name for name in REVIEWED_LOSS_OPERATIONS if getattr(args, name, False)]
+    return enabled[0] if len(enabled) == 1 else None
+
+
+def _bindery_verification(
+    original: Path,
+    candidate: Path,
+    *,
+    reviewed_operation: str | None = None,
+    allow_reviewed_loss: bool = False,
+) -> tuple[dict, bool]:
     """Content proof for a changed candidate through `bindery verify`
     (issue #130; the CLI JSON bridge decided 2026-12-28: consume the
     public verb, never its code). Every absence degrades to an explicit
@@ -440,6 +468,13 @@ def _bindery_verification(original: Path, candidate: Path) -> tuple[dict, bool]:
         shrunk = lost_chars > added_chars
         missing_images = assets.get("missing_total", 0) or 0
         hold = (verdict == "loss") and (shrunk or missing_images > 0)
+        reviewed = None
+        if hold and allow_reviewed_loss and reviewed_operation:
+            reviewed = {
+                "operation": reviewed_operation,
+                "reason": REVIEWED_LOSS_OPERATIONS[reviewed_operation],
+            }
+            hold = False
         payload = {
             "verification": {
                 "tool": "bindery verify",
@@ -453,6 +488,8 @@ def _bindery_verification(original: Path, candidate: Path) -> tuple[dict, bool]:
                 "candidate_sha256": report.get("candidate", {}).get("sha256"),
             }
         }
+        if reviewed is not None:
+            payload["loss_review"] = reviewed
         return payload, hold
     finally:
         out_path.unlink(missing_ok=True)
@@ -577,7 +614,12 @@ def _standalone(context, args, paths, executable, options, conversion):
                     # #130: a changed candidate carries content proof from
                     # the bindery verify bridge; a loss verdict holds the
                     # install and the report says so.
-                    verification, loss = _bindery_verification(original, candidate)
+                    verification, loss = _bindery_verification(
+                        original,
+                        candidate,
+                        reviewed_operation=_reviewed_loss_operation(args),
+                        allow_reviewed_loss=args.allow_reviewed_loss,
+                    )
                     payload.update(verification)
                     label = verification.get("verification")
                     verification_label = (
@@ -587,6 +629,8 @@ def _standalone(context, args, paths, executable, options, conversion):
                         error_code = 1
                         held = "bindery verify reported content loss"
                         payload["held"] = held
+                    elif "loss_review" in verification:
+                        payload["loss_review"] = verification["loss_review"]
                 report_text = encode(payload)
                 if not context.dry_run and changed and held is None:
                     error_code = 1
@@ -744,6 +788,15 @@ def _modify_parser():
     parser.add_argument("--output-profile")
     parser.add_argument(
         "--save-original", action=argparse.BooleanOptionalAction, default=None
+    )
+    parser.add_argument(
+        "--allow-reviewed-loss",
+        action="store_true",
+        help="let a net-shrink hold become an explicit reviewed-loss install "
+        "when exactly one loss-by-design operation is enabled (remove-"
+        "legacy-jackets, remove-all-jackets, smarten-punctuation, remove-"
+        "page-map, remove-calibre-bookmarks); without this flag the hold "
+        "stands exactly as before",
     )
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument(
@@ -960,7 +1013,12 @@ def _modify_catalogued(context, args, selected, executable, options, conversion)
                 )
                 outcome["changed"] = changed
                 if changed:
-                    verification, loss = _bindery_verification(original, candidate)
+                    verification, loss = _bindery_verification(
+                        original,
+                        candidate,
+                        reviewed_operation=_reviewed_loss_operation(args),
+                        allow_reviewed_loss=args.allow_reviewed_loss,
+                    )
                     outcome["verification"] = verification.get("verification")
                     if loss:
                         # #130: a derived copy that lost reading content is
@@ -968,6 +1026,8 @@ def _modify_catalogued(context, args, selected, executable, options, conversion)
                         # whole plan and nothing is applied.
                         outcome["error"] = "held: bindery verify reported content loss"
                         continue
+                    if "loss_review" in verification:
+                        outcome["loss_review"] = verification["loss_review"]
                     actions.append(
                         context.plan.plan_replace_format(
                             book_id,

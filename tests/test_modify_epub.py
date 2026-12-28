@@ -999,6 +999,72 @@ class TestModifyVerificationBridge(PluginTestCase):
             )
 
     @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
+    def test_reviewed_loss_flag_installs_with_the_label(self) -> None:
+        book = self.tmp / "book.epub"
+        _make_epub(
+            book,
+            ["<html xmlns='http://www.w3.org/1999/xhtml'><body>Fixture.</body></html>"],
+        )
+        with zipfile.ZipFile(book, "a") as archive:
+            archive.writestr("META-INF/calibre_bookmarks.txt", "bookmark")
+        destination = self.tmp / "derived.epub"
+        self._fake_bindery("loss")
+        rc, out, err = self.run_verb(
+            [
+                "modify",
+                "--file",
+                str(book),
+                "--output",
+                str(destination),
+                "--remove-calibre-bookmarks",
+                "--allow-reviewed-loss",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 0, out + err)
+        payload = json.loads(out)
+        self.assertEqual(
+            payload["loss_review"]["operation"], "remove_calibre_bookmarks"
+        )
+        self.assertIn("by design", payload["loss_review"]["reason"])
+        self.assertNotIn("held", payload)
+        self.assertTrue(destination.exists(), "a reviewed-loss install still held")
+
+    def test_ambiguous_reviewed_ops_keep_the_hold(self) -> None:
+        book = self.tmp / "book.epub"
+        _make_epub(
+            book,
+            ["<html xmlns='http://www.w3.org/1999/xhtml'><body>Fixture.</body></html>"],
+        )
+        with zipfile.ZipFile(book, "a") as archive:
+            archive.writestr("META-INF/calibre_bookmarks.txt", "bookmark")
+        destination = self.tmp / "derived.epub"
+        self._fake_bindery("loss")
+        rc, out, err = self.run_verb(
+            [
+                "modify",
+                "--file",
+                str(book),
+                "--output",
+                str(destination),
+                "--remove-calibre-bookmarks",
+                "--smarten-punctuation",
+                "--allow-reviewed-loss",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 1, out + err)
+        payload = json.loads(out)
+        self.assertIn("held", payload)
+        self.assertNotIn("loss_review", payload)
+        self.assertFalse(
+            destination.exists(), "an ambiguous attribution installed anyway"
+        )
+
     def test_loss_verdict_holds_the_standalone_install(self) -> None:
         book = self.tmp / "book.epub"
         _make_epub(
