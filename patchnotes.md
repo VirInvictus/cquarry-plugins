@@ -1,3 +1,21 @@
+## v0.31.0 (2026-12-28): verify_formats, the whole-library scan and the bitrot baseline (#121)
+
+The new read-only `verify_formats` plugin closes the gap between
+`spot_check`'s sample and the loose-file PDF check: `scan` verifies
+every scoped catalogued file -- missing, zero-byte, catalogued-size
+mismatches, ZIP member CRC (EPUB/CBZ), EPUB container/OPF resolution,
+PDF/PalmDB/DjVu magic bytes -- continuing past per-book failures and
+exiting 1 when defects exist, with the external validators (pdfinfo,
+epubcheck) behind `--deep`/`--epubcheck` and an unavailable validator
+recorded as skipped, never a defect. `baseline` maintains a per-library
+SHA-256 manifest in the plugin cache keyed by library identity (never
+inside the library): compare without `--update`, sweep for bitrot with
+`--verify-hashes` (same size, same mtime, different bytes -- the
+silent corruption signature), and `--update` rehashes everything,
+reports the diff, and rewrites the manifest, never silently. CHANGED
+and NEW are recorded evolution, not anomalies; BITROT and MISSING fail
+the run. #132's replica reconciliation consumes this manifest.
+
 # Patchnotes
 
 ## v0.30.0 (2026-12-28): The reviewed-loss vocabulary for modify_epub (#130 remainder 1)

@@ -1,0 +1,96 @@
+# The CalibreQuarry plugin manifest contract; the field semantics live in the
+# repo spec.md and the host checks all three version gates fail-closed at
+# install, update, and load. See [requires] below for this plugin's floors.
+
+schema = 1
+name = "verify_formats"
+version = "0.1.0"
+api_version = 4
+license = "GPL-3.0-only"
+capabilities = ["read"]
+entry = "plugin:register"
+description = "Whole-library structural format verification and an incremental SHA-256 bitrot baseline stored in the plugin cache, keyed by library identity."
+
+[requires]
+cquarry = ">=1.32.0"
+calibrequarry = ">=5.13.0"  # stable verb JSON envelopes carry version+output schemas
+
+[upstream]
+source = "https://github.com/VirInvictus/CalibreQuarry"
+plugin = "scripts/verify_formats.py"
+version = "3.102.0"
+license = "MIT"
+derivation = "original"
+
+[verify]
+probes = ["scan --format json", "baseline --format json"]
+
+[verbs.scan]
+summary = "Structural verification of every scoped catalogued format: missing, empty, size mismatch, archive CRC, container/OPF, magic bytes, optional deep validators."
+effects = ["library_read"]
+scope = "none"
+version = 1
+
+[verbs.scan.output]
+type = "object"
+
+[verbs.scan.input.properties.ids]
+type = "string"
+description = "Comma-separated book ids to scope the scan"
+
+[verbs.scan.input.properties.formats]
+type = "string"
+description = "Comma-separated format filter (EPUB,PDF,MOBI,...); default every catalogued format"
+
+[verbs.scan.input.properties.deep]
+type = "boolean"
+default = false
+description = "Also run external validators when present on PATH (pdfinfo)"
+
+[verbs.scan.input.properties.epubcheck]
+type = "boolean"
+default = false
+description = "Also run epubcheck on EPUBs when present on PATH"
+
+[verbs.scan.input.properties.json]
+type = "string"
+description = "Write the machine report to this file (outside the library)"
+
+[verbs.scan.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.baseline]
+summary = "Record or compare a per-library SHA-256 bitrot baseline in the plugin cache, keyed by library identity; a forced refresh rehashes, --update rewrites with a stated diff."
+effects = ["library_read", "file_write"]
+scope = "none"
+version = 1
+
+[verbs.baseline.output]
+type = "object"
+
+[verbs.baseline.input.properties.update]
+type = "boolean"
+default = false
+description = "Rehash every scoped file and rewrite the baseline manifest (the diff is reported, never silent)"
+
+[verbs.baseline.input.properties.verify-hashes]
+type = "boolean"
+default = false
+description = "Rehash files whose size and mtime still match the baseline (the bitrot sweep)"
+
+[verbs.baseline.input.properties.ids]
+type = "string"
+description = "Comma-separated book ids to scope the pass"
+
+[verbs.baseline.input.properties.formats]
+type = "string"
+description = "Comma-separated format filter; default every catalogued format"
+
+[verbs.baseline.input.properties.json]
+type = "string"
+description = "Write the machine report to this file (outside the library)"
+
+[verbs.baseline.input.properties.quiet]
+type = "boolean"
+default = false

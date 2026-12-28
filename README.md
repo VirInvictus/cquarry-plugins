@@ -37,6 +37,7 @@ supported engine and host versions.
 | [`modify_epub`](modify_epub/) | 0.5.0 | >=2.19.2 | >=5.13.0 | Preview, apply, or export EPUB transforms on scratch copies |
 | [`quality_check`](quality_check/) | 0.12.10 | >=2.19.2 | >=5.13.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
 | [`spot_check`](spot_check/) | 0.3.4 | >=1.32.0 | >=3.101.0 | Build sampled review bundles and import verdicts |
+| [`verify_formats`](verify_formats/) | 0.1.0 | >=1.32.0 | >=5.13.0 | Whole-library structural scan and the SHA-256 bitrot baseline |
 
 ## Install and use
 
@@ -95,7 +96,7 @@ the lock) before running plugins or `--against` cross-library scans.
   `count_pages/`, `modify_epub/`, and `manage_series/`.
 - Read-only curation: `content_duplicates/`, `audit_isbns/`,
   `audit_cover_aspect/`, `audit_truncation/`, `conversion_overrides/`,
-  `comments_census/`, and `spot_check/`.
+  `comments_census/`, `spot_check/`, and `verify_formats/`.
 - Write-capable curation: `library_codes/` and `compress_pdf/`.
 - `tests/`: manifest contract, host integration, and plugin behavior tests.
 - `docs/crosswalk.md`: the parity ledger; every upstream check, matcher,
