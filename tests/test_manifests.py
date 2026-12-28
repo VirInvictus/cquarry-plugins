@@ -232,12 +232,27 @@ class TestVerbDeclarations(unittest.TestCase):
                 self.assertTrue(verbs, "an empty [verbs] table declares nothing")
                 for name, table in verbs.items():
                     self.assertEqual(
-                        set(table) <= {"version", "summary", "effects", "scope", "input", "output"},
+                        set(table)
+                        <= {
+                            "version",
+                            "summary",
+                            "effects",
+                            "scope",
+                            "input",
+                            "output",
+                        },
                         True,
                         f"{plugin_dir} verbs.{name} has unknown keys",
                     )
                     self.assertEqual(
-                        set(table["effects"]) <= {"library_read", "library_write", "network", "file_write", "config_write"},
+                        set(table["effects"])
+                        <= {
+                            "library_read",
+                            "library_write",
+                            "network",
+                            "file_write",
+                            "config_write",
+                        },
                         True,
                         f"{plugin_dir} verbs.{name} has unknown effects",
                     )
