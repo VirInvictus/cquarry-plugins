@@ -23,12 +23,16 @@ by byte against the trusted baseline: `--replica LABEL=DIR` (a local
 or mounted copy mirroring the library layout, repeatable) with
 user-declared `--domain LABEL=DOMAIN` annotations (independence is
 the human's call; the tool never infers it). States: CONFIRMED-
-UNCHANGED (byte-verified this pass), UNEXPECTED-CHANGE (digest
-recorded for the later #304 receipt reconciliation), MISSING,
-UNKNOWN (unreadable), UNVERIFIED-NEW (replica payloads the baseline
-never saw, recorded and never blessed), BASELINE-DRIFT (the live
-library bytes moved off the baseline). Flags: matching-corrupt
-replica sets, unknown domains, single-domain exposure. The report is
+UNCHANGED (byte-verified this pass), EXPECTED-CHANGE (opt-in
+`--receipts LEDGER`: a #304 preservation receipt records the
+replica's bytes with measured provenance and its predecessor chain
+reaches the baseline digest — a receipted act, not a defect),
+UNEXPECTED-CHANGE (bytes differ from the trusted baseline and no
+receipt records them), MISSING, UNKNOWN (unreadable), UNVERIFIED-NEW
+(replica payloads the baseline never saw, recorded and never
+blessed), BASELINE-DRIFT (the live library bytes moved off the
+baseline). Flags: matching-corrupt replica sets, unknown domains,
+single-domain exposure, torn or foreign receipt lines. The report is
 a read-only plan of known-good candidates — no restore, transfer, or
 delete is ever automatic.
 

@@ -454,3 +454,179 @@ class ReconcileTests(PluginTestCase):
         )
         self.assertTrue(all("human decision" in line for line in payload["plan"]))
         self.assertEqual(payload["counts"]["unexpected_change"], 0)
+
+
+class ReconcileReceiptTests(ReconcileTests):
+    """The #304 receipt-linked EXPECTED-CHANGE slice: a replica whose
+    changed bytes a receipt records (measured provenance, predecessor
+    chain reaching the baseline digest) classifies expected instead of
+    a defect; everything else stays unexpected."""
+
+    def _book_uuid(self) -> str:
+        with db_connect(self.scratch) as conn:
+            return conn.execute("SELECT uuid FROM books WHERE id = 1").fetchone()[0]
+
+    def _ledger(
+        self,
+        baseline_digest: str,
+        new_digest: str,
+        *,
+        new_provenance: str = "derived",
+        chain: bool = True,
+    ) -> Path:
+        from cquarry.preservation import EventObject, PreservationStore, make_receipt
+
+        uuid = self._book_uuid()
+        store = PreservationStore(str(self.tmp / "receipts.jsonl"))
+        first = make_receipt(
+            library_uuid="scratch-lib",
+            record_uuid=uuid,
+            action="format_created",
+            outcome="completed",
+            completed="2026-12-28T00:00:00+00:00",
+            objects=(
+                EventObject(
+                    object_id=f"{uuid}:EPUB",
+                    digest=baseline_digest,
+                    provenance="verified",
+                ),
+            ),
+        )
+        store.append(first)
+        second = make_receipt(
+            library_uuid="scratch-lib",
+            record_uuid=uuid,
+            action="repair",
+            outcome="completed",
+            completed="2026-12-28T00:01:00+00:00",
+            predecessors=(first.event_id,) if chain else (),
+            objects=(
+                EventObject(
+                    object_id=f"{uuid}:EPUB",
+                    digest=new_digest,
+                    provenance=new_provenance,
+                ),
+            ),
+        )
+        store.append(second)
+        return self.tmp / "receipts.jsonl"
+
+    def _changed_replica(self, payload: bytes = b"reviewed new bytes"):
+        root = self._replica_root("a", payload)
+        import hashlib
+
+        return root, hashlib.sha256(payload).hexdigest()
+
+    def test_receipted_change_classifies_expected_and_exits_zero(self):
+        from cquarry.preservation import EventObject, PreservationStore, make_receipt
+
+        root, new_digest = self._changed_replica()
+        baseline_digest = _sha_of(self.live_path)
+        uuid = self._book_uuid()
+        store = PreservationStore(str(self.tmp / "receipts.jsonl"))
+        first = make_receipt(
+            library_uuid="scratch-lib",
+            record_uuid=uuid,
+            action="format_created",
+            outcome="completed",
+            completed="2026-12-28T00:00:00+00:00",
+            objects=(
+                EventObject(
+                    object_id=f"{uuid}:EPUB",
+                    digest=baseline_digest,
+                    provenance="verified",
+                ),
+            ),
+        )
+        store.append(first)
+        second = make_receipt(
+            library_uuid="scratch-lib",
+            record_uuid=uuid,
+            action="repair",
+            outcome="completed",
+            completed="2026-12-28T00:01:00+00:00",
+            predecessors=(first.event_id,),
+            objects=(
+                EventObject(
+                    object_id=f"{uuid}:EPUB",
+                    digest=new_digest,
+                    provenance="derived",
+                ),
+            ),
+        )
+        store.append(second)
+        code, payload = self._reconcile(
+            "--replica", f"a={root}", "--receipts", str(self.tmp / "receipts.jsonl")
+        )
+        self.assertEqual(code, 0, json.dumps(payload["flags"]))
+        self.assertEqual(payload["counts"]["expected_change"], 1)
+        self.assertEqual(payload["counts"]["unexpected_change"], 0)
+        row = next(r for r in payload["rows"] if r["status"] == "EXPECTED-CHANGE")
+        self.assertEqual(row["receipt"]["action"], "repair")
+        self.assertEqual(row["baseline_sha256"], baseline_digest)
+        self.assertIsNotNone(payload["receipts"])
+        self.assertEqual(payload["receipts"]["receipts_read"], 2)
+
+    def test_without_the_flag_every_change_stays_unexpected(self):
+        root, _digest = self._changed_replica()
+        code, payload = self._reconcile("--replica", f"a={root}")
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["unexpected_change"], 1)
+        self.assertIsNone(payload["receipts"])
+
+    def test_missing_ledger_refuses(self):
+        root, _digest = self._changed_replica()
+        code, out, err = self.run_verb(
+            [
+                "reconcile",
+                "--replica",
+                f"a={root}",
+                "--receipts",
+                str(self.tmp / "absent.jsonl"),
+            ],
+            capabilities=("read",),
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--receipts", err)
+
+    def test_planned_provenance_never_links(self):
+        root, new_digest = self._changed_replica()
+        baseline_digest = _sha_of(self.live_path)
+        ledger = self._ledger(baseline_digest, new_digest, new_provenance="planned")
+        code, payload = self._reconcile(
+            "--replica", f"a={root}", "--receipts", str(ledger)
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["unexpected_change"], 1)
+
+    def test_unlinked_chain_stays_unexpected(self):
+        root, new_digest = self._changed_replica()
+        baseline_digest = _sha_of(self.live_path)
+        ledger = self._ledger(baseline_digest, new_digest, chain=False)
+        code, payload = self._reconcile(
+            "--replica", f"a={root}", "--receipts", str(ledger)
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["unexpected_change"], 1)
+
+    def test_torn_ledger_line_flags_and_never_links(self):
+        root, new_digest = self._changed_replica()
+        baseline_digest = _sha_of(self.live_path)
+        ledger = self._ledger(baseline_digest, new_digest)
+        with ledger.open("ab") as handle:
+            handle.write(b'{"schema_version": 1, "event_id": "torn"')
+        code, payload = self._reconcile(
+            "--replica", f"a={root}", "--receipts", str(ledger)
+        )
+        self.assertEqual(code, 0, json.dumps(payload["flags"]))
+        self.assertTrue(any("torn ledger line" in f for f in payload["flags"]))
+
+
+def _sha_of(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+if __name__ == "__main__":
+    unittest.main()

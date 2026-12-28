@@ -1,3 +1,22 @@
+## v0.33.0 (2026-12-28): Receipt-linked expected changes (#132, #304)
+
+`verify_formats reconcile --receipts LEDGER` (opt-in): a replica whose
+changed bytes a #304 preservation receipt records classifies
+EXPECTED-CHANGE instead of defecting. The link is a TRANSITION proof,
+not a coincidence: the receipt's object digest must equal the
+replica's bytes with measured provenance (verified or derived --
+"planned" candidates and "legacy" imports never link), and its
+predecessor chain must reach the baseline's digest. Without the flag,
+behavior is exactly v0.32.0's: every change is unexpected and defects.
+A missing named ledger refuses (exit 2); torn or foreign-library
+ledger lines are flagged and never link a change; EXPECTED-CHANGE rows
+carry the receipt evidence (event, action, provenance) and are
+excluded from the anomaly count. The report gains a `receipts`
+coverage block. The row site now keys receipts on each row's OWN
+book UUID (the scoped-rows loop previously read the loop's last book).
+
+Suite: 436 tests + 491 subtests.
+
 ## v0.32.0 (2026-12-28): verify_formats reconcile, the replica reconciliation (#132)
 
 The third `verify_formats` verb: `reconcile --replica LABEL=DIR`

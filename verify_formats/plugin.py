@@ -555,6 +555,7 @@ def _print_text(payload: dict) -> None:
         counts = payload["counts"]
         print(
             f"reconcile: {counts['confirmed']} confirmed, "
+            f"{counts['expected_change']} receipted-expected, "
             f"{counts['unexpected_change']} unexpected, "
             f"{counts['missing_on_replica']} missing, "
             f"{counts['unknown']} unknown, {counts['unverified_new']} "
@@ -563,10 +564,10 @@ def _print_text(payload: dict) -> None:
         for row in payload["rows"]:
             if row["status"] == "CONFIRMED-UNCHANGED":
                 continue
-            line = (
-                f"  [{row['replica']}] #{row['book_id']:<6} "
-                f"{row['format']:<5} {row['status']}"
-            )
+            line = f"  [{row['replica']}] "
+            if row.get("book_id") is not None:
+                line += f"#{row['book_id']:<6} {row.get('format') or '':<5} "
+            line += row["status"]
             if row.get("detail"):
                 line += f" {row['detail']}"
             print(line)
@@ -607,6 +608,96 @@ def reconcile(context, argv: list[str]) -> int:
         return 2
 
 
+class _ReceiptLinks:
+    """The #304 receipt graph one ledger names, queried for transition
+    proofs: did a receipt record these new bytes (measured provenance)
+    whose predecessor chain reaches the baseline's bytes? A receipt is
+    evidence of an act someone recorded; the chain is what makes it a
+    TRANSITION from the trusted bytes rather than a coincidence."""
+
+    def __init__(self, coverage) -> None:
+        by_event = {r["event_id"]: r for r in coverage.receipts}
+        # (record_uuid, format upper) -> digest -> [receipt payloads]
+        self._by_format: dict[tuple[str, str], dict[str, list[dict]]] = {}
+        for receipt in coverage.receipts:
+            for obj in receipt.get("objects") or []:
+                digest = obj.get("digest")
+                object_id = obj.get("object_id") or ""
+                provenance = obj.get("provenance") or ""
+                if not digest or ":" not in object_id:
+                    continue
+                if provenance not in ("verified", "derived"):
+                    # "planned" is a candidate, never installation;
+                    # "legacy" is an unverified import. Neither proves
+                    # the bytes were receipted in.
+                    continue
+                record, _, fmt = object_id.rpartition(":")
+                key = (record.lower(), fmt.upper())
+                self._by_format.setdefault(key, {}).setdefault(digest, []).append(
+                    receipt
+                )
+        self._by_event = by_event
+
+    def locate(
+        self, uuid: str, fmt: str, baseline_digest: str, new_digest: str
+    ) -> dict | None:
+        """A receipted transition baseline -> new for one book format,
+        or None. The chain walk is bounded by the ledger it read."""
+        entries = self._by_format.get(((uuid or "").lower(), (fmt or "").upper()))
+        if not entries:
+            return None
+        for receipt in entries.get(new_digest, []):
+            if self._reaches(receipt, baseline_digest, seen=set()):
+                return {
+                    "event_id": receipt.get("event_id") or "",
+                    "action": receipt.get("action") or "",
+                    "provenance": self._provenance_of(receipt, new_digest),
+                }
+        return None
+
+    def _reaches(self, receipt: dict, digest: str, seen: set) -> bool:
+        for event_id in receipt.get("predecessors") or []:
+            if event_id in seen:
+                continue
+            seen.add(event_id)
+            prior = self._by_event.get(event_id)
+            if prior is None:
+                continue
+            for obj in prior.get("objects") or []:
+                if obj.get("digest") == digest:
+                    return True
+            if self._reaches(prior, digest, seen):
+                return True
+        return False
+
+    @staticmethod
+    def _provenance_of(receipt: dict, digest: str) -> str:
+        for obj in receipt.get("objects") or []:
+            if obj.get("digest") == digest:
+                return obj.get("provenance") or ""
+        return ""
+
+
+def _load_receipt_links(argv_args):
+    """The --receipts ledger as a link graph, or None when the flag is
+    absent. An explicit ledger that does not exist refuses: a caller
+    naming a store is a claim about where the records live."""
+    ledger = argv_args.receipts
+    if not ledger:
+        return None, None
+    from cquarry.preservation import PreservationStore
+
+    path = Path(ledger).expanduser()
+    if not path.is_file():
+        raise ValueError(
+            f"--receipts {path} is not a file (the ledger location is "
+            "explicit configuration; create it with the cquarry write "
+            "path or name the right store)"
+        )
+    coverage = PreservationStore(str(path)).read()
+    return _ReceiptLinks(coverage), coverage
+
+
 def _reconcile(context, argv: list[str]) -> int:
     """Replica reconciliation over the baseline manifest (#132): every
     declared replica is verified BYTE BY BYTE against the trusted
@@ -632,6 +723,17 @@ def _reconcile(context, argv: list[str]) -> int:
         metavar="LABEL=DOMAIN",
         help="the user-declared failure domain of a replica (only the "
         "human can know independence; the tool never infers it)",
+    )
+    ap.add_argument(
+        "--receipts",
+        default=None,
+        metavar="LEDGER",
+        help="a #304 preservation ledger (JSONL) to reconcile against: "
+        "a replica whose changed bytes a receipt records -- provenance "
+        "verified or derived, its predecessor chain reaching the "
+        "baseline digest -- classifies EXPECTED-CHANGE instead of a "
+        "defect; opt-in because the ledger location is the caller's "
+        "configuration choice",
     )
     ap.add_argument("--ids", default=None)
     ap.add_argument("--formats", default=None)
@@ -677,11 +779,16 @@ def _reconcile(context, argv: list[str]) -> int:
     if books is None:
         raise ValueError(reason)
 
+    receipt_links, receipt_coverage = _load_receipt_links(args)
+    # Receipts key on the record UUID; the scoped rows carry ids.
+    uuid_by_id = {b["id"]: (b.get("uuid") or "") for b in books}
+
     library = context.library_dir
     rows: list[dict] = []
     counts = {
         "confirmed": 0,
         "unexpected_change": 0,
+        "expected_change": 0,
         "missing_on_replica": 0,
         "unknown": 0,
         "unverified_new": 0,
@@ -774,21 +881,48 @@ def _reconcile(context, argv: list[str]) -> int:
                     }
                 )
             else:
-                counts["unexpected_change"] += 1
                 disagreement.setdefault(key, {}).setdefault(digest, []).append(label)
-                rows.append(
-                    {
-                        "replica": label,
-                        "book_id": book_id,
-                        "format": fmt,
-                        "status": "UNEXPECTED-CHANGE",
-                        "detail": "bytes differ from the trusted baseline "
-                        "(receipt reconciliation is a later slice)",
-                        "sha256": digest,
-                        "baseline_sha256": trusted,
-                        "domain": domains.get(label),
-                    }
+                link = (
+                    receipt_links.locate(
+                        uuid_by_id.get(book_id, ""), fmt, trusted, digest
+                    )
+                    if receipt_links is not None
+                    else None
                 )
+                if link is not None:
+                    counts["expected_change"] += 1
+                    rows.append(
+                        {
+                            "replica": label,
+                            "book_id": book_id,
+                            "format": fmt,
+                            "status": "EXPECTED-CHANGE",
+                            "detail": (
+                                f"receipted change: {link['action']} "
+                                f"({link['provenance']}) event "
+                                f"{link['event_id'][:12]}"
+                            ),
+                            "sha256": digest,
+                            "baseline_sha256": trusted,
+                            "receipt": link,
+                            "domain": domains.get(label),
+                        }
+                    )
+                else:
+                    counts["unexpected_change"] += 1
+                    rows.append(
+                        {
+                            "replica": label,
+                            "book_id": book_id,
+                            "format": fmt,
+                            "status": "UNEXPECTED-CHANGE",
+                            "detail": "bytes differ from the trusted "
+                            "baseline and no receipt records them",
+                            "sha256": digest,
+                            "baseline_sha256": trusted,
+                            "domain": domains.get(label),
+                        }
+                    )
 
     # replica payloads the baseline never saw: recorded, never blessed
     unverified = _unverified_replica_files(replicas, tracked_relative)
@@ -851,6 +985,19 @@ def _reconcile(context, argv: list[str]) -> int:
         + counts["unknown"]
         + counts["baseline_drift"]
     )
+    if receipt_coverage is not None:
+        if receipt_coverage.torn_lines:
+            flags.append(
+                f"receipts: torn ledger line(s) "
+                f"{list(receipt_coverage.torn_lines)[:5]} -- those receipts "
+                "could not be read and never link a change"
+            )
+        if receipt_coverage.foreign_lines:
+            flags.append(
+                f"receipts: {len(receipt_coverage.foreign_lines)} foreign-"
+                "library line(s) in the ledger -- other libraries share "
+                "the file; they never link this library's changes"
+            )
     payload = {
         "tool": "cquarry-plugins",
         "plugin": "verify_formats",
@@ -861,13 +1008,26 @@ def _reconcile(context, argv: list[str]) -> int:
         "rows": rows,
         "flags": flags,
         "plan": plan,
+        "receipts": (
+            None
+            if receipt_coverage is None
+            else {
+                "path": receipt_coverage.path,
+                "lines": receipt_coverage.lines,
+                "torn_lines": list(receipt_coverage.torn_lines),
+                "foreign_lines": len(receipt_coverage.foreign_lines),
+                "receipts_read": len(receipt_coverage.receipts),
+            }
+        ),
         "notes": [
             "the plan is a read-only report of known-good candidates; no "
             "restore, transfer, or delete is ever automatic",
             "manifest-only claims are not counted as confirmed: every "
             "CONFIRMED-UNCHANGED row was byte-verified this pass",
-            "receipt-linked expected changes (#304) are a later slice; an "
-            "unexpected change records its digest for that reconciliation",
+            "EXPECTED-CHANGE is receipt-linked (#304, --receipts): a "
+            "measured-provenance receipt records the replica's bytes and "
+            "its predecessor chain reaches the baseline digest; without "
+            "the flag every change is unexpected and defects",
         ],
     }
     exit_code = 1 if anomalies else 0
