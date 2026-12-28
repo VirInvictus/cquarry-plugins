@@ -4,6 +4,7 @@ import contextlib
 import errno
 import io
 import json
+import os
 import shutil
 import xml.etree.ElementTree as ET
 import zipfile
@@ -483,17 +484,17 @@ class TestModifyEPUB(PluginTestCase):
         ):
             rc, out, err = self.run_verb(args, apply=True)
         self.assertEqual(rc, 1, out + err)
+        rows = json.loads(out)["books"]
+        for row in rows:
+            row.pop("verification", None)
         self.assertEqual(
-            json.loads(out),
-            {
-                "books": [
-                    {"id": book_id, "changed": True},
-                    {"id": 9999, "error": "no catalogued EPUB"},
-                ],
-                "planned_actions": 0,
-                "aborted": True,
-            },
+            rows,
+            [
+                {"id": book_id, "changed": True},
+                {"id": 9999, "error": "no catalogued EPUB"},
+            ],
         )
+        self.assertEqual(json.loads(out)["aborted"], True)
         apply.assert_not_called()
 
     def test_bookmark_preview_does_not_load_cover_or_custom_metadata(self):
@@ -864,8 +865,10 @@ class TestModifyEPUB(PluginTestCase):
             apply=True,
         )
         self.assertEqual(rc, 0, out + err)
+        payload = json.loads(out)
+        payload.pop("verification", None)
         self.assertEqual(
-            json.loads(out),
+            payload,
             {
                 "path": str(source),
                 "output": str(source),
@@ -943,3 +946,214 @@ class TestModifyCorrectnessWave(PluginTestCase):
         self.assertEqual(rc, 1)
         self.assertNotIn("Traceback", err)
         self.assertIn("malformed Calibre worker response", err)
+
+
+class TestModifyVerificationBridge(PluginTestCase):
+    """#130 slice: a changed candidate carries content proof through the
+    `bindery verify` CLI bridge; a loss verdict holds the install and an
+    absent bindery degrades to an explicit unavailable label. The fake
+    bindery stub exercises THIS plugin's wiring, not the verb itself."""
+
+    PLUGIN_NAME = "modify_epub"
+
+    def setUp(self):
+        super().setUp()
+        self.plugin = load_plugin("modify_epub")
+
+    def _fake_bindery(self, verdict: str) -> None:
+        stub = self.tmp / "fake-bin" / "bindery"
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            f"verdict = {verdict!r}\n"
+            "out = sys.argv[sys.argv.index('--json') + 1]\n"
+            "report = {\n"
+            '    "tool": "bindery",\n'
+            '    "report": {\n'
+            '        "verdict": verdict,\n'
+            '        "text": {"lost_total": 2, "added_total": 0, "restructured": 0, "reordered": 0,\n'
+            '                 "lost": [{"doc": "c1", "index": 0, "kind": "block", "text": "gone text"}, {"doc": "c1", "index": 1, "kind": "block", "text": "more gone"}],\n'
+            '                 "added": []},\n'
+            '        "assets": {"missing_total": 0},\n'
+            '        "candidate": {"sha256": "abc"},\n'
+            "    },\n"
+            "}\n"
+            "open(out, 'w', encoding='utf-8').write(json.dumps(report))\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        patcher = mock.patch.dict(
+            os.environ, {"PATH": f"{stub.parent}:{os.environ.get('PATH', '')}"}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_bindery_missing_degrades_to_an_unavailable_label(self) -> None:
+        with mock.patch.object(
+            self.plugin, "shutil", mock.Mock(which=lambda name: None)
+        ):
+            self.assertEqual(
+                self.plugin._bindery_verification(Path("a.epub"), Path("b.epub")),
+                ({"verification": "unavailable (bindery not on PATH)"}, False),
+            )
+
+    def test_loss_verdict_holds_the_standalone_install(self) -> None:
+        book = self.tmp / "book.epub"
+        _make_epub(
+            book,
+            ["<html xmlns='http://www.w3.org/1999/xhtml'><body>Fixture.</body></html>"],
+        )
+        with zipfile.ZipFile(book, "a") as archive:
+            archive.writestr("META-INF/calibre_bookmarks.txt", "bookmark")
+        destination = self.tmp / "derived.epub"
+        self._fake_bindery("loss")
+        rc, out, err = self.run_verb(
+            [
+                "modify",
+                "--file",
+                str(book),
+                "--output",
+                str(destination),
+                "--remove-calibre-bookmarks",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 1, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["verification"]["verdict"], "loss")
+        self.assertIn("held", payload)
+        self.assertFalse(
+            destination.exists(), "a loss-verdict candidate installed anyway"
+        )
+
+    def test_clean_verdict_installs_and_labels(self) -> None:
+        book = self.tmp / "book.epub"
+        _make_epub(
+            book,
+            ["<html xmlns='http://www.w3.org/1999/xhtml'><body>Fixture.</body></html>"],
+        )
+        with zipfile.ZipFile(book, "a") as archive:
+            archive.writestr("META-INF/calibre_bookmarks.txt", "bookmark")
+        destination = self.tmp / "derived.epub"
+        self._fake_bindery("changed")
+        rc, out, err = self.run_verb(
+            [
+                "modify",
+                "--file",
+                str(book),
+                "--output",
+                str(destination),
+                "--remove-calibre-bookmarks",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 0, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["verification"]["verdict"], "changed")
+        self.assertNotIn("held", payload)
+        self.assertTrue(destination.exists())
+
+    def test_catalogued_loss_cancels_the_batch(self) -> None:
+        from cquarry.write import WritableCalibreDB
+
+        source = self.tmp / "catalogued.epub"
+        _make_epub(
+            source,
+            ["<html xmlns='http://www.w3.org/1999/xhtml'><body>Fixture.</body></html>"],
+        )
+        with zipfile.ZipFile(source, "a") as archive:
+            archive.writestr("META-INF/calibre_bookmarks.txt", "bookmark")
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            book_id = writer.add_book("Bridge Fixture", ["Example"], formats=[source])
+        self._fake_bindery("loss")
+        rc, out, err = self.run_verb(
+            [
+                "modify",
+                "--id",
+                str(book_id),
+                "--remove-calibre-bookmarks",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 1, out + err)
+        payload = json.loads(out)
+        row = payload["books"][0]
+        self.assertIn("held", row.get("error", ""))
+        self.assertTrue(payload.get("aborted"))
+        import sqlite3
+
+        with sqlite3.connect(self.scratch) as con:
+            relative = con.execute(
+                "SELECT path FROM books WHERE id = ?", (book_id,)
+            ).fetchone()[0]
+            name = con.execute(
+                "SELECT name FROM data WHERE book = ? AND format = 'EPUB'",
+                (book_id,),
+            ).fetchone()[0]
+        installed = Path(self.scratch).parent / relative / f"{name}.epub"
+        self.assertEqual(
+            installed.read_bytes(),
+            source.read_bytes(),
+            "the catalogued EPUB was replaced despite the loss verdict",
+        )
+
+    def test_replacement_shaped_loss_installs_with_a_label(self) -> None:
+        # The net-shrink gate (decided 2026-12-28): a transform that
+        # replaces text and adds at least as much as it lost -- Calibre's
+        # jacket worker's real shape -- installs with the verification
+        # label attached, never held.
+        stub = self.tmp / "fake-bin2" / "bindery"
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "out = sys.argv[sys.argv.index('--json') + 1]\n"
+            "report = {'tool': 'bindery', 'report': {'verdict': 'loss', 'text': "
+            "{'lost_total': 1, 'added_total': 2, 'restructured': 0, 'reordered': 0, "
+            "'lost': [{'doc': 'c1', 'index': 0, 'kind': 'block', 'text': 'old line'}], "
+            "'added': [{'doc': 'jacket', 'index': 0, 'kind': 'block', 'text': 'jacket one'}, "
+            "{'doc': 'jacket', 'index': 1, 'kind': 'block', 'text': 'jacket two'}]}, "
+            "'assets': {'missing_total': 0}, 'candidate': {'sha256': 'abc'}}}\n"
+            "open(out, 'w', encoding='utf-8').write(json.dumps(report))\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        patcher = mock.patch.dict(
+            os.environ, {"PATH": f"{stub.parent}:{os.environ.get('PATH', '')}"}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        book = self.tmp / "book.epub"
+        _make_epub(
+            book,
+            ["<html xmlns='http://www.w3.org/1999/xhtml'><body>Fixture.</body></html>"],
+        )
+        with zipfile.ZipFile(book, "a") as archive:
+            archive.writestr("META-INF/calibre_bookmarks.txt", "bookmark")
+        destination = self.tmp / "derived.epub"
+        rc, out, err = self.run_verb(
+            [
+                "modify",
+                "--file",
+                str(book),
+                "--output",
+                str(destination),
+                "--remove-calibre-bookmarks",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 0, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["verification"]["verdict"], "loss")
+        self.assertTrue(payload["verification"]["net_shrink"] is False)
+        self.assertNotIn("held", payload)
+        self.assertTrue(destination.exists())

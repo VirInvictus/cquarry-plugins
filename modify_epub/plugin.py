@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
+import tempfile
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 
@@ -382,6 +383,81 @@ def _same_path(first: Path, second: Path) -> bool:
         return False
 
 
+def _bindery_verification(original: Path, candidate: Path) -> tuple[dict, bool]:
+    """Content proof for a changed candidate through `bindery verify`
+    (issue #130; the CLI JSON bridge decided 2026-12-28: consume the
+    public verb, never its code). Every absence degrades to an explicit
+    unavailable label, never a fake pass. Returns (payload, loss): a loss
+    verdict holds the install."""
+    executable = shutil.which("bindery")
+    if executable is None:
+        return {"verification": "unavailable (bindery not on PATH)"}, False
+    handle, raw = tempfile.mkstemp(prefix="cquarry-verify-", suffix=".json")
+    os.close(handle)
+    out_path = Path(raw)
+    try:
+        try:
+            proc = subprocess.run(
+                [
+                    executable,
+                    "verify",
+                    str(original),
+                    str(candidate),
+                    "--max-rows",
+                    "400",
+                    "--json",
+                    str(out_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=600,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {
+                "verification": f"unavailable (bindery verify failed: {exc})"
+            }, False
+        if proc.returncode != 0 or not out_path.is_file():
+            lines = proc.stderr.strip().splitlines()
+            detail = lines[-1] if lines else f"exit {proc.returncode}"
+            return {"verification": f"unavailable ({detail})"}, False
+        try:
+            report = json.loads(out_path.read_text(encoding="utf-8"))["report"]
+        except OSError, ValueError, KeyError:
+            return {"verification": "unavailable (unreadable verify report)"}, False
+        text = report.get("text", {})
+        assets = report.get("assets", {})
+        verdict = report.get("verdict")
+        # The net-shrink gate (decided 2026-12-28): modify_epub legitimately
+        # inserts content (jackets, bookmarks), so a loss verdict holds the
+        # install only when the candidate genuinely shrank -- lost text with
+        # no counterpart addition -- or dropped a noncover image. A
+        # replacement that added as much as it removed installs with the
+        # verification label attached; the reviewed-exception vocabulary
+        # that would name such operations is a #130 remainder.
+        lost_chars = sum(len(row.get("text", "")) for row in text.get("lost") or [])
+        added_chars = sum(len(row.get("text", "")) for row in text.get("added") or [])
+        shrunk = lost_chars > added_chars
+        missing_images = assets.get("missing_total", 0) or 0
+        hold = (verdict == "loss") and (shrunk or missing_images > 0)
+        payload = {
+            "verification": {
+                "tool": "bindery verify",
+                "verdict": verdict,
+                "lost_units": text.get("lost_total"),
+                "added_units": text.get("added_total"),
+                "restructured": text.get("restructured"),
+                "reordered": text.get("reordered"),
+                "missing_images": missing_images,
+                "net_shrink": shrunk,
+                "candidate_sha256": report.get("candidate", {}).get("sha256"),
+            }
+        }
+        return payload, hold
+    finally:
+        out_path.unlink(missing_ok=True)
+
+
 @contextlib.contextmanager
 def _json_report(context, args):
     output = (
@@ -494,9 +570,25 @@ def _standalone(context, args, paths, executable, options, conversion):
                 "changed": changed,
             }
             error_code = 2
+            held = None
+            verification_label = None
             with _json_report(context, args) as encode:
-                report_text = encode(payload)
                 if not context.dry_run and changed:
+                    # #130: a changed candidate carries content proof from
+                    # the bindery verify bridge; a loss verdict holds the
+                    # install and the report says so.
+                    verification, loss = _bindery_verification(original, candidate)
+                    payload.update(verification)
+                    label = verification.get("verification")
+                    verification_label = (
+                        label if isinstance(label, str) else "unavailable"
+                    )
+                    if loss:
+                        error_code = 1
+                        held = "bindery verify reported content loss"
+                        payload["held"] = held
+                report_text = encode(payload)
+                if not context.dry_run and changed and held is None:
                     error_code = 1
                     _install_standalone(candidate, digest, original, destination)
                     error_code = 2
@@ -505,9 +597,14 @@ def _standalone(context, args, paths, executable, options, conversion):
         return error_code
     if args.format == "json":
         print(report_text)
+    elif held is not None:
+        print(f"{original}: HELD ({held}; verification: {verification_label})")
+    elif changed:
+        suffix = f" (verification: {verification_label})" if verification_label else ""
+        print(f"{original}: changed{suffix}")
     else:
-        print(f"{original}: {'changed' if changed else 'unchanged'}")
-    return 0
+        print(f"{original}: unchanged")
+    return 1 if held is not None else 0
 
 
 def _export_directory(directory):
@@ -863,6 +960,14 @@ def _modify_catalogued(context, args, selected, executable, options, conversion)
                 )
                 outcome["changed"] = changed
                 if changed:
+                    verification, loss = _bindery_verification(original, candidate)
+                    outcome["verification"] = verification.get("verification")
+                    if loss:
+                        # #130: a derived copy that lost reading content is
+                        # a failed book; the batch's abort gate cancels the
+                        # whole plan and nothing is applied.
+                        outcome["error"] = "held: bindery verify reported content loss"
+                        continue
                     actions.append(
                         context.plan.plan_replace_format(
                             book_id,
