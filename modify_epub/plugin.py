@@ -405,6 +405,32 @@ def _reviewed_loss_operation(args) -> str | None:
     return enabled[0] if len(enabled) == 1 else None
 
 
+def _stale_candidate(payload: dict, candidate: Path) -> str | None:
+    """The verified digest vs the bytes about to install (issue #130).
+
+    The verify bridge records the candidate's sha256 at verification
+    time; a candidate that changed afterwards (a shared scratch file
+    rewritten mid-plan) would install bytes nobody verified. A
+    verification that never ran (unavailable) carries no digest and
+    degrades to its label as always -- the binding applies only when
+    there is something to bind."""
+    verified = (
+        (payload.get("verification") or {}).get("candidate_sha256")
+        if isinstance(payload.get("verification"), dict)
+        else None
+    )
+    if not verified:
+        return None
+    with candidate.open("rb") as stream:
+        current = hashlib.file_digest(stream, "sha256").hexdigest()
+    if current != verified:
+        return (
+            "stale candidate: the bytes changed after bindery verified "
+            "them; nothing verified is about to install"
+        )
+    return None
+
+
 def _bindery_verification(
     original: Path,
     candidate: Path,
@@ -628,6 +654,10 @@ def _standalone(context, args, paths, executable, options, conversion):
                     if loss:
                         error_code = 1
                         held = "bindery verify reported content loss"
+                        payload["held"] = held
+                    elif stale := _stale_candidate(verification, candidate):
+                        error_code = 1
+                        held = stale
                         payload["held"] = held
                     elif "loss_review" in verification:
                         payload["loss_review"] = verification["loss_review"]
@@ -1025,6 +1055,9 @@ def _modify_catalogued(context, args, selected, executable, options, conversion)
                         # a failed book; the batch's abort gate cancels the
                         # whole plan and nothing is applied.
                         outcome["error"] = "held: bindery verify reported content loss"
+                        continue
+                    if stale := _stale_candidate(verification, candidate):
+                        outcome["error"] = f"held: {stale}"
                         continue
                     if "loss_review" in verification:
                         outcome["loss_review"] = verification["loss_review"]

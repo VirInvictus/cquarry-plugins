@@ -1,3 +1,16 @@
+## v0.34.0 (2026-12-29): The stale-candidate digest gate (#130)
+
+`modify_epub` binds the verified candidate digest to the bytes about
+to install: the bindery verify bridge records the candidate's sha256
+at verification time, and both the standalone and the batch install
+paths refuse when the candidate's bytes no longer match ("stale
+candidate: the bytes changed after bindery verified them"). The
+issue's stale-candidate fixture holds. A verification that never ran
+(unavailable bindery) carries no digest and degrades to its label as
+always -- the binding applies only when there is something to bind.
+
+Suite: 437 tests + 491 subtests.
+
 ## v0.33.0 (2026-12-28): Receipt-linked expected changes (#132, #304)
 
 `verify_formats reconcile --receipts LEDGER` (opt-in): a replica whose

@@ -960,14 +960,20 @@ class TestModifyVerificationBridge(PluginTestCase):
         super().setUp()
         self.plugin = load_plugin("modify_epub")
 
-    def _fake_bindery(self, verdict: str) -> None:
+    def _fake_bindery(self, verdict: str, digest: str | None = None) -> None:
         stub = self.tmp / "fake-bin" / "bindery"
         stub.parent.mkdir(parents=True, exist_ok=True)
+        # The real candidate digest by default (the #130 digest binding
+        # compares it at install time); an override simulates a stale
+        # verification.
         stub.write_text(
             "#!/usr/bin/env python3\n"
-            "import json, sys\n"
+            "import hashlib, json, sys\n"
             f"verdict = {verdict!r}\n"
+            f"override = {digest!r}\n"
             "out = sys.argv[sys.argv.index('--json') + 1]\n"
+            "candidate = sys.argv[3]\n"
+            "real = hashlib.sha256(open(candidate, 'rb').read()).hexdigest()\n"
             "report = {\n"
             '    "tool": "bindery",\n'
             '    "report": {\n'
@@ -976,7 +982,7 @@ class TestModifyVerificationBridge(PluginTestCase):
             '                 "lost": [{"doc": "c1", "index": 0, "kind": "block", "text": "gone text"}, {"doc": "c1", "index": 1, "kind": "block", "text": "more gone"}],\n'
             '                 "added": []},\n'
             '        "assets": {"missing_total": 0},\n'
-            '        "candidate": {"sha256": "abc"},\n'
+            '        "candidate": {"sha256": override or real},\n'
             "    },\n"
             "}\n"
             "open(out, 'w', encoding='utf-8').write(json.dumps(report))\n",
@@ -1099,6 +1105,38 @@ class TestModifyVerificationBridge(PluginTestCase):
         )
 
     @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
+    def test_stale_candidate_holds_the_install(self) -> None:
+        # The issue's stale-candidate fixture: a verification whose
+        # recorded digest no longer matches the bytes about to install
+        # holds (#130).
+        book = self.tmp / "book.epub"
+        _make_epub(
+            book,
+            ["<html xmlns='http://www.w3.org/1999/xhtml'><body>Fixture.</body></html>"],
+        )
+        with zipfile.ZipFile(book, "a") as archive:
+            archive.writestr("META-INF/calibre_bookmarks.txt", "bookmark")
+        destination = self.tmp / "derived.epub"
+        self._fake_bindery("changed", digest="0" * 64)
+        rc, out, err = self.run_verb(
+            [
+                "modify",
+                "--file",
+                str(book),
+                "--output",
+                str(destination),
+                "--remove-calibre-bookmarks",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 1, out + err)
+        payload = json.loads(out)
+        self.assertIn("stale candidate", payload["held"])
+        self.assertFalse(destination.exists(), "a stale candidate installed anyway")
+
+    @skipUnless(shutil.which("calibre-debug"), "Calibre CLI is unavailable")
     def test_clean_verdict_installs_and_labels(self) -> None:
         book = self.tmp / "book.epub"
         _make_epub(
@@ -1185,14 +1223,16 @@ class TestModifyVerificationBridge(PluginTestCase):
         stub.parent.mkdir(parents=True, exist_ok=True)
         stub.write_text(
             "#!/usr/bin/env python3\n"
-            "import json, sys\n"
+            "import hashlib, json, sys\n"
             "out = sys.argv[sys.argv.index('--json') + 1]\n"
+            "candidate = sys.argv[3]\n"
+            "real = hashlib.sha256(open(candidate, 'rb').read()).hexdigest()\n"
             "report = {'tool': 'bindery', 'report': {'verdict': 'loss', 'text': "
             "{'lost_total': 1, 'added_total': 2, 'restructured': 0, 'reordered': 0, "
             "'lost': [{'doc': 'c1', 'index': 0, 'kind': 'block', 'text': 'old line'}], "
             "'added': [{'doc': 'jacket', 'index': 0, 'kind': 'block', 'text': 'jacket one'}, "
             "{'doc': 'jacket', 'index': 1, 'kind': 'block', 'text': 'jacket two'}]}, "
-            "'assets': {'missing_total': 0}, 'candidate': {'sha256': 'abc'}}}\n"
+            "'assets': {'missing_total': 0}, 'candidate': {'sha256': real}}}\n"
             "open(out, 'w', encoding='utf-8').write(json.dumps(report))\n",
             encoding="utf-8",
         )
