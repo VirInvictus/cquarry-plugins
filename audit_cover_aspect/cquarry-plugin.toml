@@ -1,6 +1,6 @@
 schema = 1
 name = "audit_cover_aspect"
-version = "0.2.2"
+version = "0.2.3"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -9,7 +9,7 @@ description = "Flag covers with unusual width-to-height ratios."
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=3.101.0"
+calibrequarry = ">=5.13.0"
 
 [upstream]
 source = "https://github.com/VirInvictus/CalibreQuarry"
@@ -20,3 +20,45 @@ derivation = "original"
 
 [verify]
 probes = ["scan --ids 1"]
+
+[verbs.scan]
+summary = "Flag covers with unusual width/height ratios."
+effects = ["library_read", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.scan.output]
+type = "object"
+required = ["findings", "checked", "skipped"]
+
+[verbs.scan.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+
+[verbs.scan.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.scan.input.properties.low]
+type = "number"
+minimum = 0
+default = 0.55
+
+[verbs.scan.input.properties.high]
+type = "number"
+default = 0.8
+
+[verbs.scan.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.scan.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"

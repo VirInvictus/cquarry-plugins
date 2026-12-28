@@ -1,6 +1,6 @@
 schema = 1
 name = "audit_isbns"
-version = "0.4.1"
+version = "0.4.2"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -9,7 +9,7 @@ description = "Compare stored ISBNs with the ISBNs printed in the books."
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=3.101.0"
+calibrequarry = ">=5.13.0"
 
 [upstream]
 source = "https://github.com/VirInvictus/CalibreQuarry"
@@ -20,3 +20,61 @@ derivation = "original"
 
 [verify]
 probes = ["scan --id 1"]
+
+[verbs.scan]
+summary = "Check stored ISBNs against the ISBN each book prints itself."
+effects = ["library_read", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.scan.output]
+type = "array"
+
+[verbs.scan.input.properties.tag]
+type = "string"
+description = "Comma-separated tag prefixes, anchored-hierarchical"
+
+[verbs.scan.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.scan.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.scan.input.properties.sample]
+type = "integer"
+minimum = 1
+
+[verbs.scan.input.properties.seed]
+type = "integer"
+
+[verbs.scan.input.properties.limit]
+type = "integer"
+minimum = 1
+
+[verbs.scan.input.properties.max-printed]
+type = "integer"
+minimum = 1
+default = 6
+flag = "--max-printed"
+
+[verbs.scan.input.properties.evidence]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.format]
+type = "string"
+enum = ["text", "tsv", "json"]
+default = "text"
+
+[verbs.scan.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"

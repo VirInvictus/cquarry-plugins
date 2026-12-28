@@ -1,6 +1,6 @@
 schema = 1
 name = "count_pages"
-version = "0.2.7"
+version = "0.2.8"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write", "network"]
@@ -9,7 +9,7 @@ description = "Estimate or download page counts and report word and readability 
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=3.103.0"
+calibrequarry = ">=5.13.0"
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
@@ -20,3 +20,217 @@ derivation = "port"
 
 [verify]
 probes = ["totals --native-pages --format json"]
+
+[verbs.estimate]
+summary = "Estimate page counts (and optional readability metrics) and plan them into the column."
+effects = ["library_read", "library_write", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.estimate.output]
+type = "object"
+required = ["books", "planned_actions"]
+
+[verbs.estimate.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.estimate.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.estimate.input.properties.metrics]
+type = "string"
+default = "pages"
+description = "Comma-separated metrics: pages,words,ease,grade,fog"
+
+[verbs.estimate.input.properties.algorithm]
+type = "string"
+enum = ["paragraphs", "viewer", "ade", "chars"]
+default = "paragraphs"
+
+[verbs.estimate.input.properties.chars-per-page]
+type = "integer"
+minimum = 1
+default = 1500
+flag = "--chars-per-page"
+
+[verbs.estimate.input.properties.preferred-format]
+type = "string"
+description = "Preferred ebook format name"
+
+[verbs.estimate.input.properties.input-order]
+type = "string"
+description = "Comma-separated format fallback order"
+
+[verbs.estimate.input.properties.icu-words]
+type = "boolean"
+default = true
+flag = "--icu-words"
+
+[verbs.estimate.input.properties.readability-model]
+type = "string"
+description = "Readability model file; required for ease/grade/fog"
+
+[verbs.estimate.input.properties.overwrite]
+type = "boolean"
+default = true
+
+[verbs.estimate.input.properties.update-if-unchanged]
+type = "boolean"
+default = false
+
+[verbs.estimate.input.properties.column]
+type = "array"
+items = { type = "string" }
+description = "METRIC=LABEL pairs naming custom columns"
+
+[verbs.estimate.input.properties.native-pages]
+type = "boolean"
+default = false
+
+[verbs.estimate.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.estimate.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.estimate.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"
+
+[verbs.download]
+summary = "Fetch page counts from reader sites and plan them into the column."
+effects = ["library_read", "library_write", "network", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.download.output]
+type = "object"
+required = ["books", "planned_actions"]
+
+[verbs.download.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.download.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.download.input.properties.source]
+type = "array"
+items = { type = "string" }
+enum = ["goodreads", "lubimyczytac.pl", "skoob", "databazeknih.cz", "cbdb.cz", "babelio.com"]
+default = ["goodreads"]
+
+[verbs.download.input.properties.all-sources]
+type = "boolean"
+default = false
+flag = "--all-sources"
+
+[verbs.download.input.properties.metrics]
+type = "string"
+default = "pages"
+
+[verbs.download.input.properties.algorithm]
+type = "string"
+enum = ["paragraphs", "viewer", "ade", "chars"]
+default = "paragraphs"
+
+[verbs.download.input.properties.chars-per-page]
+type = "integer"
+minimum = 1
+default = 1500
+flag = "--chars-per-page"
+
+[verbs.download.input.properties.preferred-format]
+type = "string"
+
+[verbs.download.input.properties.input-order]
+type = "string"
+
+[verbs.download.input.properties.icu-words]
+type = "boolean"
+default = true
+flag = "--icu-words"
+
+[verbs.download.input.properties.readability-model]
+type = "string"
+
+[verbs.download.input.properties.overwrite]
+type = "boolean"
+default = true
+
+[verbs.download.input.properties.update-if-unchanged]
+type = "boolean"
+default = false
+
+[verbs.download.input.properties.column]
+type = "array"
+items = { type = "string" }
+
+[verbs.download.input.properties.native-pages]
+type = "boolean"
+default = false
+
+[verbs.download.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.download.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.download.input.properties.json]
+type = "string"
+
+[verbs.totals]
+summary = "Aggregate the recorded page metrics over the selection."
+effects = ["library_read", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.totals.output]
+type = "object"
+required = ["selected", "metrics"]
+
+[verbs.totals.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.totals.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.totals.input.properties.column]
+type = "array"
+items = { type = "string" }
+
+[verbs.totals.input.properties.native-pages]
+type = "boolean"
+default = false
+
+[verbs.totals.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.totals.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.totals.input.properties.json]
+type = "string"

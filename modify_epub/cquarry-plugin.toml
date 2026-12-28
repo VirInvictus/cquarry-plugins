@@ -1,6 +1,6 @@
 schema = 1
 name = "modify_epub"
-version = "0.4.0"
+version = "0.4.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -9,7 +9,7 @@ description = "Preview or apply upstream Modify EPUB transformations to catalogu
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=3.103.0"
+calibrequarry = ">=5.13.0"
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
@@ -20,3 +20,212 @@ derivation = "port"
 
 [verify]
 probes = ["modify --search id:0 --remove-calibre-bookmarks --format json"]
+
+[verbs.modify]
+summary = "Upstream EPUB transforms on scratch copies with a guarded apply (verify-gated)."
+effects = ["library_read", "library_write", "file_write"]
+scope = "required"
+version = 1
+
+[verbs.modify.output]
+type = "object"
+
+[verbs.modify.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.modify.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.modify.input.properties.file]
+type = "array"
+items = { type = "string" }
+description = "Standalone EPUBs outside the library (repeatable)"
+
+[verbs.modify.input.properties.output]
+type = "string"
+description = "Standalone single-file output path"
+
+[verbs.modify.input.properties.export-dir]
+type = "string"
+description = "Batch standalone export directory (requires --file)"
+
+[verbs.modify.input.properties.cover]
+type = "string"
+description = "Cover image for a standalone apply"
+
+[verbs.modify.input.properties.preset]
+type = "string"
+description = "JSON file of saved operation booleans"
+
+[verbs.modify.input.properties.save-preset]
+type = "string"
+description = "Write the selected options to this JSON file"
+
+[verbs.modify.input.properties.extra-css]
+type = "string"
+description = "Stylesheet for --append-extra-css (required together)"
+flag = "--extra-css"
+
+[verbs.modify.input.properties.margin-top]
+type = "number"
+
+[verbs.modify.input.properties.margin-right]
+type = "number"
+
+[verbs.modify.input.properties.margin-bottom]
+type = "number"
+
+[verbs.modify.input.properties.margin-left]
+type = "number"
+
+[verbs.modify.input.properties.output-profile]
+type = "string"
+
+[verbs.modify.input.properties.save-original]
+type = "boolean"
+default = true
+
+[verbs.modify.input.properties.remove-missing-files]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.add-unmanifested-files]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-unmanifested-files]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.flatten-toc]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-broken-ncx-links]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.zero-xpgt-margins]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-xpgt-files]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-page-map]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-gp-page-map]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-drm-meta-tags]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-legacy-jackets]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-all-jackets]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.add-replace-jacket]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.jacket-end-book]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-broken-covers]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-cover]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.insert-replace-cover]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-non-dc-elements]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.update-metadata]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.encode-html-utf8]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-embedded-fonts]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.rewrite-css-margins]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.append-extra-css]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-javascript]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.smarten-punctuation]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.strip-kobo]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-itunes-files]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-calibre-bookmarks]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-os-artifacts]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.remove-unused-images]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.strip-spans]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.unpretty]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.modify.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.modify.input.properties.json]
+type = "string"

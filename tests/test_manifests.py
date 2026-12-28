@@ -218,3 +218,43 @@ class TestManifestContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVerbDeclarations(unittest.TestCase):
+    """#174: every verb a plugin registers is declared in its manifest."""
+
+    def test_every_plugin_declares_nonempty_verbs(self) -> None:
+        for plugin_dir in PLUGIN_DIRS:
+            manifest = _load_manifest(plugin_dir)
+            with self.subTest(plugin=plugin_dir):
+                verbs = manifest.get("verbs")
+                self.assertIsInstance(verbs, dict, "declare [verbs] tables (#174)")
+                self.assertTrue(verbs, "an empty [verbs] table declares nothing")
+                for name, table in verbs.items():
+                    self.assertEqual(
+                        set(table) <= {"version", "summary", "effects", "scope", "input", "output"},
+                        True,
+                        f"{plugin_dir} verbs.{name} has unknown keys",
+                    )
+                    self.assertEqual(
+                        set(table["effects"]) <= {"library_read", "library_write", "network", "file_write", "config_write"},
+                        True,
+                        f"{plugin_dir} verbs.{name} has unknown effects",
+                    )
+                    self.assertIn(table["scope"], ("none", "optional", "required"))
+
+    def test_host_verify_passes_for_every_plugin(self) -> None:
+        import importlib.util
+        import tempfile
+
+        if importlib.util.find_spec("cquarry_cli") is None:
+            self.skipTest("the host stack is not importable")
+        from tests._harness import verify
+
+        for plugin_dir in PLUGIN_DIRS:
+            with tempfile.TemporaryDirectory() as td:
+                report, _manifest, _digest = verify(
+                    REPO / plugin_dir, scratch_root=Path(td) / "scratch"
+                )
+            with self.subTest(plugin=plugin_dir):
+                self.assertTrue(report.ok, "\n".join(report.lines))

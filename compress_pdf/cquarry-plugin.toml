@@ -1,6 +1,6 @@
 schema = 1
 name = "compress_pdf"
-version = "0.3.5"
+version = "0.3.6"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -9,7 +9,7 @@ description = "Inspect PDFs and export derived reading copies with Ghostscript."
 
 [requires]
 cquarry = ">=2.1.5"
-calibrequarry = ">=3.103.0"
+calibrequarry = ">=5.13.0"
 
 [upstream]
 source = "https://github.com/VirInvictus/CalibreQuarry"
@@ -20,3 +20,71 @@ derivation = "original"
 
 [verify]
 probes = ["inspect"]
+
+[verbs.inspect]
+summary = "Inspect PDFs for compression candidates, forms, javascript and attachments."
+effects = ["library_read", "file_write"]
+scope = "none"
+version = 1
+
+[verbs.inspect.output]
+type = "object"
+required = ["files"]
+
+[verbs.inspect.input.properties.path]
+type = "string"
+description = "Filesystem path to scan (defaults to the library directory)"
+
+[verbs.inspect.input.properties.min-size-mb]
+type = "integer"
+minimum = 0
+default = 50
+flag = "--min-size-mb"
+
+[verbs.inspect.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.inspect.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.inspect.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"
+
+[verbs.compress]
+summary = "Export a Ghostscript-compressed derived reading copy of one PDF."
+effects = ["library_read", "file_write"]
+scope = "none"
+version = 1
+
+[verbs.compress.output]
+type = "object"
+
+[verbs.compress.input.properties.path]
+type = "string"
+description = "The PDF file to compress"
+
+[verbs.compress.input.properties.preset]
+type = "string"
+enum = ["screen", "ebook", "printer", "prepress"]
+default = "ebook"
+
+[verbs.compress.input.properties.out-dir]
+type = "string"
+description = "Export the derived copy outside the library"
+
+[verbs.compress.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.compress.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.compress.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"

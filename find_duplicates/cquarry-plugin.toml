@@ -4,7 +4,7 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.10.7"
+version = "0.10.8"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -13,7 +13,7 @@ description = "Find duplicate books across the matcher ladder (identical/similar
 
 [requires]
 cquarry = ">=2.13.0"
-calibrequarry = ">=4.21.0" # PlanGate.plan_add_format_file (journalled merge installs)
+calibrequarry = ">=5.13.0" # PlanGate.plan_add_format_file (journalled merge installs)
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
@@ -24,3 +24,350 @@ derivation = "port"
 
 [verify]
 probes = ["search --type identifier", "exempt --list", "variations --item authors", "merge --keeper 1 --ids 2"]
+
+[verbs.search]
+summary = "The duplicate search: groups rendered as the report."
+effects = ["library_read", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.search.output]
+type = "object"
+required = ["books_for_group", "entangled_groups_for_book", "library_uuid", "library_path", "timestamp"]
+
+[verbs.search.input.properties.type]
+type = "string"
+enum = ["titleauthor", "binary", "identifier", "isbn"]
+default = "titleauthor"
+
+[verbs.search.input.properties.title-match]
+type = "string"
+enum = ["identical", "similar", "soundex", "fuzzy", "ignore"]
+default = "identical"
+flag = "--title-match"
+
+[verbs.search.input.properties.author-match]
+type = "string"
+enum = ["identical", "similar", "soundex", "fuzzy", "ignore"]
+default = "identical"
+flag = "--author-match"
+
+[verbs.search.input.properties.identifier-type]
+type = "string"
+default = "isbn"
+flag = "--identifier-type"
+
+[verbs.search.input.properties.soundex-title]
+type = "integer"
+minimum = 1
+default = 6
+flag = "--soundex-title"
+
+[verbs.search.input.properties.soundex-author]
+type = "integer"
+minimum = 1
+default = 8
+flag = "--soundex-author"
+
+[verbs.search.input.properties.include-languages]
+type = "boolean"
+default = false
+flag = "--include-languages"
+
+[verbs.search.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.search.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.search.input.properties.sort]
+type = "string"
+enum = ["title", "count"]
+default = "title"
+
+[verbs.search.input.properties.prefer]
+type = "string"
+description = "Comma-separated keeper preferences: format,completeness,cover,oldest,newest"
+
+[verbs.search.input.properties.against]
+type = "string"
+description = "A second library to search against (read-only)"
+
+[verbs.search.input.properties.output]
+type = "string"
+description = "Write the text report to this file"
+
+[verbs.search.input.properties.page]
+type = "boolean"
+default = false
+
+[verbs.search.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.search.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.search.input.properties.json]
+type = "string"
+
+[verbs.exempt]
+summary = "Record not-duplicate pairs (stored per library in plugin config)."
+effects = ["config_write", "file_write"]
+scope = "none"
+version = 1
+
+[verbs.exempt.output]
+type = "object"
+required = ["action"]
+
+[verbs.exempt.input.properties.books]
+type = "string"
+description = "Comma-separated book ids to exempt as a pair set"
+
+[verbs.exempt.input.properties.authors]
+type = "string"
+description = "Comma-separated author names to exempt"
+
+[verbs.exempt.input.properties.author]
+type = "array"
+items = { type = "string" }
+description = "One exact author name per flag"
+
+[verbs.exempt.input.properties.list]
+type = "boolean"
+default = false
+
+[verbs.exempt.input.properties.remove]
+type = "integer"
+minimum = 0
+
+[verbs.exempt.input.properties.kind]
+type = "string"
+enum = ["book", "author"]
+
+[verbs.exempt.input.properties.clear]
+type = "boolean"
+default = false
+
+[verbs.exempt.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.exempt.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.exempt.input.properties.json]
+type = "string"
+
+[verbs.merge]
+summary = "Calibre's merge behind the gates: formats move, chosen fields union, absorbed rows are removed."
+effects = ["library_read", "library_write", "file_write"]
+scope = "required"
+version = 1
+
+[verbs.merge.output]
+type = "object"
+required = ["action_count", "actions", "applied", "dry_run", "exit_code", "file_copies", "keeper", "plan_lines", "sources"]
+
+[verbs.merge.input]
+required = ["keeper", "ids"]
+
+[verbs.merge.input.properties.keeper]
+type = "integer"
+
+[verbs.merge.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.merge.input.properties.fields]
+type = "string"
+default = "authors,tags,languages,identifiers,rating,pubdate,publisher,comments"
+
+[verbs.merge.input.properties.trash]
+type = "boolean"
+default = false
+
+[verbs.merge.input.properties.dry-run]
+type = "boolean"
+default = false
+flag = "--dry-run"
+
+[verbs.merge.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.merge.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.merge.input.properties.json]
+type = "string"
+
+[verbs.remove-duplicate-formats]
+summary = "Keep the earliest copy of each byte-identical format in the selection; remove the rest."
+effects = ["library_read", "library_write", "file_write"]
+scope = "required"
+version = 1
+
+[verbs.remove-duplicate-formats.output]
+type = "object"
+required = ["applied", "dry_run", "exit_code", "removals"]
+
+[verbs.remove-duplicate-formats.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.remove-duplicate-formats.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.remove-duplicate-formats.input.properties.format]
+type = "string"
+description = "Restrict to one ebook format"
+
+[verbs.remove-duplicate-formats.input.properties.dry-run]
+type = "boolean"
+default = false
+flag = "--dry-run"
+
+[verbs.remove-duplicate-formats.input.properties.output-format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+flag = "--output-format"
+
+[verbs.remove-duplicate-formats.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.remove-duplicate-formats.input.properties.json]
+type = "string"
+
+[verbs.delete]
+summary = "Remove the named rows (the Delete key behind the gates)."
+effects = ["library_read", "library_write", "file_write"]
+scope = "required"
+version = 1
+
+[verbs.delete.output]
+type = "object"
+required = ["applied", "dry_run", "exit_code", "targets"]
+
+[verbs.delete.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.delete.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.delete.input.properties.trash]
+type = "boolean"
+default = false
+
+[verbs.delete.input.properties.dry-run]
+type = "boolean"
+default = false
+flag = "--dry-run"
+
+[verbs.delete.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.delete.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.delete.input.properties.json]
+type = "string"
+
+[verbs.variations]
+summary = "Clusters of one field's names the chosen matcher considers the same."
+effects = ["library_read", "file_write"]
+scope = "none"
+version = 1
+
+[verbs.variations.output]
+type = "object"
+required = ["item", "match", "clusters"]
+
+[verbs.variations.input.properties.item]
+type = "string"
+enum = ["authors", "series", "publishers", "tags"]
+default = "authors"
+
+[verbs.variations.input.properties.match]
+type = "string"
+enum = ["similar", "soundex", "fuzzy"]
+default = "similar"
+
+[verbs.variations.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.variations.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.variations.input.properties.json]
+type = "string"
+
+[verbs.rename]
+summary = "The entity rename behind the gate (the variations report's action)."
+effects = ["library_write", "file_write"]
+scope = "none"
+version = 1
+
+[verbs.rename.output]
+type = "object"
+required = ["action", "applied", "dry_run", "exit_code", "from", "kind", "to"]
+
+[verbs.rename.input.properties.kind]
+type = "string"
+default = "authors"
+description = "authors, series, publishers, tags, or a #label custom column"
+
+[verbs.rename.input.properties.from]
+type = "string"
+
+[verbs.rename.input.properties.to]
+type = "string"
+
+[verbs.rename.input.properties.dry-run]
+type = "boolean"
+default = false
+flag = "--dry-run"
+
+[verbs.rename.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.rename.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.rename.input.properties.json]
+type = "string"

@@ -1,6 +1,6 @@
 schema = 1
 name = "conversion_overrides"
-version = "0.3.2"
+version = "0.3.3"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -9,7 +9,7 @@ description = "List books that carry manual conversion recipes."
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=3.101.0"
+calibrequarry = ">=5.13.0"
 
 [upstream]
 source = "https://github.com/VirInvictus/CalibreQuarry"
@@ -20,3 +20,37 @@ derivation = "original"
 
 [verify]
 probes = ["scan"]
+
+[verbs.scan]
+summary = "List books carrying manual conversion overrides."
+effects = ["library_read", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.scan.output]
+type = "object"
+required = ["book_count", "overrides"]
+
+[verbs.scan.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.scan.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.scan.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.scan.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"

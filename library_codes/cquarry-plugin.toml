@@ -1,6 +1,6 @@
 schema = 1
 name = "library_codes"
-version = "0.4.1"
+version = "0.4.2"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write", "network"]
@@ -9,7 +9,7 @@ description = "Look up Library of Congress classifications and optionally store 
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=3.103.0"
+calibrequarry = ">=5.13.0"
 
 [upstream]
 source = "https://github.com/VirInvictus/CalibreQuarry"
@@ -20,3 +20,89 @@ derivation = "original"
 
 [verify]
 probes = ["scan --id 999999"]
+
+[verbs.scan]
+summary = "Derive LCC/DDC codes from the Library of Congress SRU catalogue."
+effects = ["library_read", "library_write", "network", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.scan.output]
+type = "object"
+required = ["books", "writes", "failed_ids", "misses_written", "dry_run", "aborted", "interrupted", "applied"]
+
+[verbs.scan.input.properties.all-codes]
+type = "boolean"
+default = false
+flag = "--write-ddc"
+
+[verbs.scan.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.scan.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.scan.input.properties.tag]
+type = "string"
+
+[verbs.scan.input.properties.sample]
+type = "integer"
+minimum = 1
+
+[verbs.scan.input.properties.seed]
+type = "integer"
+
+[verbs.scan.input.properties.limit]
+type = "integer"
+minimum = 1
+
+[verbs.scan.input.properties.record-id]
+type = "string"
+
+[verbs.scan.input.properties.refresh]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.sru-fallback]
+type = "boolean"
+default = false
+flag = "--sru-fallback"
+
+[verbs.scan.input.properties.delay]
+type = "number"
+minimum = 0
+default = 2.0
+
+[verbs.scan.input.properties.timeout]
+type = "integer"
+minimum = 1
+default = 25
+
+[verbs.scan.input.properties.cache]
+type = "string"
+
+[verbs.scan.input.properties.no-cache]
+type = "boolean"
+default = false
+flag = "--no-cache"
+
+[verbs.scan.input.properties.misses-file]
+type = "string"
+
+[verbs.scan.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.scan.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"

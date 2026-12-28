@@ -1,6 +1,6 @@
 schema = 1
 name = "spot_check"
-version = "0.3.3"
+version = "0.3.4"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -20,3 +20,61 @@ derivation = "original"
 
 [verify]
 probes = ["scan --worklist"]
+
+[verbs.scan]
+summary = "Randomized metadata and file-integrity spot check (sample, review, record, worklist)."
+effects = ["library_read", "file_write"]
+scope = "none"
+
+[verbs.scan.input.properties.n]
+type = "integer"
+minimum = 0
+default = 600
+
+[verbs.scan.input.properties.seed]
+type = "integer"
+
+[verbs.scan.input.properties.report]
+type = "string"
+default = "spot_check_report.tsv"
+
+[verbs.scan.input.properties.bundle]
+type = "string"
+default = "spot_check_bundle.txt"
+
+[verbs.scan.input.properties.review]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.batch]
+type = "integer"
+minimum = 1
+default = 100
+
+[verbs.scan.input.properties.review-prefix]
+type = "string"
+default = "spot_review"
+
+[verbs.scan.input.properties.ledger]
+type = "string"
+default = "spot_check_verdicts.tsv"
+
+[verbs.scan.input.properties.include-reviewed]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.record]
+type = "string"
+description = "Ingest a verdict file; requires --against"
+
+[verbs.scan.input.properties.against]
+type = "string"
+description = "The .ids file the verdicts answer"
+
+[verbs.scan.input.properties.worklist]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.quiet]
+type = "boolean"
+default = false

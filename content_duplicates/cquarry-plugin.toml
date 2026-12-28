@@ -1,6 +1,6 @@
 schema = 1
 name = "content_duplicates"
-version = "0.3.1"
+version = "0.3.2"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -9,7 +9,7 @@ description = "Find duplicate or overlapping book contents and compare explicit 
 
 [requires]
 cquarry = ">=1.32.0"
-calibrequarry = ">=3.101.0"
+calibrequarry = ">=5.13.0"
 
 [upstream]
 source = "https://github.com/VirInvictus/CalibreQuarry"
@@ -20,3 +20,73 @@ derivation = "original"
 
 [verify]
 probes = ["scan --ids 1"]
+
+[verbs.scan]
+summary = "Find books whose content duplicates another book's."
+effects = ["library_read", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.scan.output]
+type = "object"
+required = ["clusters", "scanned", "skipped"]
+
+[verbs.scan.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+
+[verbs.scan.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.scan.input.properties.threshold]
+type = "integer"
+minimum = 0
+maximum = 64
+default = 6
+
+[verbs.scan.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.scan.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"
+
+[verbs.compare]
+summary = "Explicit, bounded comparison of ebook representations."
+effects = ["library_read", "file_write"]
+scope = "none"
+version = 1
+
+[verbs.compare.output]
+type = "object"
+required = ["inputs", "comparisons"]
+
+[verbs.compare.input.properties.file]
+type = "array"
+description = "Loose EPUB/PDF/DjVu files to compare (repeatable)"
+
+[verbs.compare.input.properties.held]
+type = "array"
+description = "Catalogued formats as ID:FORMAT (repeatable)"
+
+[verbs.compare.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.compare.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.compare.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"

@@ -1,6 +1,6 @@
 schema = 1
 name = "manage_series"
-version = "0.2.6"
+version = "0.2.7"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -9,7 +9,7 @@ description = "Plan and apply standard and custom series renumbering."
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=4.21.0" # PlanGate.plan_set_series_index
+calibrequarry = ">=5.13.0" # PlanGate.plan_set_series_index
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
@@ -20,3 +20,65 @@ derivation = "port"
 
 [verify]
 probes = ["renumber --ids 1,2 --series ScratchSeries"]
+
+[verbs.renumber]
+summary = "Plan and apply upstream-style series renumbering without a GUI."
+effects = ["library_read", "library_write", "file_write"]
+scope = "required"
+version = 1
+
+[verbs.renumber.output]
+type = "object"
+required = ["series", "column", "books"]
+
+[verbs.renumber.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.renumber.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.renumber.input.properties.plan]
+type = "string"
+description = "A JSON plan file (rows with id/title/authors/pubdate/indent/lock)"
+
+[verbs.renumber.input.properties.series]
+type = "string"
+
+[verbs.renumber.input.properties.column]
+type = "string"
+description = "Custom series column label"
+
+[verbs.renumber.input.properties.start]
+type = "number"
+
+[verbs.renumber.input.properties.order]
+type = "string"
+enum = ["input", "title", "pubdate", "series", "index"]
+default = "input"
+
+[verbs.renumber.input.properties.lock-original]
+type = "boolean"
+default = false
+flag = "--lock-original"
+
+[verbs.renumber.input.properties.allow-conflicts]
+type = "boolean"
+default = false
+flag = "--allow-conflicts"
+
+[verbs.renumber.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.renumber.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.renumber.input.properties.json]
+type = "string"

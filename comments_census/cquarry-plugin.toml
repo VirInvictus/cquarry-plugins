@@ -1,6 +1,6 @@
 schema = 1
 name = "comments_census"
-version = "0.3.3"
+version = "0.3.4"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -9,7 +9,7 @@ description = "Find mechanical defects and duplicate book descriptions."
 
 [requires]
 cquarry = ">=1.32.0"
-calibrequarry = ">=3.101.0"
+calibrequarry = ">=5.13.0"
 
 [upstream]
 source = "https://github.com/VirInvictus/CalibreQuarry"
@@ -20,3 +20,37 @@ derivation = "original"
 
 [verify]
 probes = ["scan --quiet"]
+
+[verbs.scan]
+summary = "Mechanical defect census over Calibre description (comments) fields."
+effects = ["library_read", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.scan.output]
+type = "object"
+required = ["scanned", "books", "duplicate_groups", "books_with_findings"]
+
+[verbs.scan.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.scan.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.scan.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.scan.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"

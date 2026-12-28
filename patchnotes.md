@@ -1,5 +1,30 @@
 # Patchnotes
 
+## v0.29.0 (2026-12-28): Declare every plugin's verbs in its manifests (#174)
+
+All 15 plugins now carry `[verbs.NAME]` tables: 28 verbs declared with
+summary, effects, scope, and typed input (the menu form, the typed
+`plugin list --format json` rows, and the tighter per-verb capability
+caps all follow). Verbs with stable, tested JSON also declare `version`
+and an `output` schema, which moves every declaring plugin's
+`calibrequarry` floor to `>=5.13.0` (5.12 refuses those two keys);
+spot_check declares no version/output and keeps its floor.
+
+Honesty notes: `compress_pdf` declares `file_write` only (its
+catalogued in-place path is permanently held; the export goes outside
+the library), `find_duplicates`' exempt and `quality_check`'s exclude
+declare `config_write` (their ids are stored data, not host selection),
+and `modify_epub` declares an object output without `required` because
+one verb has catalogued, standalone, and batch modes with different
+shapes. Cache artifacts (the response cache, the sha cache, the search
+history, spot_check's TSVs) count as `file_write`.
+
+The lint suite grows two tests: every plugin declares non-empty verbs
+tables, and the host's own `verify()` pass (manifest parse, floors,
+register agreement, probes) must be green for all 15 plugins.
+
+Suite: 387 tests.
+
 ## v0.28.0 (2026-12-28): Verify changed EPUBs through the bindery bridge before they install
 
 The modify_epub half of the safety audit's priority-high pair (#130; the compress_pdf half shipped as v0.27.8), and the consumption end of the Spine A proof slice: bindery 1.40.0's `bindery verify` is the engine, and this plugin consumes it through the CLI JSON bridge decided 2026-12-28 (the public verb, never its code; never a mandatory dependency).

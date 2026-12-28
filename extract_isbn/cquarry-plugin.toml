@@ -4,7 +4,7 @@
 
 schema = 1
 name = "extract_isbn"
-version = "0.6.3"
+version = "0.6.4"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -13,7 +13,7 @@ description = "Extract printed ISBNs from a book's own text and adopt them into 
 
 [requires]
 cquarry = ">=1.32.0"        # isbn_check_digit_is_valid, snapshot-leash lock behavior
-calibrequarry = ">=3.101.0" # api_version 4: open_output, progress, page, WriteGate backup_dir rail
+calibrequarry = ">=5.13.0" # api_version 4: open_output, progress, page, WriteGate backup_dir rail
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
@@ -24,3 +24,60 @@ derivation = "port"
 
 [verify]
 probes = ["scan --ids 1"]
+
+[verbs.scan]
+summary = "Report the ISBN each book prints itself; --apply stores absent ones."
+effects = ["library_read", "library_write", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.scan.output]
+type = "object"
+required = ["applied", "changed_ids", "counts", "dry_run", "exit_code", "results", "scope"]
+
+[verbs.scan.input.properties.prefixes]
+type = "string"
+default = "977,978,979"
+description = "Comma-separated ISBN-13 prefix allowlist"
+
+[verbs.scan.input.properties.upgrade-isbn10]
+type = "boolean"
+default = false
+flag = "--upgrade-isbn10"
+
+[verbs.scan.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.scan.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.scan.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.page]
+type = "boolean"
+default = false
+
+[verbs.scan.input.properties.output]
+type = "string"
+description = "Write the text report to this file"
+
+[verbs.scan.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.scan.input.properties.json]
+type = "string"
+description = "Write the JSON report to this file"
+
+[verbs.scan.input.properties.dry-run]
+type = "boolean"
+default = false
+flag = "--dry-run"
