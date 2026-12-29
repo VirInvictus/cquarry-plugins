@@ -454,6 +454,32 @@ class BinaryCompareAlgorithm(IdentifierAlgorithm):
         )
 
 
+def _evaluators(args):
+    """The title and author key functions a search uses.
+
+    A name with nothing left to compare is keyed on itself, so unrelated
+    names never share an empty key (#157, #205).
+    """
+
+    def title_eval(title, lang=None):
+        if args.title_match == "ignore":
+            return ""
+        if args.title_match == "soundex":
+            key = soundex_title_match(title, length=args.soundex_title)
+        else:
+            key = TITLE_FNS[args.title_match](title)
+        return (lang or "") + (key or f"\x00{title}")
+
+    def author_eval(author):
+        if args.author_match == "soundex":
+            key, reverse = soundex_authors_match(author, args.soundex_author)
+        else:
+            key, reverse = AUTHOR_FNS[args.author_match](author)
+        return (key, reverse) if key else (f"\x00{author}", None)
+
+    return title_eval, None if args.author_match == "ignore" else author_eval
+
+
 def _make_algorithm(args, lib_cfg):
     """(algorithm, error): the error string is a usage refusal (exit 2)."""
     book_ex = lib_cfg["bookExemptions"]
@@ -477,32 +503,11 @@ def _make_algorithm(args, lib_cfg):
             "book; pick a real author matcher (upstream's own refusal)"
         )
 
-    def title_eval(title, lang=None):
-        if title_match == "soundex":
-            # A no-letter title has no soundex (#157): a per-title
-            # sentinel keeps unrelated titles out of one "0000" cluster.
-            return (
-                soundex_title_match(title, lang, args.soundex_title) or f"\x00{title}"
-            )
-        return TITLE_FNS[title_match](title, lang)
-
+    title_eval, author_eval = _evaluators(args)
     if author_match == "ignore":
         return TitleAuthorAlgorithm(
             title_eval, None, book_exemptions=book_ex, author_exemptions=author_ex
         ), None
-
-    if author_match == "soundex":
-
-        def author_eval(author):
-            ahash, rev = soundex_authors_match(author, args.soundex_author)
-            if not ahash:
-                # Same no-soundex sentinel as the title side (#157).
-                return f"\x00{author}", None
-            return ahash, rev
-
-    else:
-        author_eval = AUTHOR_FNS[author_match]
-
     if title_match == "ignore":
         return AuthorOnlyAlgorithm(
             author_eval, book_exemptions=book_ex, author_exemptions=author_ex
@@ -664,26 +669,7 @@ def _cross_library(context, args, db, *, targets=None):
                             f"{ttitle} [{tfmt}] (byte-identical, {size} bytes)"
                         )
         else:
-
-            def _title_eval(title, lang=None):
-                if args.title_match == "ignore":
-                    return ""
-                if args.title_match == "soundex":
-                    return soundex_title_match(title, lang, args.soundex_title)
-                return TITLE_FNS[args.title_match](title, lang)
-
-            if args.author_match == "ignore":
-                author_eval = None
-            elif args.author_match == "soundex":
-
-                def author_eval(author):
-                    ahash, rev = soundex_authors_match(author, args.soundex_author)
-                    if not ahash:
-                        # Same no-soundex sentinel as the title side (#157).
-                        return f"\x00{author}", None
-                    return ahash, rev
-            else:
-                author_eval = AUTHOR_FNS[args.author_match]
+            title_eval, author_eval = _evaluators(args)
 
             def _hash_map(books_by_id):
                 hashes: dict[str, set[int]] = defaultdict(set)
@@ -693,7 +679,7 @@ def _cross_library(context, args, db, *, targets=None):
                         if args.include_languages
                         else None
                     )
-                    title_hash = _title_eval(book.get("title", ""), lang)
+                    title_hash = title_eval(book.get("title", ""), lang)
                     if author_eval is None:
                         hashes[title_hash].add(bid)
                         continue

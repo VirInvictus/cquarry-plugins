@@ -13,9 +13,28 @@ DEFAULT_TAGS_SOUNDEX = 4
 MATCHERS = ("identical", "similar", "soundex", "fuzzy", "ignore")
 
 
-def _decode_ascii(text: str) -> str:
-    """The get_udc() substitution: an NFKD strip to plain ASCII."""
-    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+_LETTERS = str.maketrans(
+    {"ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ø": "o", "Ø": "O"}
+    | {"đ": "d", "Đ": "D", "ł": "l", "Ł": "L", "ð": "d", "Ð": "D", "þ": "th", "Þ": "Th"}
+)
+_LETTERS |= str.maketrans("‘’ʼ“”„«»‐‑‒–—−", '\'\'\'"""""------')
+
+
+def _plain(text: str) -> str:
+    """The get_udc() substitution: accents and typographic punctuation removed.
+
+    Letters of other alphabets stay. Dropping them left every such name empty,
+    and unrelated books shared that empty key (#205).
+    """
+    decomposed = unicodedata.normalize("NFKD", text.translate(_LETTERS))
+    kept = (
+        char
+        for char in decomposed
+        if char.isascii()
+        or char.isalnum()
+        or (unicodedata.category(char)[0] == "M" and not unicodedata.combining(char))
+    )
+    return unicodedata.normalize("NFC", "".join(kept))
 
 
 # ------------------------------------------------------- matcher ladder
@@ -90,7 +109,7 @@ def _get_title_tokens(title: str):
         title = trimmed
     for pat, repl in _TITLE_SUBSTITUTIONS:
         title = pat.sub(repl, title)
-    title = _decode_ascii(title)
+    title = _plain(title)
     for token in title.split():
         token = token.strip()
         if token and token.lower() not in ("a", "the"):
@@ -102,7 +121,7 @@ def identical_title_match(title, lang=None):
 
 
 def similar_title_match(title, lang=None):
-    result = _fuzzy_it(_decode_ascii(title))
+    result = _fuzzy_it(_plain(title))
     return (lang or "") + result
 
 
@@ -132,7 +151,7 @@ def _get_author_tokens(author: str, strip_initials: bool = False):
         author = unpipe_author(author)
     author = re.sub(r",([^\s])", ", \\1", author)
     au = re.sub(r"[-+.:;]", " ", author)
-    au = _decode_ascii(au)
+    au = _plain(au)
     parts = au.split()
     if "," in au:
         # ln, fn form: rotate the surname from the front to the end
@@ -213,7 +232,7 @@ def _variation_keys(name, item, match):
         forward, reverse = AUTHOR_FNS[match](name)
         return (forward, reverse) if reverse and reverse != forward else (forward,)
 
-    name = _decode_ascii(_ENTITY_SEPARATORS.sub(" ", name)).lower()
+    name = _plain(_ENTITY_SEPARATORS.sub(" ", name)).lower()
     drop = _ENTITY_DROP_WORDS[item]
     tokens = [
         token

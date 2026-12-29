@@ -1,5 +1,18 @@
 # Patchnotes
 
+## v0.41.1 (2026-12-28): Stop grouping unrelated non-Latin books
+
+`find_duplicates` 0.11.1 (#205):
+
+- `similar` and `fuzzy` matching no longer put every book with a non-Latin
+  title and author into one duplicate group. Titles in other alphabets are now
+  compared, so real duplicates among them are still found. **Check any group
+  of such books from an earlier report before merging or deleting it.**
+- A title or author with nothing left to compare, such as `???`, matches only
+  itself. This now also holds in `--against` comparisons and with
+  `--include-languages`.
+- Curly quotes, long dashes, and letters such as `ø` match their plain forms.
+
 ## v0.41.0 (2026-12-28): Match book lists against the library
 
 New plugin `import_list` 0.1.0, a port of kiwidude68's Import List 1.9.11

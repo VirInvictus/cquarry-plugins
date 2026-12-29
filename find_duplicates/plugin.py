@@ -6,7 +6,7 @@
 # and the exemption schema (bookExemptions / authorExemptions) are
 # upstream's, carried verbatim per the parity crosswalk
 # (docs/crosswalk.md). Recorded substitutions: calibre's get_udc() decode
-# becomes a local NFKD-strip approximation; the soundex implementation is
+# becomes a local accent strip that keeps other alphabets; the soundex implementation is
 # upstream's Jorgensen public-domain port; per-library exemption storage
 # moves from the library database's namespaced preferences to the plugin's
 # own config (keyed by the absolute library path), so the GUI plugin's and

@@ -200,6 +200,64 @@ class TestVerbs(PluginTestCase):
         self.assertIn("The Wandering Inn", out)
         self.assertNotIn("unrelated", out.split("summary:")[0].replace("scope:", ""))
 
+    def test_other_alphabets_group_only_real_duplicates(self):
+        books = [
+            ("Война и мир", ["Лев Толстой"], None),
+            ("Идиот", ["Фёдор Достоевский"], None),
+            ("ИДИОТ", ["Федор Достоевский"], None),
+            ("三体", ["刘慈欣"], None),
+            ("???", ["J. K."], None),
+            ("!!!", ["A. B."], None),
+        ]
+        self._seed(books)
+        other = build_scratch(self.tmp / "other")
+        clear_scratch(other)
+        _seed_library(other, [("Обломов", ["Иван Гончаров"], None), books[1], books[4]])
+        for title, author in (
+            ("similar", "similar"),
+            ("fuzzy", "fuzzy"),
+            ("similar", "ignore"),
+            ("fuzzy", "ignore"),
+            ("ignore", "similar"),
+            ("ignore", "fuzzy"),
+            ("soundex", "soundex"),
+            ("soundex", "ignore"),
+        ):
+            argv = ["search", "--title-match", title, "--author-match", author]
+            argv += ["--include-languages", "--format", "json"]
+            soundex = title == "soundex"
+            with self.subTest(title=title, author=author):
+                code, out = self._search(argv)
+                self.assertEqual(code, 0)
+                groups = json.loads(out)["books_for_group"]
+                self.assertEqual(
+                    [len(group) for group in groups.values()], [] if soundex else [2]
+                )
+                code, out = self._search([*argv, "--against", str(other)])
+                pairs = {
+                    (match["local_title"], match["target_title"])
+                    for match in json.loads(out)["matches"]
+                }
+                same = {("Идиот", "Идиот"), ("???", "???")}
+                self.assertEqual(
+                    pairs, same if soundex else same | {("ИДИОТ", "Идиот")}
+                )
+
+    def test_accents_and_typographic_punctuation_fold(self):
+        for match in (plugin.similar_title_match, plugin.fuzzy_title_match):
+            for left, right in (
+                ("Émile", "Emile"),
+                ("Ender\u2019s Game", "Ender's Game"),
+                ("Bjørn", "Bjorn"),
+                ("A\u2014B", "A-B"),
+            ):
+                with self.subTest(match=match.__name__, left=left):
+                    self.assertEqual(match(left), match(right))
+        # Vowel signs carry meaning in Indic scripts.
+        self.assertNotEqual(
+            plugin.similar_title_match("की"), plugin.similar_title_match("का")
+        )
+
     def test_author_reversal_matches_across_orders(self) -> None:
         self._seed(
             [
