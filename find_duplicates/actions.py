@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .algorithms import _book_entry, _books_by_id, _sha_of
-from .cli import _emit_json, _parse_args, _parse_ids
+from .cli import _emit_json, _parse_args, _parse_ids, _targets
 
 
 def _apply_actions(context, actions, *, json_mode: bool) -> int:
@@ -373,6 +373,12 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
     parser.add_argument(
         "--format", default=None, help="restrict to one ebook format (e.g. EPUB)"
     )
+    parser.add_argument(
+        "--trash",
+        action="store_true",
+        help="move removed format files to .caltrash with --apply; without it "
+        "only the catalogue entry is removed and the file stays in place",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--output-format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(context, parser, argv)
@@ -422,24 +428,45 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
     actions: list = []
     lines: list[str] = []
     removals: list[dict] = []
+    # Two catalogue rows can name one file. Trashing it for the removed row
+    # would take it from the row that stays, in or out of the selection.
+    owners = (
+        Counter(
+            Path(detail["path"])
+            for rows in context.db.get_formats_bulk().values()
+            for detail in rows.values()
+            if detail.get("path")
+        )
+        if args.trash
+        else Counter()
+    )
     for sha, group in by_sha.items():
         if len(group) < 2:
             continue
         group.sort()
         _keep_mtime, keep_book, _keep_fmt, _keep_path = group[0]
         for mtime, book_id, fmt, path in group[1:]:
-            actions.append(context.plan.plan_remove_format(book_id, fmt))
-            removals.append(
-                {
-                    "book_id": book_id,
-                    "format": fmt,
-                    "kept_book_id": keep_book,
-                    "sha256": sha,
-                }
+            removal = {
+                "book_id": book_id,
+                "format": fmt,
+                "kept_book_id": keep_book,
+                "sha256": sha,
+            }
+            action = "remove"
+            trash = None
+            if owners[path] > 1:
+                removal["shared_file"] = True
+                action = "remove the entry, keep the file (another entry uses it)"
+            elif args.trash:
+                trash = removal["delete_files"] = "trash"
+                action = "remove and move the file to trash"
+            actions.append(
+                context.plan.plan_remove_format(book_id, fmt, delete_files=trash)
             )
+            removals.append(removal)
             lines.append(
                 f"  {fmt} of #{book_id} ({path.name}, {datetime.fromtimestamp(mtime).date()})"
-                f" duplicates #{keep_book}'s ({sha[:12]}); remove"
+                f" duplicates #{keep_book}'s ({sha[:12]}); {action}"
             )
     effective_write = context.can_write and not args.dry_run
     if not actions:
@@ -598,8 +625,16 @@ def delete_books(context, argv: list[str]) -> int:
 
 
 def rename(context, argv: list[str]) -> int:
-    """The entity rename behind the gate (the variations report's action)."""
+    """The entity rename behind the gate (the variations report's action),
+    across the library or only on the selected books."""
+    from cquarry.search import ParseException
+
     parser = argparse.ArgumentParser(prog="find_duplicates rename")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--ids", "--id", action="append", help="rename only on these books"
+    )
+    scope.add_argument("--search", help="rename only on the books this matches")
 
     def _kind(value: str) -> str:
         builtins = ("authors", "series", "publishers", "tags")
@@ -627,7 +662,22 @@ def rename(context, argv: list[str]) -> int:
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
-    action = context.plan.plan_rename_entity(args.kind, args.from_name, args.to_name)
+    selected = None
+    if args.ids is not None or args.search is not None:
+        selector = "--search" if args.search is not None else "--ids"
+        try:
+            selected = sorted(_targets(context, args, context.db))
+        except (ValueError, ParseException) as exc:
+            print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
+            return 2
+        if not selected:
+            # Never fall through to a whole-library rename.
+            print(f"ERROR: {selector} selects no books", file=sys.stderr)
+            return 2
+    scoped = {} if selected is None else {"book_ids": selected}
+    action = context.plan.plan_rename_entity(
+        args.kind, args.from_name, args.to_name, restrict_to_book_ids=selected
+    )
     effective_write = context.can_write and not args.dry_run
     if not effective_write:
         if _emit_json(
@@ -641,6 +691,7 @@ def rename(context, argv: list[str]) -> int:
                 "from": args.from_name,
                 "kind": args.kind,
                 "to": args.to_name,
+                **scoped,
             },
         ):
             return 2
@@ -661,6 +712,7 @@ def rename(context, argv: list[str]) -> int:
             "from": args.from_name,
             "kind": args.kind,
             "to": args.to_name,
+            **scoped,
         },
     ):
         return 2

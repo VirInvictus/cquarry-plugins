@@ -4,7 +4,7 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.10.8"
+version = "0.11.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -242,6 +242,11 @@ selects = "search"
 type = "string"
 description = "Restrict to one ebook format"
 
+[verbs.remove-duplicate-formats.input.properties.trash]
+type = "boolean"
+default = false
+description = "Move removed format files to .caltrash with --apply"
+
 [verbs.remove-duplicate-formats.input.properties.dry-run]
 type = "boolean"
 default = false
@@ -336,13 +341,24 @@ type = "string"
 
 [verbs.rename]
 summary = "The entity rename behind the gate (the variations report's action)."
-effects = ["library_write", "file_write"]
-scope = "none"
+effects = ["library_read", "library_write", "file_write"]
+scope = "optional"
 version = 1
 
 [verbs.rename.output]
 type = "object"
 required = ["action", "applied", "dry_run", "exit_code", "from", "kind", "to"]
+
+[verbs.rename.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.rename.input.properties.search]
+type = "string"
+selects = "search"
 
 [verbs.rename.input.properties.kind]
 type = "string"

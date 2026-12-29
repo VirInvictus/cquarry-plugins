@@ -143,23 +143,23 @@ def _formats_of(context, book_id) -> dict:
 
 
 def _bulk_format_paths(db, books):
-    """Resolve candidate formats in one pass over the engine path index."""
-    indexed = defaultdict(dict)
-    for raw_path, book_id in db.format_path_index().items():
-        if book_id in books:
-            path = Path(raw_path)
-            indexed[book_id][path.suffix[1:].upper()] = path
-    # A path shared by two stale catalog rows has only one owner in the
-    # reverse index. Recover the other entry from its catalog row.
+    """Map each of ``books`` to its ``{FMT: path}`` in one bulk read."""
+    paths = defaultdict(dict)
+    for book_id, formats in db.get_formats_bulk(books).items():
+        paths[book_id] = {
+            fmt: Path(detail["path"])
+            for fmt, detail in formats.items()
+            if detail.get("path")
+        }
+    # The bulk read leaves out rows whose catalogued path is unusable.
     for book_id, book in books.items():
-        expected = set(book.get("formats") or ())
-        if expected - indexed[book_id].keys():
-            indexed[book_id] = {
-                fmt: Path(detail["path"])
-                for fmt, detail in db.get_formats(book_id).items()
-                if detail.get("path")
-            }
-    return indexed
+        if lost := set(book.get("formats") or ()) - paths[book_id].keys():
+            print(
+                f"WARNING: #{book_id} {', '.join(sorted(lost))}: invalid "
+                "catalogued format path, not compared",
+                file=sys.stderr,
+            )
+    return paths
 
 
 def _sha_of(path: Path) -> str:

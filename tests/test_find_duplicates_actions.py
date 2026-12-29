@@ -512,6 +512,122 @@ class TestActions(PluginTestCase):
         self.assertEqual(code, 0, (out, err))
         self.assertEqual(kept_file.read_bytes(), b"keep")
 
+    def _duplicate_formats(self):
+        """Three books holding identical EPUBs, oldest first."""
+        _seed_library(self.scratch, [(t, ["A"], None) for t in ("Old", "Mid", "New")])
+        with db_connect(self.scratch) as conn:
+            ids = [r[0] for r in conn.execute("SELECT id FROM books ORDER BY id")]
+        files = []
+        for age, book_id in enumerate(ids):
+            path = _install_format(self.scratch, book_id, "EPUB", b"same bytes")
+            os.utime(path, (1_000_000 + age, 1_000_000 + age))
+            files.append(path)
+        return ids, files
+
+    def _formats(self):
+        with db_connect(self.scratch) as conn:
+            return [r[0] for r in conn.execute("SELECT book FROM data ORDER BY book")]
+
+    def test_remove_duplicate_formats_trash_is_opt_in(self) -> None:
+        (old, mid, new), files = self._duplicate_formats()
+        trash = self.scratch.parent / ".caltrash"
+        argv = ["remove-duplicate-formats", "--output-format", "json"]
+        code, out, err = self.run_verb([*argv, "--ids", f"{old},{mid}"], apply=True)
+        self.assertEqual(code, 0, (out, err))
+        self.assertNotIn("delete_files", out)
+        self.assertTrue(files[1].is_file(), "a row-only removal touched the file")
+
+        argv += ["--ids", f"{old},{new}", "--trash"]
+        code, out, err = self.run_verb(argv)
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(json.loads(out)["removals"][0]["delete_files"], "trash")
+        self.assertTrue(files[2].is_file())
+        self.assertFalse(trash.exists())
+        code, out, err = self.run_verb(argv, apply=True)
+        self.assertEqual(code, 0, (out, err))
+        self.assertFalse(files[2].exists())
+        self.assertTrue(files[0].is_file())
+        self.assertEqual(self._formats(), [old])
+        trashed = [p.read_bytes() for p in trash.rglob("*") if p.is_file()]
+        self.assertIn(b"same bytes", trashed)
+
+    def test_trash_never_takes_a_file_another_row_uses(self) -> None:
+        (old, mid, new), files = self._duplicate_formats()
+        with db_connect(self.scratch) as conn:
+            # `new`'s row now names `mid`'s file, and only `mid` is selected.
+            conn.execute(
+                "UPDATE books SET path = (SELECT path FROM books WHERE id = ?)"
+                " WHERE id = ?",
+                (mid, new),
+            )
+            conn.execute(
+                "UPDATE data SET name = (SELECT name FROM data WHERE book = ?)"
+                " WHERE book = ?",
+                (mid, new),
+            )
+        argv = ["remove-duplicate-formats", "--ids", f"{old},{mid}", "--trash"]
+        code, out, err = self.run_verb(argv)
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("another entry uses it", out)
+        code, out, err = self.run_verb(argv, apply=True)
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(self._formats(), [old, new])
+        self.assertEqual(files[1].read_bytes(), b"same bytes")
+
+    def test_rename_is_limited_to_the_selected_books(self) -> None:
+        def tagged():
+            with db_connect(self.scratch) as conn:
+                return {
+                    (book, name)
+                    for book, name in conn.execute(
+                        "SELECT l.book, t.name FROM books_tags_link l"
+                        " JOIN tags t ON t.id = l.tag"
+                    )
+                }
+
+        def seed():
+            with db_connect(self.scratch) as conn:
+                conn.execute("DELETE FROM books_tags_link")
+                conn.execute("DELETE FROM tags")
+                tag = conn.execute(
+                    "INSERT INTO tags (name) VALUES ('Sci-Fi') RETURNING id"
+                ).fetchone()[0]
+                conn.executemany(
+                    "INSERT INTO books_tags_link (book, tag) VALUES (?, ?)",
+                    [(first, tag), (second, tag)],
+                )
+
+        _seed_library(self.scratch, [("First", ["A"], None), ("Second", ["A"], None)])
+        with db_connect(self.scratch) as conn:
+            first, second = (
+                r[0] for r in conn.execute("SELECT id FROM books ORDER BY id")
+            )
+        base = ["rename", "--kind", "tags", "--from", "Sci-Fi", "--to", "SF"]
+        for selector in (["--ids", str(first)], ["--search", "title:=First"]):
+            with self.subTest(selector=selector):
+                seed()
+                before = tagged()
+                argv = [*base, *selector, "--format", "json"]
+                code, out, err = self.run_verb(argv)
+                self.assertEqual(code, 0, (out, err))
+                self.assertEqual(json.loads(out)["book_ids"], [first])
+                self.assertIn("on selected books", json.loads(out)["action"])
+                self.assertEqual(tagged(), before)
+                code, out, err = self.run_verb(argv, apply=True)
+                self.assertEqual(code, 0, (out, err))
+                self.assertEqual(tagged(), {(first, "SF"), (second, "Sci-Fi")})
+        seed()
+        for selector in (["--ids", ","], ["--ids", "x"], ["--search", "title:=Nope"]):
+            with self.subTest(refused=selector):
+                code, out, err = self.run_verb([*base, *selector], apply=True)
+                self.assertEqual(code, 2, (out, err))
+                self.assertIn(selector[0], err)
+                self.assertEqual(tagged(), {(first, "Sci-Fi"), (second, "Sci-Fi")})
+        code, out, err = self.run_verb([*base, "--format", "json"], apply=True)
+        self.assertEqual(code, 0, (out, err))
+        self.assertNotIn("book_ids", json.loads(out))
+        self.assertEqual(tagged(), {(first, "SF"), (second, "SF")})
+
     def test_merge_trash_keeps_the_copied_format_and_recovers_the_source(self) -> None:
         _seed_library(
             self.scratch, [("Keeper", ["A"], None), ("Absorbed", ["A"], None)]

@@ -57,20 +57,24 @@ out-of-tree backup rail: `merge --keeper ID --ids ID,ID [--fields ...]
 [--trash] [--format text|json]` (calibre's merge: formats copied into the keeper, chosen
 fields fill/union, absorbed rows removed; a conflicting identifier is
 reviewer-visible and never overwritten), `remove-duplicate-formats (--ids ID,...
-| --search QUERY) [--format FMT] [--output-format text|json]` (keep the
+| --search QUERY) [--format FMT] [--trash] [--output-format text|json]` (keep the
 earliest-mtime copy of each byte-identical format), `delete (--ids ID,... |
 --search QUERY) [--trash] [--format text|json]` (upstream's Delete key), and
-`rename --kind --from --to [--format text|json]` (the entity rename behind the
-variations report; `--kind` also accepts `#label` for editable normalized
+`rename --kind --from --to [--ids ID,... | --search QUERY] [--format text|json]`
+(the entity rename behind the variations report, across the whole library
+unless a selector limits it to those books; `--kind` also accepts `#label` for editable normalized
 custom columns, which the engine refuses otherwise). A merge refuses to
 absorb a readable source format if the keeper's matching row points at an
-unreadable or missing file. Repair the keeper's format entry and retry. By default, merge and delete remove database rows only.
-Pass `--trash` with `--apply` to move removed book directories to Calibre's
-recoverable `.caltrash`. Merge copies any missing formats into the keeper
+unreadable or missing file. Repair the keeper's format entry and retry. By default, merge, delete, and
+`remove-duplicate-formats` remove database rows only and leave the files in place.
+Pass `--trash` with `--apply` to move removed book directories or format files
+to Calibre's recoverable `.caltrash`. A format file that another catalogue
+entry also names is left in place and marked `shared_file` in the report. Merge copies any missing formats into the keeper
 only after the host checks that Calibre is closed and takes a backup.
 Merge fills a missing publication date from a dated source. Deletion and
 duplicate-format removal consider each book ID once, and duplicate-format
-removal skips files it cannot hash.
+removal skips files it cannot hash. Binary search warns about an entry with
+an unusable catalogued path and compares the rest.
 
 ## Locking note (`cquarry >= 1.29.9`)
 

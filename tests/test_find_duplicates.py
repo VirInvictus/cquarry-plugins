@@ -818,6 +818,39 @@ class TestVerbs(PluginTestCase):
         self.assertFalse(json.loads(out)["removed"])
         self.assertEqual(list((self.tmp / "plugin-home").rglob("config.json")), [])
 
+    def test_binary_search_reads_formats_in_bulk_and_names_bad_rows(self) -> None:
+        self._seed([(t, ["A"], None) for t in ("One", "Two", "Broken")])
+        with db_connect(self.scratch) as conn:
+            rows = conn.execute("SELECT id, path FROM books ORDER BY id").fetchall()
+            conn.executemany(
+                "INSERT INTO data (book, format, uncompressed_size, name)"
+                " VALUES (?, 'EPUB', 4, 'E')",
+                [(row[0],) for row in rows],
+            )
+            broken = rows[2][0]
+            conn.execute("UPDATE books SET path = '../out' WHERE id = ?", (broken,))
+        for _id, path in rows[:2]:
+            (self.scratch.parent / path).mkdir(parents=True)
+            (self.scratch.parent / path / "E.epub").write_bytes(b"same")
+        ctx = self._context()
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(
+                ctx.db, "format_path_index", side_effect=AssertionError("full index")
+            ),
+            mock.patch.object(
+                ctx.db, "get_formats", side_effect=AssertionError("N+1 get_formats")
+            ),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = run_plugin_verb(
+                self._manifest(), ctx, ["search", "--type", "binary"]
+            )
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertIn("group 1 (2 book(s))", out.getvalue())
+        self.assertIn(f"#{broken} EPUB: invalid catalogued format path", err.getvalue())
+
     def test_search_prefetches_books_without_per_book_get_book(self) -> None:
         self._seed(
             [

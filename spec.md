@@ -89,7 +89,10 @@ Find Duplicates skips malformed binary hash-cache entries and skips authorless
 records when matching authors across libraries. Exemptions require at least
 two distinct members. Repeat `--author` for exact author names containing
 commas. Find Duplicates trash is opt-in, runs through PlanGate and WriteGate, and
-requires the host's usual apply and backup rails. Duplicate merges copy
+requires the host's usual apply and backup rails. Trashing a duplicate format
+leaves any file that another catalogue entry also names. An entity rename covers
+the library by default. `--ids` or `--search` limits it to those books, and an
+empty selection is refused. Duplicate merges copy
 formats and register them only after WriteGate has checked that Calibre is
 closed and taken the backup. A merge fills an unset publication date only
 from a dated source. Duplicate-format removal and deletion process each ID

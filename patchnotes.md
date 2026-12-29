@@ -1,5 +1,24 @@
 # Patchnotes
 
+## v0.36.0 (2026-12-28): Scoped renames, recoverable format removal and bulk format reads
+
+`find_duplicates` 0.11.0 (#171):
+
+- `rename` accepts `--ids` or `--search` and then changes only those books.
+  Without a selector it still renames across the library. A selector that
+  matches no books is refused.
+- `remove-duplicate-formats --trash` moves removed files to `.caltrash`.
+  Without it, the catalogue entry is removed and the file stays in the book
+  folder, as before. A file that another catalogue entry also names is never
+  moved.
+- Binary search reads only the selected books' formats instead of the whole
+  library's. One entry with an unusable path used to end the search with a
+  traceback. It is now a warning, and the other books are compared.
+
+`extract_isbn` 0.6.6 reads every selected book's formats in one query and no
+longer looks up unknown IDs one by one. Its engine floor is now cquarry 2.10.0,
+which its CalibreQuarry floor already required.
+
 ## v0.35.1 (2026-12-28): Bound EPUB member reads and stream the CRC check
 
 - `quality_check` 0.12.11 checks archive integrity by streaming each file.

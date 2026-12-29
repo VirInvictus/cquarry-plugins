@@ -732,13 +732,16 @@ class TestVerbEndToEnd(PluginTestCase):
                     "get_identifiers",
                     side_effect=AssertionError("N+1 get_identifiers"),
                 ),
+                mock.patch.object(
+                    ctx.db, "get_formats", side_effect=AssertionError("N+1 get_formats")
+                ),
             ):
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
                     code_p = run_plugin_verb(
                         self.manifest(),
                         ctx,
-                        ["scan", "--ids", "1,2", "--format", "json"],
+                        ["scan", "--ids", "1,2,9999", "--format", "json"],
                     )
             self.assertEqual(code_p, 0)
 

@@ -564,6 +564,7 @@ def scan(context, argv: list[str]) -> int:
     records: list[dict] = []
     lines: list[str] = [f"scan: {len(targets)} book(s) in scope"]
     sorted_targets = sorted(targets)
+    formats_bulk = db.get_formats_bulk(sorted_targets)
     with context.progress(
         len(sorted_targets),
         "extract_isbn: scanning",
@@ -572,12 +573,18 @@ def scan(context, argv: list[str]) -> int:
         for book_id in sorted_targets:
             try:
                 book = books_by_id.get(book_id)
-                if book is None:
-                    book = db.get_book(book_id, include_comments=False)
                 title = book["title"] if book else f"book {book_id}"
                 stored = (book.get("identifiers") or {}).get("isbn") if book else None
                 try:
-                    paths = context.format_paths(book_id)
+                    paths = {
+                        fmt: Path(detail["path"])
+                        for fmt, detail in formats_bulk.get(book_id, {}).items()
+                        if detail.get("path")
+                    }
+                    if book and set(book.get("formats") or ()) - paths.keys():
+                        # The bulk read leaves out rows it cannot resolve;
+                        # the per-book read says why.
+                        paths = context.format_paths(book_id)
                 except ValueError as exc:
                     # A malformed row skips the book with its recorded
                     # reason, never an aborted scan (#160).
