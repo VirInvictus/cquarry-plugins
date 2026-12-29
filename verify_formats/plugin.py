@@ -182,7 +182,9 @@ def _check_magic(path: Path, fmt: str) -> str | None:
     try:
         with path.open("rb") as f:
             head = f.read(68)
-            f.seek(-32, 2)
+            # A file smaller than the tail window still gets a real magic
+            # verdict, not a seek error (#212).
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 32))
             tail = f.read(32)
     except OSError as exc:
         return f"unreadable ({type(exc).__name__})"
@@ -293,7 +295,20 @@ def _scan_books(context, args, books, progress) -> int:
     scanned = 0
     for book in books:
         book_id = book["id"]
-        detail = context.db.get_formats(book_id)
+        try:
+            detail = context.db.get_formats(book_id)
+        except ValueError as exc:
+            # One damaged catalogue row never stops the sweep (#210).
+            defects.append(
+                {
+                    "book_id": book_id,
+                    "format": "",
+                    "path": "",
+                    "check": "CATALOGUE",
+                    "detail": f"catalogue row unreadable ({type(exc).__name__})",
+                }
+            )
+            continue
         for fmt, info in _scoped_formats(detail, args.formats).items():
             path = info.get("path")
             if not path:
@@ -361,14 +376,33 @@ def _manifest_path(context) -> Path:
 
 
 def _load_manifest(path: Path) -> dict:
+    """A missing manifest is the honest empty state; a damaged one is a
+    refused state, never silently treated as empty (#212)."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError, OSError:
+    except FileNotFoundError:
         return {}
-    if not isinstance(data, dict) or (
-        data.get("manifest_schema_version") != MANIFEST_SCHEMA_VERSION
-    ):
-        return {}
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"the baseline manifest at {path} is corrupt ({exc}); delete it "
+            "deliberately or repair it before any baseline is trusted again"
+        ) from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"the baseline manifest at {path} is not a JSON object")
+    version = data.get("manifest_schema_version")
+    if version != MANIFEST_SCHEMA_VERSION:
+        raise ValueError(
+            f"the baseline manifest at {path} declares schema version "
+            f"{version!r}, not {MANIFEST_SCHEMA_VERSION}"
+        )
+    entries = data.get("entries")
+    if not isinstance(entries, dict):
+        raise ValueError(f"the baseline manifest at {path} has no entries mapping")
+    for key, entry in entries.items():
+        if not isinstance(entry, dict):
+            raise ValueError(
+                f"the baseline manifest at {path} holds a non-mapping entry for {key!r}"
+            )
     return data
 
 
@@ -417,9 +451,25 @@ def _baseline_books(context, args, books, progress) -> int:
     }
     now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
 
+    failed_books: set[str] = set()
     for book in books:
         book_id = book["id"]
-        detail = context.db.get_formats(book_id)
+        try:
+            detail = context.db.get_formats(book_id)
+        except ValueError as exc:
+            # One damaged catalogue row never stops the sweep (#210), and
+            # an --update keeps the entries it cannot re-read.
+            failed_books.add(str(book_id))
+            counts["unreadable"] += 1
+            rows.append(
+                {
+                    "book_id": book_id,
+                    "format": "",
+                    "status": "UNREADABLE",
+                    "detail": f"catalogue row unreadable ({type(exc).__name__})",
+                }
+            )
+            continue
         for fmt, info in _scoped_formats(detail, args.formats).items():
             path = info.get("path")
             if not path:
@@ -524,17 +574,32 @@ def _baseline_books(context, args, books, progress) -> int:
                 )
 
     # A scoped pass says nothing about the rest of the baseline, so an update
-    # must carry those trusted digests over.
+    # must carry those trusted digests over. Entries of books whose catalogue
+    # row could not be read survive either way (#210).
     kept = {}
+    unreadable_kept = 0
     if args.ids is not None or args.search is not None or args.formats:
         book_ids = {str(book["id"]) for book in books}
         for key, entry in prior.items():
             book_id, _, fmt = key.partition(":")
-            if book_id not in book_ids or not _scoped_formats({fmt: 0}, args.formats):
+            if (
+                book_id not in book_ids
+                or book_id in failed_books
+                or not _scoped_formats({fmt: 0}, args.formats)
+            ):
                 kept[key] = entry
+                if book_id in failed_books:
+                    unreadable_kept += 1
+    else:
+        for key, entry in prior.items():
+            if key.partition(":")[0] in failed_books:
+                kept[key] = entry
+                unreadable_kept += 1
     removed = sorted(prior.keys() - entries.keys() - kept.keys())
     counts["removed_from_scope"] = len(removed)
-    counts["kept_out_of_scope"] = len(kept)
+    # Entries kept because the book was unreadable were never out of scope;
+    # the count names only the scope-survival carryover.
+    counts["kept_out_of_scope"] = len(kept) - unreadable_kept
 
     anomalies = counts["bitrot"] + counts["missing"] + counts["unreadable"]
     if args.update:
@@ -669,13 +734,39 @@ def _validate_report_path(context, path: Path) -> Path:
     library = context.library_dir.resolve()
     if resolved.is_relative_to(library):
         raise ValueError(f"report destination is inside the library: {path}")
+    # The spelled destination counts too: a symlink planted in the library
+    # that points outside still puts the report in the library (#212).
+    if (path.parent.resolve() / path.name).is_relative_to(library):
+        raise ValueError(
+            f"report destination would be created inside the library: {path}"
+        )
     return resolved
 
 
 def _check_report_path(context, target) -> None:
     """Refuse an unusable report destination before a long pass, not after."""
-    if target is not None and _validate_report_path(context, Path(target)).is_dir():
+    if target is None:
+        return
+    resolved = _validate_report_path(context, Path(target))
+    if resolved.is_dir():
         raise ValueError(f"report destination is a directory: {target}")
+    if resolved.exists() and not resolved.is_file():
+        # A device (or FIFO) is written through directly; only the file
+        # itself has to accept the report.
+        return
+    # Whatever the report needs created or staged must sit in a writable
+    # directory tree (#212).
+    ancestor = resolved.parent
+    while not ancestor.exists():
+        ancestor = ancestor.parent
+    if not ancestor.is_dir():
+        raise ValueError(
+            f"the report destination sits under a non-directory: {ancestor}"
+        )
+    if not os.access(ancestor, os.W_OK):
+        raise ValueError(
+            f"the report destination's directory is not writable: {ancestor}"
+        )
 
 
 def reconcile(context, argv: list[str]) -> int:
@@ -694,10 +785,13 @@ class _ReceiptLinks:
     TRANSITION from the trusted bytes rather than a coincidence."""
 
     def __init__(self, coverage) -> None:
-        by_event = {r["event_id"]: r for r in coverage.receipts}
+        # Only a completed receipt proves bytes were put in place; a failed
+        # or held one records an act, never an installation (#210).
+        receipts = [r for r in coverage.receipts if r.get("outcome") == "completed"]
+        by_event = {r["event_id"]: r for r in receipts}
         # (record_uuid, format upper) -> digest -> [receipt payloads]
         self._by_format: dict[tuple[str, str], dict[str, list[dict]]] = {}
-        for receipt in coverage.receipts:
+        for receipt in receipts:
             for obj in receipt.get("objects") or []:
                 digest = obj.get("digest")
                 object_id = obj.get("object_id") or ""
@@ -756,11 +850,12 @@ class _ReceiptLinks:
         return ""
 
 
-def _load_receipt_links(argv_args):
+def _load_receipt_links(context, args):
     """The --receipts ledger as a link graph, or None when the flag is
     absent. An explicit ledger that does not exist refuses: a caller
-    naming a store is a claim about where the records live."""
-    ledger = argv_args.receipts
+    naming a store is a claim about where the records live. Lines from
+    other libraries never link this one's changes (#210)."""
+    ledger = args.receipts
     if not ledger:
         return None, None
     from cquarry.preservation import PreservationStore
@@ -772,7 +867,9 @@ def _load_receipt_links(argv_args):
             "explicit configuration; create it with the cquarry write "
             "path or name the right store)"
         )
-    coverage = PreservationStore(str(path)).read()
+    coverage = PreservationStore(str(path)).read(
+        library_uuid=context.db.get_library_uuid()
+    )
     return _ReceiptLinks(coverage), coverage
 
 
@@ -877,13 +974,19 @@ def _reconcile(context, argv: list[str]) -> int:
     selections = parse_selections(args.restore or [], prior, replicas)
     request_path = None
     if args.restore_request:
-        request_path = _validate_report_path(context, Path(args.restore_request))
+        spelled = Path(args.restore_request).expanduser()
+        request_path = _validate_report_path(context, spelled)
         if any(request_path.is_relative_to(r.resolve()) for r in replicas.values()):
             raise ValueError("the restoration request may not be inside a replica")
-        if request_path.exists() or not request_path.parent.is_dir():
+        if (
+            os.path.lexists(spelled)
+            or os.path.lexists(request_path)
+            or not request_path.parent.is_dir()
+            or not os.access(request_path.parent, os.W_OK)
+        ):
             raise ValueError(
                 "--restore-request needs a new file in an existing directory: "
-                f"{request_path}"
+                f"{args.restore_request}"
             )
         if args.json and _validate_report_path(context, Path(args.json)) == (
             request_path
@@ -893,6 +996,9 @@ def _reconcile(context, argv: list[str]) -> int:
     books, reason = _scoped_books(context, args.ids, None)
     if books is None:
         raise ValueError(reason)
+    # The ledger is validated before the checkpoint opens, so a bad
+    # --receipts never destroys a resumable pass (#212).
+    receipt_links, receipt_coverage = _load_receipt_links(context, args)
     with _checkpoint(context, "reconcile", args) as progress:
         return _reconcile_books(
             context,
@@ -904,6 +1010,8 @@ def _reconcile(context, argv: list[str]) -> int:
             domains=domains,
             selections=selections,
             request_path=request_path,
+            receipt_links=receipt_links,
+            receipt_coverage=receipt_coverage,
         )
 
 
@@ -918,8 +1026,9 @@ def _reconcile_books(
     domains,
     selections,
     request_path,
+    receipt_links,
+    receipt_coverage,
 ) -> int:
-    receipt_links, receipt_coverage = _load_receipt_links(args)
     # Receipts key on the record UUID; the scoped rows carry ids.
     uuid_by_id = {b["id"]: (b.get("uuid") or "") for b in books}
 
@@ -943,21 +1052,42 @@ def _reconcile_books(
     scoped_keys = []
     for book in books:
         book_id = book["id"]
-        detail = context.db.get_formats(book_id)
+        try:
+            detail = context.db.get_formats(book_id)
+        except ValueError as exc:
+            # One damaged catalogue row never stops the sweep (#210).
+            counts["unknown"] += 1
+            rows.append(
+                {
+                    "replica": "(library)",
+                    "book_id": book_id,
+                    "format": "",
+                    "status": "UNKNOWN",
+                    "detail": f"catalogue row unreadable ({type(exc).__name__})",
+                }
+            )
+            continue
         for fmt, info in _scoped_formats(detail, args.formats).items():
             if not info.get("path"):
                 continue
+            live = Path(info["path"])
+            try:
+                # The catalogue path is unresolved; the library root may be
+                # reached through a symlink, so anchor both (#210).
+                relative = live.resolve().relative_to(library.resolve()).as_posix()
+            except ValueError:
+                relative = None
             scoped_keys.append(
-                (f"{book_id}:{fmt.upper()}", book_id, fmt, Path(info["path"]))
+                (f"{book_id}:{fmt.upper()}", book_id, fmt, live, relative)
             )
     tracked_relative = {
-        live.resolve().relative_to(library.resolve()).as_posix()
-        for key, _, _, live in scoped_keys
-        if key in prior
+        relative
+        for key, _, _, _, relative in scoped_keys
+        if key in prior and relative is not None
     }
 
     good_replicas: dict[str, list[str]] = {}
-    for key, book_id, fmt, live in scoped_keys:
+    for key, book_id, fmt, live, relative in scoped_keys:
         entry = prior.get(key)
         if entry is None:
             continue  # not in the baseline: out of this verb's scope
@@ -991,7 +1121,20 @@ def _reconcile_books(
                 )
         by_replica: dict[str, str] = {}
         for label, root in replicas.items():
-            replica_file = root / live.relative_to(library)
+            if relative is None:
+                counts["unknown"] += 1
+                rows.append(
+                    {
+                        "replica": label,
+                        "book_id": book_id,
+                        "format": fmt,
+                        "status": "UNKNOWN",
+                        "detail": "the catalogue path escapes the library, "
+                        "so no mirrored replica path can be derived",
+                    }
+                )
+                continue
+            replica_file = root / relative
             if not replica_file.is_file():
                 counts["missing_on_replica"] += 1
                 rows.append(
@@ -1045,7 +1188,6 @@ def _reconcile_books(
                     }
                 )
             else:
-                disagreement.setdefault(key, {}).setdefault(digest, []).append(label)
                 link = (
                     receipt_links.locate(
                         uuid_by_id.get(book_id, ""), fmt, trusted, digest
@@ -1073,6 +1215,11 @@ def _reconcile_books(
                         }
                     )
                 else:
+                    # Only unreceipted wrong bytes can form a matching
+                    # corrupt set (#210).
+                    disagreement.setdefault(key, {}).setdefault(digest, []).append(
+                        label
+                    )
                     counts["unexpected_change"] += 1
                     rows.append(
                         {
@@ -1093,7 +1240,11 @@ def _reconcile_books(
     # say anything about the rest of the replica.
     folders = None
     if args.ids is not None or args.formats:
-        folders = {live.relative_to(library).parent for _, _, _, live in scoped_keys}
+        folders = {
+            Path(relative).parent
+            for _, _, _, _, relative in scoped_keys
+            if relative is not None
+        }
     unverified = _unverified_replica_files(
         replicas, tracked_relative, folders, args.formats, progress
     )
@@ -1113,11 +1264,15 @@ def _reconcile_books(
     for key, digests in disagreement.items():
         if len(digests) == 1:
             labels = sorted(next(iter(digests.values())))
-            flags.append(
-                f"match-corrupt: every disagreeing replica of {key} holds the "
-                f"IDENTICAL wrong bytes ({', '.join(labels)}) -- a matching "
-                "corrupt set, and the baseline is the only witness"
-            )
+            # One disagreeing copy is one defect, not a matching corrupt
+            # set; it takes at least two replicas sharing the identical
+            # wrong bytes to mean the set is corrupt together (#210).
+            if len(labels) >= 2:
+                flags.append(
+                    f"match-corrupt: every disagreeing replica of {key} holds the "
+                    f"IDENTICAL wrong bytes ({', '.join(labels)}) -- a matching "
+                    "corrupt set, and the baseline is the only witness"
+                )
 
     domain_counts: dict[str, int] = {}
     for label in replicas:
@@ -1145,7 +1300,7 @@ def _reconcile_books(
             f"{key}: known-good copies on {', '.join(labels)} "
             f"(declared domains: {domains_txt}); recovery stays a human decision"
         )
-    for key, book_id, fmt, live in scoped_keys:
+    for key, _book_id, _fmt, _live, _relative in scoped_keys:
         if key in good_replicas:
             continue
         if key in prior:
@@ -1179,11 +1334,11 @@ def _reconcile_books(
                 "book_uuid": uuid_by_id.get(book_id, ""),
                 "format": fmt.upper(),
                 "live": live,
-                "relative_path": live.relative_to(library).as_posix(),
+                "relative_path": relative,
                 "trusted": prior[key].get("sha256"),
             }
-            for key, book_id, fmt, live in scoped_keys
-            if key in prior
+            for key, book_id, fmt, live, relative in scoped_keys
+            if key in prior and relative is not None
         }
 
         def is_receipted(found, digest) -> bool:

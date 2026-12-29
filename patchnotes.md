@@ -1,5 +1,33 @@
 # Patchnotes
 
+## v0.41.2 (2026-12-29): Keep Verify Formats sweeps running and its reconciliation alerts honest
+
+`verify_formats` 0.4.1 (#210, #212):
+
+- One book with a damaged catalogue row no longer aborts a whole `scan`,
+  `baseline`, or `reconcile` pass. The book is recorded (`CATALOGUE` defect,
+  `UNREADABLE`, or `UNKNOWN`) and the sweep continues. An update keeps the
+  recorded hashes of a book it cannot reread.
+- `reconcile` works when the library root is reached through a symlinked
+  path, and records `UNKNOWN` instead of crashing when a catalogue path
+  escapes the library.
+- A single disagreeing replica, and a receipt-linked `EXPECTED-CHANGE`, no
+  longer raise the `match-corrupt` flag. The flag now means what it says:
+  two or more replicas holding the identical unexpected bytes.
+- `--receipts` filters the ledger by the library's UUID, so another
+  library's lines are reported as foreign and never link a change, and only
+  receipts with a `completed` outcome can explain a change.
+- A corrupt baseline manifest, or one with an unexpected schema version, is
+  refused with exit code 2 instead of being silently treated as empty and
+  overwritten. Reconciling against one refuses with the same message.
+- An invalid `--receipts` path is rejected before the progress checkpoint
+  opens, so a resumable pass is no longer destroyed by a bad ledger path.
+- Tiny files (under 32 bytes) get a real magic verdict, not a seek error.
+- `--json` and `--restore-request` destinations are validated up front: a
+  symlink planted in the library, an unwritable or non-directory parent, and
+  a dangling `--restore-request` symlink are all refused before the pass
+  runs.
+
 ## v0.41.1 (2026-12-28): Stop grouping unrelated non-Latin books
 
 `find_duplicates` 0.11.1 (#205):

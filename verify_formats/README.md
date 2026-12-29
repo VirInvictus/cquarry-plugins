@@ -29,7 +29,8 @@ errors (EPUB and CBZ), an EPUB container or package that does not resolve, and
 wrong PDF, PalmDB, or DjVu signatures. `--deep` adds `pdfinfo` and
 `--epubcheck` adds EPUBCheck when they are on PATH. A missing validator is
 recorded as skipped, never as a defect. Other formats get existence and size
-checks only.
+checks only. A book whose catalogue row cannot be read is reported as a
+`CATALOGUE` defect, and the sweep continues with the rest of the library.
 
 ## baseline
 
@@ -37,7 +38,10 @@ Records one SHA-256 per file in the plugin cache, keyed by library identity.
 Without `--update` it compares and changes nothing. `--verify-hashes` rereads
 files whose size and time are unchanged, which is how silent corruption shows
 up. `--update` rehashes the selected files, reports the differences, and
-rewrites their entries. Entries outside the selection are kept.
+rewrites their entries. Entries outside the selection are kept, and so are the
+entries of a book whose catalogue row cannot be read. A corrupt manifest, or
+one with an unexpected schema version, is refused instead of silently
+treated as empty.
 
 A file that is damaged, missing, or unreadable keeps its old hash, because that
 is the only record of the good bytes. It is reported on every pass until you
@@ -54,18 +58,18 @@ with. The tool never infers that two copies are independent.
 | State | Meaning |
 |---|---|
 | `CONFIRMED-UNCHANGED` | The replica's bytes match the baseline. |
-| `EXPECTED-CHANGE` | The bytes differ, and a receipt in the `--receipts` ledger links them back to the baseline. |
+| `EXPECTED-CHANGE` | The bytes differ, and a completed receipt from this library in the `--receipts` ledger links them back to the baseline. |
 | `UNEXPECTED-CHANGE` | The bytes differ and no receipt explains it. |
 | `MISSING` | The replica, or the library itself, has no such file. |
-| `UNKNOWN` | The file cannot be read, or is the library's own file and not a copy. |
+| `UNKNOWN` | The file cannot be read, is the library's own file and not a copy, or has no mirrored path to compare. |
 | `UNVERIFIED-NEW` | The replica holds a file the baseline never saw. |
 | `BASELINE-DRIFT` | The library's own file no longer matches the baseline. |
 
-The report also flags replicas that share the same damage, replicas with no
-declared domain, files covered by a single domain, and receipt lines that are
-torn or belong to another library. It lists known-good candidates. It never
-restores, transfers, or deletes a file. With `--ids` or `--formats` it looks
-only beside the selected books.
+The report also flags two or more replicas that hold the identical unexpected
+damage, replicas with no declared domain, files covered by a single domain, and
+receipt lines that are torn or belong to another library. It lists known-good
+candidates. It never restores, transfers, or deletes a file. With `--ids` or
+`--formats` it looks only beside the selected books.
 
 ### Restoration requests
 

@@ -53,3 +53,4 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.39.0 | 2026-12-28 | Port Resize Cover 1.3.0 with saved originals. |
 | v0.40.0 | 2026-12-28 | Add Tag Mapper for declarative metadata rules. |
 | v0.41.0–v0.41.1 | 2026-12-28 | Port Import List 1.9.11 for local book lists, and fix Find Duplicates matching for non-Latin books. |
+| v0.41.2 | 2026-12-29 | Keep Verify Formats sweeps running through damaged catalogue rows, and make its reconciliation alerts and receipts honest. |

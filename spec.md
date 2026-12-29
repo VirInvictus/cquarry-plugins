@@ -350,13 +350,18 @@ never counts an unavailable external validator as a defect. `baseline` keeps a
 SHA-256 manifest in the plugin cache, keyed by library identity, and rewrites
 it only with `--update`, reporting the differences. A scoped update keeps the
 entries outside its selection. A file found damaged, missing, or unreadable
-keeps its trusted hash.
+keeps its trusted hash. A book whose catalogue row cannot be read is recorded
+and never stops a sweep, and an update keeps its recorded hashes. A corrupt
+manifest, or one with an unexpected schema version, is refused instead of
+being treated as empty.
 
 `reconcile` compares explicit replica copies with that baseline. Independence
 domains are declared by the operator and never inferred. A preservation
-receipt can explain a changed replica. The report plans known-good candidates
-and never restores, transfers, or deletes a file. A scoped pass reports only
-on the selected books.
+receipt can explain a changed replica: a completed receipt from this library
+whose bytes and predecessor chain link back to the trusted baseline. Identical
+unexpected bytes on two or more replicas flag a matching corrupt set. The
+report plans known-good candidates and never restores, transfers, or deletes
+a file. A scoped pass reports only on the selected books.
 
 Each verb records its progress in the plugin cache. `--resume` continues an
 interrupted pass and reuses a result only while the file keeps its size and
