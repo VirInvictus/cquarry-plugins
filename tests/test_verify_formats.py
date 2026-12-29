@@ -150,6 +150,7 @@ class ScanTests(PluginTestCase):
         payload = json.loads(report.read_text(encoding="utf-8"))
         self.assertEqual(payload["plugin"], "verify_formats")
         self.assertEqual(payload["verb"], "scan")
+        self.assertEqual(json.loads(out), payload)
         self.assertIn("defects", payload)
         self.assertIn("validators_skipped", payload)
 
@@ -321,6 +322,7 @@ class ReconcileTests(PluginTestCase):
             capabilities=("read",),
         )
         payload = json.loads(self.report.read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(out), payload)
         return code, payload
 
     def test_no_replica_refuses(self):

@@ -199,7 +199,7 @@ def _scan(context, argv: list[str]) -> int:
     ap.add_argument("--formats", default=None)
     ap.add_argument("--deep", action="store_true")
     ap.add_argument("--epubcheck", action="store_true")
-    ap.add_argument("--format", choices=("text", "json"), default=None)
+    ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
@@ -336,7 +336,7 @@ def _baseline(context, argv: list[str]) -> int:
     ap.add_argument("--ids", default=None)
     ap.add_argument("--search", default=None)
     ap.add_argument("--formats", default=None)
-    ap.add_argument("--format", choices=("text", "json"), default=None)
+    ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
@@ -496,42 +496,16 @@ def _baseline(context, argv: list[str]) -> int:
 
 
 def _emit(context, payload: dict, args, exit_code: int) -> int:
-    text_mode = (args.format or "text") == "text" and not args.json
+    report = json.dumps(payload, sort_keys=True, indent=1)
     if args.json:
         target = Path(args.json).expanduser()
         resolved = _validate_report_path(context, target)
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        resolved.write_text(
-            json.dumps(payload, sort_keys=True, indent=1), encoding="utf-8"
-        )
-    if text_mode and not args.quiet:
-        _print_text(payload)
+        resolved.write_text(report + "\n", encoding="utf-8")
+    if args.format == "json":
+        print(report)
     elif not args.quiet:
-        verb = payload["verb"]
-        if verb == "baseline":
-            counts = payload["counts"]
-            print(
-                f"baseline: {counts['bitrot']} bitrot, {counts['missing']} missing, "
-                f"{counts['changed']} changed, {counts['new']} new, "
-                f"{counts['unchanged']} unchanged "
-                f"({counts['not_rehashed']} not rehashed)"
-            )
-        elif verb == "reconcile":
-            counts = payload["counts"]
-            print(
-                f"reconcile: {counts['confirmed']} confirmed, "
-                f"{counts['unexpected_change']} unexpected, "
-                f"{counts['missing_on_replica']} missing, "
-                f"{counts['unknown']} unknown, "
-                f"{counts['unverified_new']} unverified new across "
-                f"{payload['replica_count']} replica(s)"
-            )
-        else:
-            print(
-                f"scan: {payload['defect_count']} defect(s) across "
-                f"{payload['defect_books']} book(s) "
-                f"({payload['files_scanned']} file(s) scanned)"
-            )
+        _print_text(payload)
     return exit_code
 
 
@@ -737,7 +711,7 @@ def _reconcile(context, argv: list[str]) -> int:
     )
     ap.add_argument("--ids", default=None)
     ap.add_argument("--formats", default=None)
-    ap.add_argument("--format", choices=("text", "json"), default=None)
+    ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)

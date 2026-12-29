@@ -39,6 +39,14 @@ The candidate must preserve its declaration and bytes. A book error cancels the 
 Margin values must be finite. The install probe checks the CLI in a scratch
 library and uses an empty selection, so it does not need Calibre.
 
+When `bindery` is on PATH, a changed candidate is compared with its original
+before anything installs. A candidate that loses more text than it gains, or
+drops an image other than the cover, is held. If the only removal enabled is
+`--remove-legacy-jackets`, `--remove-all-jackets`, `--smarten-punctuation`,
+`--remove-page-map`, or `--remove-calibre-bookmarks`, use
+`--allow-reviewed-loss` to accept that loss and record the reason in the
+report. With two or more of them enabled the hold stands.
+
 `--add-replace-jacket` keeps an existing jacket at its spine position. A new
 jacket goes at the start, or immediately after a cover declared as the
 first spine item. Use `--jacket-end-book` to append a new jacket instead.

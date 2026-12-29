@@ -4,7 +4,7 @@
 
 schema = 1
 name = "verify_formats"
-version = "0.1.0"
+version = "0.3.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -28,15 +28,22 @@ probes = ["scan --format json", "baseline --format json"]
 [verbs.scan]
 summary = "Structural verification of every scoped catalogued format: missing, empty, size mismatch, archive CRC, container/OPF, magic bytes, optional deep validators."
 effects = ["library_read"]
-scope = "none"
+scope = "optional"
 version = 1
 
 [verbs.scan.output]
 type = "object"
 
 [verbs.scan.input.properties.ids]
-type = "string"
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
 description = "Comma-separated book ids to scope the scan"
+
+[verbs.scan.input.properties.search]
+type = "string"
+selects = "search"
 
 [verbs.scan.input.properties.formats]
 type = "string"
@@ -52,6 +59,11 @@ type = "boolean"
 default = false
 description = "Also run epubcheck on EPUBs when present on PATH"
 
+[verbs.scan.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
 [verbs.scan.input.properties.json]
 type = "string"
 description = "Write the machine report to this file (outside the library)"
@@ -63,7 +75,7 @@ default = false
 [verbs.baseline]
 summary = "Record or compare a per-library SHA-256 bitrot baseline in the plugin cache, keyed by library identity; a forced refresh rehashes, --update rewrites with a stated diff."
 effects = ["library_read", "file_write"]
-scope = "none"
+scope = "optional"
 version = 1
 
 [verbs.baseline.output]
@@ -80,12 +92,24 @@ default = false
 description = "Rehash files whose size and mtime still match the baseline (the bitrot sweep)"
 
 [verbs.baseline.input.properties.ids]
-type = "string"
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
 description = "Comma-separated book ids to scope the pass"
+
+[verbs.baseline.input.properties.search]
+type = "string"
+selects = "search"
 
 [verbs.baseline.input.properties.formats]
 type = "string"
 description = "Comma-separated format filter; default every catalogued format"
+
+[verbs.baseline.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
 
 [verbs.baseline.input.properties.json]
 type = "string"
@@ -98,7 +122,7 @@ default = false
 [verbs.reconcile]
 summary = "Reconcile explicit independent replica copies byte by byte against the trusted baseline; a read-only plan of known-good candidates, never a recovery action."
 effects = ["library_read"]
-scope = "none"
+scope = "optional"
 version = 1
 
 [verbs.reconcile.output]
@@ -112,13 +136,25 @@ description = "An independent copy mirroring the library layout (LABEL=DIR); rep
 type = "string"
 description = "The user-declared failure domain of a replica (LABEL=DOMAIN); repeatable; independence is never inferred"
 
-[verbs.reconcile.input.properties.ids]
+[verbs.reconcile.input.properties.receipts]
 type = "string"
+description = "A preservation ledger (JSONL); a replica change it records with measured provenance is EXPECTED-CHANGE"
+
+[verbs.reconcile.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
 description = "Comma-separated book ids to scope the pass"
 
 [verbs.reconcile.input.properties.formats]
 type = "string"
 description = "Comma-separated format filter; default every baselined format"
+
+[verbs.reconcile.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
 
 [verbs.reconcile.input.properties.json]
 type = "string"

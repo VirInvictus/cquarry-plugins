@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.32.0. The plugin system is Phase 21 of the
+Updated as of v0.34.1. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 

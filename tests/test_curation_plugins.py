@@ -5,6 +5,7 @@ import datetime
 import io
 import json
 import shlex
+import unittest
 import zipfile
 from struct import pack
 from base64 import b64decode
@@ -410,6 +411,106 @@ class TestCurationPlugins(PluginTestCase):
             report["comparisons"][0]["segments"][0]["exact_normalized_text"]
         )
 
+    def run_compare(self, *args):
+        return self.run_verb(
+            ["compare", *map(str, args)],
+            plugin_name="content_duplicates",
+            capabilities=("read",),
+        )
+
+    def test_content_compare_text_output_and_quiet(self):
+        left, right = self.tmp / "left.txt", self.tmp / "right.txt"
+        for path in (left, right):
+            path.write_text(" ".join(f"word{i}" for i in range(60)))
+        rc, out, err = self.run_compare("--file", left, "--file", right)
+        self.assertEqual(rc, 0, err)
+        sources, summary = out.splitlines()[:2], out.splitlines()[2:]
+        self.assertEqual(sources[0], f"1: {left} (TXT, complete)")
+        self.assertEqual(sources[1], f"2: {right} (TXT, complete)")
+        self.assertEqual(
+            summary,
+            [
+                "1 vs 2: complete, byte-identical: True, left in right: 1.0, "
+                "right in left: 1.0, 0 reordered"
+            ],
+        )
+        rc, quiet, err = self.run_compare("--file", left, "--file", right, "--quiet")
+        self.assertEqual((rc, quiet.splitlines()), (0, summary), err)
+
+    def test_content_compare_refuses_unusable_selections(self):
+        body = " ".join(f"word{i}" for i in range(60))
+        held = self.put_format(1, "txt", lambda path: path.write_text(body))
+        files = []
+        for number in range(9):
+            path = self.tmp / f"input{number}.txt"
+            path.write_text(f"{body} {number}")
+            files += ["--file", path]
+        loose = files[:2]
+        for args, reason in (
+            (files, "select two through 8"),
+            ((*loose, "--file", held), "use --held ID:FORMAT"),
+            ((*loose, "--held", "1-TXT"), "--held requires"),
+            ((*loose, "--held", "0:TXT"), "--held requires"),
+            ((*loose, "--held", "1:DOCX"), "--held requires"),
+            ((*loose, "--held", "1:EPUB"), "no catalogued EPUB path"),
+        ):
+            with self.subTest(reason=reason, args=args[2:]):
+                rc, out, err = self.run_compare(*args)
+                self.assertEqual((rc, out), (2, ""), err)
+                self.assertIn(reason, err)
+
+        # The engine refuses a linked format itself on newer versions; the
+        # plugin's own containment check covers the rest.
+        outside = self.tmp / "outside.pdf"
+        outside.write_bytes(b"%PDF-1.4")
+        self.put_format(2, "pdf", lambda path: path.symlink_to(outside))
+        rc, out, err = self.run_compare(*loose, "--held", "2:PDF")
+        self.assertEqual((rc, out), (2, ""), err)
+        self.assertRegex(err, "Linked path is not allowed|outside the library")
+
+    def test_content_compare_drops_an_input_that_changes_while_it_is_read(self):
+        import sys
+
+        plugin = load_plugin("content_duplicates")
+        with self.make_context(plugin_name="content_duplicates") as context:
+            plugin.register(context)
+        compare = sys.modules[f"{plugin.__name__}.compare"]
+        source = self.tmp / "moving.txt"
+        source.write_text(" ".join(f"word{i}" for i in range(60)))
+        read = compare._read_text
+
+        def read_then_change(path):
+            result = read(path)
+            path.write_text("replaced")
+            return result
+
+        with mock.patch.object(compare, "_read_text", side_effect=read_then_change):
+            report, data = compare._source(source, "TXT", {"kind": "loose"})
+        self.assertIsNone(report["sha256"])
+        self.assertEqual((report["coverage"], report["segments"]), ("unknown", []))
+        self.assertIn("changed during comparison", report["reason"])
+        self.assertEqual(data, [])
+
+    def test_content_compare_reports_ambiguous_segment_matches(self):
+        from tests.test_extract_isbn import _make_epub
+
+        chapter = f"<p>{' '.join(f'word{i}' for i in range(60))}</p>"
+        single, repeated = self.tmp / "single.epub", self.tmp / "repeated.epub"
+        _make_epub(single, [chapter])
+        _make_epub(repeated, [chapter, chapter])
+        rc, out, err = self.run_compare(
+            "--file", single, "--file", repeated, "--format", "json"
+        )
+        self.assertEqual(rc, 0, err)
+        (pair,) = json.loads(out)["comparisons"]
+        self.assertEqual((pair["ambiguous_left"], pair["ambiguous_right"]), ([1], []))
+        rc, out, err = self.run_compare(
+            "--file", repeated, "--file", single, "--format", "json"
+        )
+        self.assertEqual(rc, 0, err)
+        (pair,) = json.loads(out)["comparisons"]
+        self.assertEqual((pair["ambiguous_left"], pair["ambiguous_right"]), ([], [1]))
+
     def test_content_duplicates_fingerprints_claimed_formats(self):
         text = " ".join(f"word{number}" for number in range(600))
         for book in (1, 2):
@@ -570,6 +671,61 @@ class TestCurationPlugins(PluginTestCase):
         self.assertEqual((total, complete), (2, True))
         self.assertEqual(pages[1], ({"page": 2}, "ISBN 9780140445688"))
 
+    def test_isbn_evidence_text_survives_quiet(self):
+        self.put_format(
+            1,
+            "epub",
+            lambda path: write_epub_fixture(
+                path, "Copyright 2026. Paperback ISBN 9780140445688"
+            ),
+        )
+        expected = (
+            "  #1 evidence: complete, 1 unit(s)\n"
+            "    9780140445688 [print] Text/front matter\n"
+            "    copyright 2026 ["
+        )
+        for flags in ((), ("--quiet",)):
+            with self.subTest(flags=flags):
+                rc, out, err = self.run_scan(
+                    "audit_isbns", "--id", "1", "--evidence", *flags
+                )
+                self.assertEqual(rc, 0, out + err)
+                self.assertIn(expected, out)
+                self.assertEqual("Summary" in out, not flags)
+
+    def test_isbn_evidence_reports_its_item_limit(self):
+        plugin = load_plugin("audit_isbns")
+        source = self.tmp / "many.epub"
+        write_epub_fixture(source, "ISBN 9780140445688\n" * 3)
+        report = plugin._collect_evidence(source, "epub", "9780140445688")
+        self.assertEqual(
+            (len(report["candidates"]), report["report_limited"], report["coverage"]),
+            (3, False, "complete"),
+        )
+        with mock.patch.object(plugin, "_MAX_EVIDENCE_ITEMS", 2):
+            report = plugin._collect_evidence(source, "epub", "9780140445688")
+        self.assertEqual(
+            (len(report["candidates"]), report["report_limited"], report["coverage"]),
+            (2, True, "partial"),
+        )
+
+    def test_isbn_evidence_is_dropped_when_the_format_changes_mid_read(self):
+        plugin = load_plugin("audit_isbns")
+        source = self.tmp / "moving.epub"
+        write_epub_fixture(source, "Copyright 2026. ISBN 9780140445688")
+        read = plugin._located_units
+
+        def read_then_change(path, fmt):
+            result = read(path, fmt)
+            with path.open("ab") as stream:
+                stream.write(b"changed")
+            return result
+
+        with mock.patch.object(plugin, "_located_units", side_effect=read_then_change):
+            report = plugin._evidence_report(source, "epub", "9780140445688")
+        self.assertIsNone(report["sha256"])
+        self.assertEqual((report["coverage"], report["candidates"]), ("unknown", []))
+
     def test_audit_isbn_reads_an_epub_body(self):
         def build(path):
             with zipfile.ZipFile(path, "w") as book:
@@ -588,7 +744,7 @@ class TestCurationPlugins(PluginTestCase):
         for auxiliary in (False, True):
             with self.subTest(auxiliary=auxiliary):
 
-                def build(path):
+                def build(path, auxiliary=auxiliary):
                     with zipfile.ZipFile(path, "w") as book:
                         if auxiliary:
                             book.writestr("auxiliary.opf", "<package/>")
@@ -1384,3 +1540,7 @@ class TestIssue168Regressions(PluginTestCase):
                 bad,
             )
             self.assertEqual(rc, 2, out + err)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import shutil
+import unittest
 import zipfile
 from http.client import BadStatusLine, IncompleteRead
 from pathlib import Path
@@ -645,3 +646,7 @@ class TestCountPages(PluginTestCase):
         )
         self.assertEqual(rc, 0, out + err)
         self.assertGreater(json.loads(out)["books"][0]["metrics"]["words"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

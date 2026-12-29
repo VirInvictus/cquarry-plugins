@@ -513,12 +513,6 @@ def _plan_export(context, args, original):
     if export.is_relative_to(context.library_dir.resolve()) or export.exists(
         follow_symlinks=False
     ):
-        print(
-            f"DEBUG plan_export: export={export} exists={export.exists()} "
-            f"dirlisting={sorted(p_.name for p_ in export.parent.iterdir())} "
-            f"library={context.library_dir.resolve()}",
-            file=sys.stderr,
-        )
         raise ValueError(
             f"export requires an unused path outside the library: {export}"
         )

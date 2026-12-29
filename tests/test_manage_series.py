@@ -3,6 +3,7 @@
 import io
 import json
 import shutil
+import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import TestCase, mock, skipUnless
@@ -356,3 +357,7 @@ class TestIssue165VerbContracts(PluginTestCase):
         self.assertFalse(
             out_path.exists(), "--json FILE written despite a failed apply"
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

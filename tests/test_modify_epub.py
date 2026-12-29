@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import xml.etree.ElementTree as ET
+import unittest
 import zipfile
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -1269,3 +1270,7 @@ class TestModifyVerificationBridge(PluginTestCase):
         self.assertTrue(payload["verification"]["net_shrink"] is False)
         self.assertNotIn("held", payload)
         self.assertTrue(destination.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,6 +1,7 @@
 """Shared CLI flags through the host's per-plugin loader."""
 
 import json
+import unittest
 from unittest import mock
 
 from tests._harness import PluginTestCase, build_scratch, db_connect, offline_network
@@ -106,6 +107,7 @@ class TestCLIConventions(PluginTestCase):
             ("count_pages", ["totals"]),
             ("find_duplicates", ["search"]),
             ("quality_check", ["check"]),
+            ("quality_check", ["search-epub", "--pattern", "x"]),
         )
         with mock.patch(
             "cquarry.db.CalibreDB.search",
@@ -181,14 +183,22 @@ class TestCLIConventions(PluginTestCase):
         pdf.write_bytes(b"%PDF-1.4")
         report = self.tmp / "report.json"
         against = build_scratch(self.tmp / "comparison")
+        texts = [self.tmp / name for name in ("left.txt", "right.txt")]
+        for text in texts:
+            text.write_text(" ".join(f"word{i}" for i in range(40)))
         cases = [
             ("audit_cover_aspect", ["scan", "--id", "1"]),
             ("audit_isbns", ["scan", "--id", "1"]),
+            ("audit_isbns", ["scan", "--id", "1", "--evidence"]),
             ("audit_truncation", ["scan", "--id", "1"]),
             ("comments_census", ["scan", "--id", "1"]),
             ("compress_pdf", ["inspect", str(pdf)]),
             ("compress_pdf", ["compress", str(self.tmp / "missing.pdf")]),
             ("content_duplicates", ["scan", "--id", "1"]),
+            (
+                "content_duplicates",
+                ["compare", "--file", str(texts[0]), "--file", str(texts[1])],
+            ),
             ("conversion_overrides", ["scan", "--id", "1"]),
             ("count_pages", ["estimate", "--search", "id:0"]),
             ("count_pages", ["download", "--search", "id:0"]),
@@ -221,6 +231,8 @@ class TestCLIConventions(PluginTestCase):
             ("quality_check", ["fix", "--id", "1", "--key", "fix_author_sort"]),
             ("quality_check", ["search-epub", "--history"]),
             ("quality_check", ["exclude", "--list"]),
+            ("verify_formats", ["scan", "--ids", "1"]),
+            ("verify_formats", ["baseline", "--ids", "1"]),
         ]
         with offline_network(), mock.patch("shutil.which", return_value=None):
             for plugin, argv in cases:
@@ -332,3 +344,7 @@ class TestCLIConventions(PluginTestCase):
                 self.assertEqual((rc, out), (2, ""), err)
                 self.assertIn("different paths", err)
                 self.assertEqual(source.read_bytes(), original)
+
+
+if __name__ == "__main__":
+    unittest.main()

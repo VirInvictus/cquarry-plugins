@@ -1,3 +1,41 @@
+# Patchnotes
+
+## v0.34.1 (2026-12-28): Cover the untested CLI paths and remove a leaked debug line
+
+Refusing a `compress_pdf` export path printed a debug line to stderr that
+listed the files in the target directory. When that directory did not
+exist, the listing itself failed and replaced the refusal with a "No such
+file" error. The line is gone, and the refusal names only the path
+(compress_pdf 0.3.7).
+
+`verify_formats` accepted `--format json` on `scan`, `baseline`, and
+`reconcile` but printed a text summary. It now prints the same report that
+`--json FILE` saves. Text runs that also save a report show the full text.
+
+Two manifests had fallen behind their commands. `verify_formats` still
+declared 0.1.0 after `reconcile` and `--receipts` shipped, and omitted
+`--receipts`, `--search`, `--format`, and its book selection. It is now
+0.3.0 with every flag declared. `modify_epub` 0.5.1 declares
+`--allow-reviewed-loss`, and its README now explains the content check and
+that flag. A new lint test compares every verb's parser with its manifest
+in both directions.
+
+Test coverage (#169):
+
+- Every test module now runs its full set directly. Six had no entry point
+  and exited 0 with nothing run, and `test_manifests` skipped the classes
+  after its entry point.
+- The CLI contract tests cover `quality_check search-epub`,
+  `content_duplicates compare`, `audit_isbns scan --evidence`, and
+  `verify_formats`.
+- New offline tests cover `compare` text and quiet output, refused
+  selections, ambiguous segments, and an input that changes mid-read;
+  evidence text output, its item limit, and a format that changes
+  mid-read; `library_codes --record-id` through a real gated write, plus
+  multi-ISBN and work-level records; and the `compress_pdf` refusals for
+  JavaScript, tagged, and attachment-carrying PDFs, missing Ghostscript,
+  and invalid Ghostscript output.
+
 ## v0.34.0 (2026-12-29): The stale-candidate digest gate (#130)
 
 `modify_epub` binds the verified candidate digest to the bytes about
@@ -70,8 +108,6 @@ silent corruption signature), and `--update` rehashes everything,
 reports the diff, and rewrites the manifest, never silently. CHANGED
 and NEW are recorded evolution, not anomalies; BITROT and MISSING fail
 the run. #132's replica reconciliation consumes this manifest.
-
-# Patchnotes
 
 ## v0.30.0 (2026-12-28): The reviewed-loss vocabulary for modify_epub (#130 remainder 1)
 

@@ -24,6 +24,7 @@ CURATION_PLUGINS = (
     "spot_check",
     "library_codes",
     "compress_pdf",
+    "verify_formats",
 )
 PLUGIN_DIRS = sorted(
     {
@@ -216,10 +217,6 @@ class TestManifestContract(unittest.TestCase):
         self.assertEqual(len(h1_lines), 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestVerbDeclarations(unittest.TestCase):
     """#174: every verb a plugin registers is declared in its manifest."""
 
@@ -273,3 +270,88 @@ class TestVerbDeclarations(unittest.TestCase):
                 )
             with self.subTest(plugin=plugin_dir):
                 self.assertTrue(report.ok, "\n".join(report.lines))
+
+    def test_every_parser_flag_is_declared(self) -> None:
+        import argparse
+        import contextlib
+        import io
+        import os
+        import tempfile
+        from unittest import mock
+
+        from tests._harness import (
+            HOST_AVAILABLE,
+            PluginContext,
+            build_authentic_scratch,
+            load_plugin,
+        )
+
+        if not HOST_AVAILABLE:
+            self.skipTest("the host stack is not importable")
+
+        class Captured(Exception):
+            pass
+
+        def capture(parser, *_args, **_kwargs):
+            raise Captured(parser)
+
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch.dict(os.environ, {"CQUARRY_PLUGIN_HOME": f"{td}/home"}),
+        ):
+            library = build_authentic_scratch(Path(td) / "lib")
+            for plugin_dir in PLUGIN_DIRS:
+                manifest = _load_manifest(plugin_dir)
+                with PluginContext(
+                    plugin_name=plugin_dir,
+                    capabilities=tuple(manifest["capabilities"]),
+                    db_path=str(library),
+                    dry_run=True,
+                    backup_dir=None,
+                ) as context:
+                    handlers = load_plugin(plugin_dir).register(context)
+                    self.assertEqual(set(handlers), set(manifest["verbs"]), plugin_dir)
+                    for verb, handler in handlers.items():
+                        with (
+                            self.subTest(plugin=plugin_dir, verb=verb),
+                            mock.patch.object(
+                                argparse.ArgumentParser, "parse_args", capture
+                            ),
+                            contextlib.redirect_stderr(io.StringIO()),
+                        ):
+                            with self.assertRaises(Captured) as caught:
+                                handler(context, [])
+                            flags = [
+                                {
+                                    option.removeprefix("--")
+                                    for option in action.option_strings
+                                    if option.startswith("--")
+                                }
+                                or {action.dest}
+                                for action in caught.exception.args[0]._actions
+                                if action.help != argparse.SUPPRESS
+                                and action.dest != "help"
+                            ]
+                            declared = set(
+                                manifest["verbs"][verb]
+                                .get("input", {})
+                                .get("properties", {})
+                            )
+                            self.assertEqual(
+                                [
+                                    sorted(names)
+                                    for names in flags
+                                    if not names & declared
+                                ],
+                                [],
+                                "parser flags missing from the manifest",
+                            )
+                            self.assertEqual(
+                                declared - set().union(*flags),
+                                set(),
+                                "manifest flags the parser does not take",
+                            )
+
+
+if __name__ == "__main__":
+    unittest.main()

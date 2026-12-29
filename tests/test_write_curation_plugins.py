@@ -4,6 +4,7 @@ import contextlib
 import errno
 import io
 import json
+import unittest
 from unittest import mock
 
 from tests._harness import (
@@ -105,6 +106,93 @@ class TestLibraryCodes(PluginTestCase):
             )
             self.assertEqual(report["books"][0]["classification"]["source"], "cache")
             self.assertEqual(transport.call_count, 1)
+
+    def test_reviewed_record_choice_applies_through_the_write_gate(self):
+        first = SRU_RESPONSE.partition(b"<records>")[2].partition(b"</records>")[0]
+        second = first.replace(b"9912345678", b"9912345679").replace(
+            b"PR6023.A93", b"QA76"
+        )
+        response = SRU_RESPONSE.replace(first, first + second)
+        args = ["scan", "--id", "1", "--no-cache", "--delay", "0", "--format", "json"]
+
+        def stored():
+            with db_connect(self.scratch) as connection:
+                return connection.execute(
+                    "SELECT val FROM identifiers WHERE book = 1 AND type = 'lcc'"
+                ).fetchall()
+
+        with (
+            offline_network(),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=lambda *a, **kw: io.BytesIO(response),
+            ),
+        ):
+            for choice, expected in (
+                ([], []),
+                (["--record-id", "9900000000"], []),
+                (["--record-id", " 9912345679 "], [("QA76",)]),
+            ):
+                with self.subTest(choice=choice):
+                    code, out, err = self.run_verb(
+                        [*args, *choice],
+                        apply=True,
+                        capabilities=("read", "write", "network"),
+                    )
+                    self.assertEqual(code, 0, out + err)
+                    self.assertEqual(json.loads(out)["applied"], bool(expected))
+                    self.assertEqual(stored(), expected)
+        self.assertTrue(list(self.backup_dir.rglob("*.db")))
+
+    def test_multi_isbn_and_work_level_records_are_classified_by_evidence(self):
+        plugin = load_plugin("library_codes")
+        target = {
+            "isbn": "9780140445688",
+            "title": "Atlas",
+            "authors": ["Alex Rivera"],
+        }
+        evidence = plugin._record_evidence(
+            SRU_RESPONSE.replace(
+                b'<identifier type="lccn">',
+                b'<identifier type="isbn">9780195019193</identifier>'
+                b'<identifier type="lccn">',
+            ),
+            "sample",
+            "https://example.invalid",
+        )
+        codes, decision = plugin._select_classifications(
+            evidence, target, "isbn", None, False
+        )
+        self.assertEqual((codes, decision["status"]), ({}, "review_required"))
+        self.assertEqual(
+            (decision["records"][0]["match"], decision["records"][0]["reason"]),
+            ("ambiguous", "catalogue record lists several distinct ISBNs"),
+        )
+        codes, decision = plugin._select_classifications(
+            evidence, target, "isbn", "9912345678", False
+        )
+        self.assertEqual(codes["lcc"], "PR6023.A93")
+        self.assertEqual(decision["reviewed_record_id"], "9912345678")
+
+        named = SRU_RESPONSE.replace(
+            b"<classification",
+            b"<titleInfo><title>Atlas</title></titleInfo><name>"
+            b'<namePart type="family">Rivera</namePart>'
+            b'<namePart type="given">Alex</namePart></name><classification',
+            1,
+        ).replace(b'<identifier type="isbn">9780140445688</identifier>', b"")
+        work = plugin._record_evidence(named, "sample", "https://example.invalid")
+        for via, status, match in (
+            ("work", "matched", "work"),
+            ("isbn", "review_required", "ambiguous"),
+        ):
+            with self.subTest(via=via):
+                codes, decision = plugin._select_classifications(
+                    work, target, via, None, False
+                )
+                self.assertEqual(decision["status"], status)
+                self.assertEqual(decision["records"][0]["match"], match)
+                self.assertEqual(bool(codes), status == "matched")
 
     def test_classification_unverified_legacy_cache_and_edition_conflict_are_held(self):
         plugin = load_plugin("library_codes")
@@ -944,29 +1032,20 @@ class TestCompressPDF(PluginTestCase):
                 return CompletedProcess(argv, 0)
             raise AssertionError(f"unexpected tool {tool}")
 
-        if True:
-            with (
-                mock.patch("shutil.which", side_effect=lambda name: "/mock/" + name),
-                mock.patch("subprocess.run", side_effect=run_worker),
-            ):
-                rc, out, err = self.run_verb(export_args, apply=True)
-            self.assertEqual(rc, 1, out + err)
-            self.assertIn("lost text on page(s) [2]", json.loads(out)["reason"])
-        print(
-            "DEBUG s1 done, rc was 1; s1 file exists:",
-            (export_dir / "scan.pdf").exists(),
-        )
+        with (
+            mock.patch("shutil.which", side_effect=lambda name: "/mock/" + name),
+            mock.patch("subprocess.run", side_effect=run_worker),
+        ):
+            rc, out, err = self.run_verb(export_args, apply=True)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("lost text on page(s) [2]", json.loads(out)["reason"])
+        self.assertFalse((export_dir / "scan.pdf").exists())
 
         # Image-only scan: the ORIGINAL is textless too (a born-image
         # scan), so no text was lost — the export proceeds but carries
         # the explicit unavailable label, never a preservation claim.
         pages["source.pdf"] = "\f\f"
         pages["compressed.pdf"] = "\f\f"
-        print(
-            "DEBUG s2 pre:",
-            export_dir,
-            (export_dir / "scan.pdf").exists(),
-        )
         with (
             mock.patch("shutil.which", side_effect=lambda name: "/mock/" + name),
             mock.patch("subprocess.run", side_effect=run_worker),
@@ -1004,6 +1083,97 @@ class TestCompressPDF(PluginTestCase):
             json.loads(out)["verification"],
             "unavailable (pdftotext missing or failed)",
         )
+
+    def test_export_refusal_names_the_path_and_nothing_else(self):
+        pdf = self.tmp / "standalone.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        taken = self.tmp / "taken"
+        taken.mkdir()
+        (taken / pdf.name).write_bytes(b"existing")
+        (taken / "private-notes.txt").touch()
+        library = self.scratch.parent
+        for out_dir in (taken, library, library / "not-created"):
+            with (
+                self.subTest(out_dir=out_dir),
+                mock.patch("shutil.which", return_value="/mock/gs"),
+            ):
+                rc, out, err = self.run_verb(
+                    ["compress", str(pdf), "--out-dir", str(out_dir)]
+                )
+                self.assertEqual((rc, out), (2, ""))
+                self.assertEqual(
+                    err,
+                    "ERROR: export requires an unused path outside the library: "
+                    f"{out_dir.resolve() / pdf.name}\n",
+                )
+        self.assertFalse((library / "not-created").exists())
+
+    def test_active_tagged_or_attached_pdfs_and_bad_workers_do_not_export(self):
+        from pathlib import Path
+        from subprocess import CompletedProcess
+
+        source = self.tmp / "source.pdf"
+        source.write_bytes(b"%PDF-1.4\n" + b"x" * 200)
+        output = self.tmp / "out"
+        args = ["compress", str(source), "--out-dir", str(output), "--format", "json"]
+        clean = {"Encrypted": "no", "Form": "none", "JavaScript": "no", "Tagged": "no"}
+
+        def worker(profile, attachments, candidate):
+            def run(argv, **kwargs):
+                tool = Path(argv[0]).name
+                if tool == "gs":
+                    target = next(a for a in argv if a.startswith("-sOutputFile="))
+                    Path(target.removeprefix("-sOutputFile=")).write_bytes(candidate)
+                    return CompletedProcess(argv, 0)
+                stdout = {
+                    "pdfinfo": "Pages: 1\n"
+                    + "".join(f"{key}: {value}\n" for key, value in profile.items()),
+                    "pdfsig": "File 'a' does not contain any signatures",
+                    "pdfdetach": attachments,
+                }[tool]
+                return CompletedProcess(
+                    argv, 2 if tool == "pdfsig" else 0, stdout=stdout, stderr=""
+                )
+
+            return run
+
+        for profile, attachments, reason in (
+            ({**clean, "JavaScript": "yes"}, "0 embedded files\n", "JavaScript"),
+            ({**clean, "Tagged": "yes"}, "0 embedded files\n", "Tagged"),
+            (clean, "1 embedded files\n1: notes.txt\n", "attachments"),
+        ):
+            with (
+                self.subTest(reason=reason),
+                mock.patch("shutil.which", side_effect=lambda name: "/mock/" + name),
+                mock.patch(
+                    "subprocess.run", side_effect=worker(profile, attachments, b"")
+                ) as run,
+            ):
+                rc, out, err = self.run_verb(args, apply=True)
+                self.assertEqual(rc, 1, out + err)
+                report = json.loads(out)
+                self.assertEqual(report["status"], "held")
+                self.assertIn(reason, report["reason"])
+                self.assertFalse(
+                    any(call.args[0][0].endswith("/gs") for call in run.call_args_list)
+                )
+
+        with mock.patch("shutil.which", return_value=None):
+            rc, out, err = self.run_verb(args, apply=True)
+        self.assertEqual((rc, out), (2, ""), err)
+        self.assertIn("Ghostscript (gs) is required", err)
+
+        with (
+            mock.patch("shutil.which", side_effect=lambda name: "/mock/" + name),
+            mock.patch(
+                "subprocess.run",
+                side_effect=worker(clean, "0 embedded files\n", b"not a PDF"),
+            ),
+        ):
+            rc, out, err = self.run_verb(args, apply=True)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("did not have a PDF header", err)
+        self.assertFalse(output.exists())
 
     def test_missing_or_protected_pdf_profile_holds_export(self):
         from subprocess import CompletedProcess
@@ -1082,3 +1252,7 @@ class TestLibraryCodesCorrectnessWave(PluginTestCase):
         self.assertIn("ERROR", err)
         self.assertNotIn("{", out)
         self.assertEqual(existing.read_text(), '{"keep": true}')
+
+
+if __name__ == "__main__":
+    unittest.main()
