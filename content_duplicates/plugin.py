@@ -48,6 +48,7 @@ import argparse
 import hashlib
 import html
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -335,12 +336,29 @@ def scan(context, argv: list[str]) -> int:
     if args.json:
         try:
             path = args.json.expanduser()
+            resolved = path.resolve()
             library = context.library_dir.resolve()
             if any(
                 target.is_relative_to(library)
-                for target in (path.resolve(), path.parent.resolve() / path.name)
+                for target in (resolved, path.parent.resolve() / path.name)
             ):
                 raise ValueError("report destination is inside the library")
+            if resolved.is_dir():
+                raise ValueError(f"report destination is a directory: {resolved}")
+            if resolved.exists() and not resolved.is_file():
+                return  # a device is written through directly
+            ancestor = resolved.parent
+            while not ancestor.exists():
+                ancestor = ancestor.parent
+            if not ancestor.is_dir():
+                raise ValueError(
+                    f"the report destination sits under a non-directory: {ancestor}"
+                )
+            if not os.access(ancestor, os.W_OK):
+                raise ValueError(
+                    f"the report destination's directory is not writable: {ancestor}"
+                )
+
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2

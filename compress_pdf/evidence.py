@@ -22,6 +22,7 @@ RENDER_BATCH = 10
 DIFFERENCE_LIMIT = 10.0
 # Pages closer to their source than this on average are never called moved.
 MOVED_FLOOR = 0.5
+MOVED_PREFILTER_TOLERANCE = 5.0
 # How much closer another source page must be, besides matching within
 # DIFFERENCE_LIMIT. Losing a picture also leaves a page closer to its neighbours.
 MOVED_RATIO = 4
@@ -104,6 +105,8 @@ def _render(executable, path: Path, first: int, last: int, timeout: int):
         if not header:
             raise Unavailable("pdftoppm output was not understood")
         width, height = int(header[1]), int(header[2])
+        if width <= 0 or height <= 0:
+            raise Unavailable("pdftoppm rendered a zero-sized page")
         end = header.end() + width * height * 3
         images.append((width, height, data[header.end() : end]))
         at = end
@@ -151,11 +154,18 @@ def compare_renders(executable, original, candidate, pages, timeout):
             images = _render(executable, path, first, last, timeout)
             prints += [_fingerprint(image) for image in images]
     differences, moved = {}, []
+    # A swapped page matches its twin almost exactly, so a coarse global
+    # mean gates the expensive comparison: large PDFs stay linear in the
+    # common case, and genuine swaps still pair up (#216).
+    coarse = [sum(fingerprint[2]) / len(fingerprint[2]) for fingerprint in before]
     for number, (source, result) in enumerate(zip(before, after), 1):
         differences[number], average = _distance(source, result)
         if average <= MOVED_FLOOR:
             continue
-        for other in before:
+        result_mean = sum(result[2]) / len(result[2])
+        for other, other_mean in zip(before, coarse):
+            if abs(other_mean - result_mean) > MOVED_PREFILTER_TOLERANCE:
+                continue
             other_worst, other_average = _distance(other, result)
             if (
                 other_worst <= DIFFERENCE_LIMIT
@@ -266,10 +276,25 @@ def _array(body: bytes, key: bytes, objects) -> bytes:
     if start < 0:
         return b""
     depth = 0
-    for mark in re.finditer(rb"\\.|[\[\]]", body[start:], re.S):
-        depth += {b"[": 1, b"]": -1}.get(mark[0], 0)
-        if depth == 0:
-            return body[start + 1 : start + mark.start()]
+    in_string = False
+    # A literal string's brackets and parens are data, not structure: a
+    # /Contents (see ] note) must not truncate the array (#216).
+    for mark in re.finditer(rb"\\.|[()\[\]]", body[start:], re.S):
+        token = mark[0]
+        if in_string:
+            if not token.startswith(b"\\") and token == b")":
+                in_string = False
+            continue
+        if token.startswith(b"\\"):
+            continue
+        if token == b"(":
+            in_string = True
+        elif token == b"[":
+            depth += 1
+        elif token == b"]":
+            depth -= 1
+            if depth == 0:
+                return body[start + 1 : start + mark.start()]
     raise Unavailable("the PDF arrays could not be read")
 
 
@@ -299,14 +324,14 @@ def _annotations_and_layers(path: Path, pages: int) -> tuple[Counter, int]:
     kinds: Counter = Counter()
     for leaf in leaves:
         text = _array(leaf, rb"/Annots", objects)
-        if b"<<" not in text:
-            text = b" ".join(
-                objects.get(int(n), b"") for n in re.findall(rb"(\d+)\s+\d+\s+R", text)
+        # A mixed array holds inline dictionaries and indirect refs; both
+        # count, and the inline dicts' own /Subtype is theirs alone (#216).
+        subtypes = re.findall(rb"/Subtype\s*/([A-Za-z0-9]+)", text)
+        for number in re.findall(rb"(\d+)\s+\d+\s+R", text):
+            subtypes += re.findall(
+                rb"/Subtype\s*/([A-Za-z0-9]+)", objects.get(int(number), b"")
             )
-        kinds.update(
-            kind.decode("ascii")
-            for kind in re.findall(rb"/Subtype\s*/([A-Za-z0-9]+)", text)
-        )
+        kinds.update(kind.decode("ascii") for kind in subtypes)
     for kind in _IGNORED_ANNOTATIONS:
         kinds.pop(kind, None)
     layers = catalog

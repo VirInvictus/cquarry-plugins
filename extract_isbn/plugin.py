@@ -587,7 +587,8 @@ def scan(context, argv: list[str]) -> int:
                         paths = context.format_paths(book_id)
                 except ValueError as exc:
                     # A malformed row skips the book with its recorded
-                    # reason, never an aborted scan (#160).
+                    # reason, never an aborted scan (#160), and the text
+                    # report shows it (#221).
                     counts["error"] += 1
                     records.append(
                         {
@@ -596,6 +597,11 @@ def scan(context, argv: list[str]) -> int:
                             "error": f"invalid catalogued format path ({exc})",
                         }
                     )
+                    if not args.quiet:
+                        lines.append(
+                            f"  #{book_id} {title}: invalid catalogued format "
+                            f"path ({exc})"
+                        )
                     continue
                 if not paths:
                     counts["noformat"] += 1
@@ -693,11 +699,14 @@ def scan(context, argv: list[str]) -> int:
     effective_write = context.can_write and not args.dry_run
     json_mode = args.format == "json"
     if not json_mode:
-        lines.append(
+        summary = (
             f"summary: {counts['write']} write, {counts['same']} same, "
             f"{counts['conflict']} conflict, {counts['none']} none-found, "
             f"{counts['noformat']} no-format"
         )
+        if counts["error"]:
+            summary += f", {counts['error']} error"
+        lines.append(summary)
         if write_rows:
             lines.append("changed ids: " + ",".join(str(bid) for bid, _ in write_rows))
 

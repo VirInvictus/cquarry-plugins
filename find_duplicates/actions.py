@@ -607,6 +607,24 @@ def delete_books(context, argv: list[str]) -> int:
                     print(line)
             print(f"plan: {len(actions)} book removal(s)")
         return 0
+    # Zero real actions (every id was missing) skips the write gate: no
+    # backup, no transaction, and the skip lines still show (#219).
+    if not actions:
+        if _emit_json(
+            context,
+            args,
+            {
+                "applied": False,
+                "dry_run": False,
+                "exit_code": 0,
+                "targets": [],
+            },
+        ):
+            return 2
+        if args.format != "json" and not args.quiet:
+            for line in lines:
+                print(line)
+        return 0
     code = _apply_actions(
         context, actions, json_mode=args.quiet or args.format == "json"
     )
@@ -622,8 +640,11 @@ def delete_books(context, argv: list[str]) -> int:
     ):
         return 2
     if args.format != "json":
+        if not args.quiet:
+            for line in lines:
+                print(line)
         if code == 0:
-            print(f"removed {len(ids)} book(s)")
+            print(f"removed {len(actions)} book(s)")
     return code
 
 

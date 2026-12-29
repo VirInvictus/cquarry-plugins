@@ -50,9 +50,17 @@ def _split(text, separator=","):
     return list({part.lower(): part for part in parts if part}.values())
 
 
-def _boolean(text):
-    text = text.strip().lower()
-    return None if text in ("n/a", "undefined") else text in ("true", "yes", "y", "1")
+def _boolean(text, name="bool"):
+    # Every cell must state itself: an unrecognized token is a list error,
+    # never a silently false value (#213).
+    lowered = text.strip().lower()
+    if lowered in ("n/a", "undefined"):
+        return None
+    if lowered in ("true", "yes", "y", "1"):
+        return True
+    if lowered in ("false", "no", "n", "0"):
+        return False
+    raise ValueProblem(f"{name} {text!r} is not a true/false value")
 
 
 def _same_words(left, right):
@@ -123,7 +131,12 @@ class Updater:
             return None
         if index is None:
             index = position if current == name and position is not None else 1.0
-        before = f"{current} [{position:g}]" if current else None
+        if current:
+            before = (
+                f"{current} [{position:g}]" if position is not None else str(current)
+            )
+        else:
+            before = None
         if target is None:
             action = plan.plan_set_series(book["id"], name, index, quiet=True)
         else:
@@ -154,9 +167,13 @@ class Updater:
             value = [
                 self._spell(name, part) for part in _split(text, "&" if names else ",")
             ]
+            if not value and current:
+                # A cell of nothing but separators says nothing; it never
+                # clears what the book holds (#213).
+                return None
             same = _same_words(value, current or [])
         elif kind == "bool":
-            value = _boolean(text)
+            value = _boolean(text, name)
             same = value == (None if current is None else bool(current))
         elif kind == "int":
             value = _number(text, name)
@@ -179,7 +196,9 @@ class Updater:
             value = self._spell(name, text) if kind == "text" else text
             same = value == current
             allowed = (column.get("display") or {}).get("enum_values")
-            if kind == "enumeration" and value not in (allowed or [value]):
+            if kind == "enumeration" and (not allowed or value not in allowed):
+                # An enumeration with no values allows nothing; the writer
+                # refuses the write, so dry-run refuses with it (#213).
                 raise ValueProblem(f"{name} does not allow {text!r}")
         if same:
             return None
@@ -196,7 +215,11 @@ class Updater:
             action = plan.plan_set_title
         elif name == "authors":
             current = [author.replace("|", ",") for author in book["authors"]]
-            value = [self._spell(name, author) for author in row.authors]
+            # Case-duplicate names spell to one string; the writer refuses
+            # duplicates, so the plan dedups the same way (#213).
+            value = list(
+                dict.fromkeys(self._spell(name, author) for author in row.authors)
+            )
             action = plan.plan_set_authors
         elif name == "publisher":
             current, value = book["publisher"], self._spell(name, text)
@@ -223,7 +246,9 @@ class Updater:
             from cquarry.search import canonical_language
 
             current = book["languages"]
-            value = [canonical_language(part) for part in _split(text)]
+            value = list(
+                dict.fromkeys(canonical_language(part) for part in _split(text))
+            )
             if any(not re.fullmatch("[a-z]{3}", code) for code in value):
                 raise ValueProblem(f"unknown language in {text!r}")
             if _same_words(value, current):
@@ -292,9 +317,12 @@ class Updater:
         series = self._spell(target, row.values["series"])
         after = {
             "title": row.title,
-            "authors": [
-                self._spell("authors", author) for author in row.authors or ["Unknown"]
-            ],
+            "authors": list(
+                dict.fromkeys(
+                    self._spell("authors", author)
+                    for author in row.authors or ["Unknown"]
+                )
+            ),
             target: f"{series} [{index:g}]",
         }
         if pubdate and (pubdate := _date(pubdate, "pubdate")):

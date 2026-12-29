@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from tag_mapper import rules as rule_module
-from tests._harness import PluginTestCase, verify
+from tests._harness import PluginTestCase, db_connect, verify
 
 # Set to another "FIRST-LAST" range to search more random cases.
 FIRST, _, LAST = os.environ.get("TAG_MAPPER_SEEDS", "0-60").partition("-")
@@ -499,3 +499,45 @@ class TestTagMapper(PluginTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAuditedRefusals(TestTagMapper):
+    """#211: forbidden columns, the database's own case rule, and the
+    report-destination preflight."""
+
+    def test_a_forbidden_column_refuses_validate_and_apply(self):
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(self.scratch) as db:
+            db.create_custom_column("status", "Status", "text", is_multiple=False)
+        rule = '[[rule]]\nfield = "#status"\npattern = "x"\naction = "drop"\n'
+        self.rules.write_text(rule, encoding="utf-8")
+        rc, out, err = self.run_verb(
+            ["validate", "--rules", str(self.rules)], capabilities=("read",)
+        )
+        self.assertEqual(rc, 2, out)
+        self.assertIn("host-forbidden", err)
+        rc, out, err = self.map()
+        self.assertEqual(rc, 2)
+        self.assertIn("host-forbidden", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_a_unicode_case_pair_merges_into_the_existing_spelling(self):
+        # The writer dedups values case-insensitively over Unicode, so
+        # planning folds the same way (#211): replacing "Other" with
+        # "élan" when "Élan" already exists lands on the library's
+        # existing spelling. One entry, no duplicate row, and the stored
+        # state is exactly what the plan predicted.
+        ids = self.library([{"tags": ["Other", "Élan"]}])
+        self.write_rules(
+            '[[rule]]\nfield = "tags"\npattern = "Other"\naction = "replace"\nvalue = "élan"\n'
+        )
+        rc, report, err = self.map("--ids", str(ids[0]), apply=True)
+        self.assertEqual(rc, 0, err)
+        state = self.state()
+        self.assertEqual(state[ids[0]]["tags"], ["Élan"])
+        with db_connect(self.scratch) as conn:
+            names = sorted(row[0] for row in conn.execute("SELECT name FROM tags"))
+        self.assertEqual(names, ["Élan"])
+        predicted = report["changes"][0]["after"]
+        self.assertEqual(sorted(predicted), ["Élan"])

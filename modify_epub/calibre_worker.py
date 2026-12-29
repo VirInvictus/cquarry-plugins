@@ -47,6 +47,10 @@ def main():
         ):
             value = book.get(field)
             if value is not None:
+                # The catalogue stores twice the stars; the metadata
+                # writer wants stars (#214).
+                if field == "rating":
+                    value = value / 2
                 setattr(metadata, field, value)
         if book.get("pubdate"):
             metadata.pubdate = datetime.fromisoformat(book["pubdate"])

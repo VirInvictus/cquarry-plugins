@@ -1704,3 +1704,81 @@ class TestHeldEdits(PluginTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAuditedPreflightAndParsing(unittest.TestCase):
+    """#214: namespaced serializations parse, and style comments and
+    script bodies hold nothing."""
+
+    def test_page_parses_namespaced_tags_and_attributes(self):
+        from modify_epub.preservation import _Page
+
+        page = _Page()
+        page.feed(
+            "<html><body>"
+            '<xhtml:a href="ch2.xhtml">next</xhtml:a>'
+            '<svg:image ns0:href="pic.png"/>'
+            '<ncx:content src="nav.ncx"/>'
+            "</body></html>"
+        )
+        page.close()
+        self.assertIn("ch2.xhtml", page.links)
+        self.assertIn("pic.png", page.media)
+        self.assertIn("nav.ncx", page.links)
+
+    def test_style_comments_and_script_bodies_hold_nothing(self):
+        from modify_epub.preservation import _Page
+
+        page = _Page()
+        page.feed(
+            "<html><head>"
+            "<style>/* url(commented.png) is gone */ p { color: red }</style>"
+            "<script>var img = 'url(mentioned.png)';</script></head>"
+            '<body style="/* url(inline-comment.png) */ background: white">text</body>'
+            "</html>"
+        )
+        page.close()
+        self.assertEqual(page.media, [])
+
+
+class TestAuditedReportPreflight(TestModifyEPUB):
+    """#214: a report destination that cannot be written refuses before
+    the catalogued apply mutates the library."""
+
+    PLUGIN_NAME = "modify_epub"
+
+    def test_a_directory_json_destination_refuses_before_the_apply(self):
+        book = self._catalogued_epub()
+        target = self.tmp / "report-dir"
+        target.mkdir()
+        before = Path(self._catalogued_path(book)).read_bytes()
+        with mock.patch(
+            "cquarry_cli.plugins.gates.WriteGate.apply",
+            side_effect=AssertionError("apply ran past the preflight"),
+        ):
+            code, out, err = self.run_verb(
+                [
+                    "modify",
+                    "--id",
+                    str(book),
+                    "--remove-calibre-bookmarks",
+                    "--json",
+                    str(target),
+                ],
+                apply=True,
+            )
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("directory", err)
+        self.assertEqual(Path(self._catalogued_path(book)).read_bytes(), before)
+
+    def _catalogued_path(self, book_id):
+        from cquarry_cli.plugins.gates import PluginContext
+
+        with PluginContext(
+            plugin_name=self.PLUGIN_NAME,
+            capabilities=("read",),
+            db_path=str(self.scratch),
+            dry_run=True,
+            backup_dir=None,
+        ) as context:
+            return context.format_paths(book_id)["EPUB"]

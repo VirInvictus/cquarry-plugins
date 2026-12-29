@@ -95,7 +95,9 @@ def _resize_with_calibre(executable, jobs, quality, temp):
         },
     )
     if result.returncode or not response.is_file():
-        lines = (result.stderr or result.stdout or "").strip().splitlines()
+        # The worker reports its error on stdout; Qt and font noise on
+        # stderr must not mask it (the count_pages #106 shape).
+        lines = (result.stdout or result.stderr or "").strip().splitlines()
         raise ValueError(lines[-1] if lines else "the Calibre worker failed")
     return json.loads(response.read_text(encoding="utf-8"))
 
@@ -110,6 +112,9 @@ def _resize_with_imagemagick(executable, jobs, quality, _temp):
         result = subprocess.run(
             [
                 executable,
+                # A decoder warning (a truncated JPEG) is a failed resize,
+                # not a silently degraded cover (#215).
+                "-regard-warnings",
                 f"{coder}:-",
                 *("-background", "black", "-alpha", "remove", "-alpha", "off"),
                 *("-resize", f"{job['width']}x{job['height']}!"),
@@ -124,7 +129,7 @@ def _resize_with_imagemagick(executable, jobs, quality, _temp):
         )
         if result.returncode:
             lines = result.stderr.decode("utf-8", "replace").strip().splitlines()
-            results.append({"error": lines[0] if lines else "ImageMagick failed"})
+            results.append({"error": lines[-1] if lines else "ImageMagick failed"})
             continue
         Path(job["output"]).write_bytes(result.stdout)
         results.append({})
@@ -169,11 +174,22 @@ def _check_report_path(context, path):
         for target in (path.resolve(), path.parent.resolve() / path.name)
     ):
         raise ValueError("report destination is inside the library")
-    if path.resolve().is_dir():
-        raise ValueError(f"report destination is a directory: {path.resolve()}")
-    parent = path.parent.resolve()
-    if parent.exists() and not parent.is_dir():
-        raise ValueError(f"report parent is not a directory: {parent}")
+    resolved = path.resolve()
+    if resolved.is_dir():
+        raise ValueError(f"report destination is a directory: {resolved}")
+    if resolved.exists() and not resolved.is_file():
+        return  # a device is written through directly
+    ancestor = resolved.parent
+    while not ancestor.exists():
+        ancestor = ancestor.parent
+    if not ancestor.is_dir():
+        raise ValueError(
+            f"the report destination sits under a non-directory: {ancestor}"
+        )
+    if not os.access(ancestor, os.W_OK):
+        raise ValueError(
+            f"the report destination's directory is not writable: {ancestor}"
+        )
 
 
 def _measure(context, books, args):
@@ -228,8 +244,12 @@ def _save_originals(context, rows):
         raise ValueError(f"could not create a cover backup folder in {root}")
     try:
         for row in rows:
-            source = Path(context.db.get_cover_path(row["id"]))
-            shutil.copyfile(source, folder / f"{row['id']}.jpg")
+            source = context.db.get_cover_path(row["id"])
+            if source is None:
+                raise ValueError(
+                    f"the cover for book {row['id']} disappeared during the run"
+                )
+            shutil.copyfile(Path(source), folder / f"{row['id']}.jpg")
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise

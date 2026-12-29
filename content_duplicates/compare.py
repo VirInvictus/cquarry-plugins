@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -419,6 +420,23 @@ def compare(context, argv):
                 for path, _, _ in inputs
             ):
                 raise ValueError("report path must be separate from all inputs")
+            resolved = report_path.resolve()
+            if resolved.is_dir():
+                raise ValueError(f"report destination is a directory: {resolved}")
+            if resolved.exists() and not resolved.is_file():
+                return  # a device is written through directly
+            ancestor = resolved.parent
+            while not ancestor.exists():
+                ancestor = ancestor.parent
+            if not ancestor.is_dir():
+                raise ValueError(
+                    f"the report destination sits under a non-directory: {ancestor}"
+                )
+            if not os.access(ancestor, os.W_OK):
+                raise ValueError(
+                    f"the report destination's directory is not writable: {ancestor}"
+                )
+
         sources, texts = [], []
         for index, entry in enumerate(inputs, 1):
             source, data = _source(*entry)
@@ -444,8 +462,11 @@ def compare(context, argv):
         if not args.quiet:
             for source in sources:
                 label = source.get("path") or f"book #{source['book_id']}"
+                reason = source.get("reason")
+                suffix = f"; {reason}" if reason else ""
                 print(
-                    f"{source['input']}: {label} ({source['format']}, {source['coverage']})"
+                    f"{source['input']}: {label} ({source['format']}, "
+                    f"{source['coverage']}){suffix}"
                 )
         for pair in pairs:
             print(

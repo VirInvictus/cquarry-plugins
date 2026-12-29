@@ -830,6 +830,20 @@ class TestIssue164VerbExits(PluginTestCase):
         self.assertEqual(code, 2, out + err)
         self.assertIn("not a directory", err)
 
+    def test_a_malformed_format_path_is_reported_in_text_mode(self) -> None:
+        # The #160 error bucket recorded the row but the text report hid it
+        # and the summary omitted it (#221).
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET path = '../escape' WHERE id = 1")
+            conn.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name) "
+                "VALUES (1, 'EPUB', 100, 'Fixture')"
+            )
+        code, out, err = self.run_verb(["scan"], capabilities=("read",))
+        self.assertEqual(code, 0, err or out)
+        self.assertIn("invalid catalogued format path", out)
+        self.assertRegex(out, r"summary: .*1 error")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -247,9 +247,19 @@ def _objects(text, options):
         data = data.get("books")
     if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
         raise ListError('a JSON list needs an array of objects, or {"books": [...]}')
-    headers = list(dict.fromkeys(str(key) for row in data for key in row))
+    headers = []
+    spellings = {}
+    for row in data:
+        for key in row:
+            folded = str(key).casefold()
+            if folded not in spellings:
+                spellings[folded] = str(key)
+                headers.append(str(key))
     columns = _columns(headers, options.mapping, 0)
     for number, row in enumerate(data, 1):
+        # JSON keys vary in case across rows ("ISBN" vs "isbn"); the
+        # column resolves against each row's own spelling (#213).
+        lookup = {str(key).casefold(): key for key in row}
         yield (
             number,
             {
@@ -259,7 +269,11 @@ def _objects(text, options):
                         for position in positions
                         if (
                             text := _unwrap(
-                                name, _json_text(name, row.get(headers[position]))
+                                name,
+                                _json_text(
+                                    name,
+                                    row.get(lookup.get(headers[position].casefold())),
+                                ),
                             )
                         )
                     ),
@@ -277,7 +291,9 @@ def _lines(text, options):
 
         def group(match):
             # Python group names allow no colon, so identifier:isbn gets a stand-in.
-            name = {"author": "authors"}.get(match[1].lower(), match[1].lower())
+            name = {"author": "authors", "isbn": "identifier:isbn"}.get(
+                match[1].lower(), match[1].lower()
+            )
             if not valid_field(name):
                 raise ListError(f"unknown field {match[1]!r} in the text pattern")
             names[f"field{len(names)}"] = name

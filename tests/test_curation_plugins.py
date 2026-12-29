@@ -7,6 +7,7 @@ import json
 import shlex
 import unittest
 import zipfile
+from pathlib import Path
 from struct import pack
 from base64 import b64decode
 from subprocess import CompletedProcess
@@ -1540,6 +1541,83 @@ class TestIssue168Regressions(PluginTestCase):
                 bad,
             )
             self.assertEqual(rc, 2, out + err)
+
+
+class TestAuditedRemainders(PluginTestCase):
+    """#220: the unshipped #153/#155 remainders."""
+
+    PLUGIN_NAME = "audit_isbns"
+
+    def test_epub_text_decodes_entities(self):
+        # The verdict path unescapes HTML entities; the shared epub_text
+        # must read the same bytes the same way, so an entity-encoded
+        # ISBN is found in both (#220).
+        import zipfile
+
+        source = self.tmp / "entities.epub"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr(
+                "META-INF/container.xml",
+                '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                "<rootfiles><rootfile full-path='content.opf'/></rootfiles></container>",
+            )
+            archive.writestr("content.opf", "<package/>")
+            archive.writestr(
+                "text.xhtml",
+                "<p>Copyright &copy; 2019. ISBN 978&#8209;0&#8209;14&#8209;"
+                "044568&#8209;8.</p>",
+            )
+        plugin = load_plugin("audit_isbns")
+        text = plugin.epub_text(str(source))
+        self.assertIsNotNone(text)
+        # The entities are decoded, so the scanners see what a reader sees.
+        self.assertIn("\u00a9", text)
+        self.assertNotIn("&#", text)
+
+    def test_pdf_evidence_covers_the_tail_window(self):
+        # The verdict's pdf_text reads the last PDF_TAIL_PAGES pages; the
+        # evidence units must cover the same windows (#220).
+        plugin = load_plugin("audit_isbns")
+        pages = {n: f"page {n} filler" for n in range(1, 101)}
+        pages[99] = "Copyright 2019. ISBN 9780140445688."
+
+        def fake_run(cmd):
+            first, last = int(cmd[2]), int(cmd[4])
+            return "".join(pages[n] + "\f" for n in range(first, last + 1))
+
+        with (
+            mock.patch.object(plugin, "pdf_page_count", return_value=100),
+            mock.patch.object(plugin, "_run", side_effect=fake_run),
+        ):
+            units, total, complete = plugin._located_units(Path("/nowrite.pdf"), "pdf")
+        covered = [unit[0]["page"] for unit in units]
+        self.assertEqual(covered[:3], [1, 2, 3])
+        self.assertEqual(covered[-3:], [98, 99, 100])
+        self.assertFalse(complete)
+
+    def test_content_duplicates_json_preflight_refuses_a_directory(self):
+        # The fingerprinting pass must not run for a destination that
+        # cannot be written (#220).
+        target = self.tmp / "report-dir"
+        target.mkdir()
+        rc, out, err = self.run_verb(
+            ["scan", "--json", str(target)], plugin_name="content_duplicates"
+        )
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("directory", err)
+
+    def test_compare_text_names_the_reason(self):
+        # A failed extraction used to print a bare coverage label; the
+        # reason explains it (#220).
+        empty = self.tmp / "empty.txt"
+        empty.write_text("x")
+        other = self.tmp / "other.txt"
+        other.write_text(" ".join(f"word{i}" for i in range(40)))
+        rc, out, err = self.run_verb(
+            ["compare", "--file", str(empty), "--file", str(other)],
+            plugin_name="content_duplicates",
+        )
+        self.assertIn(";", out)
 
 
 if __name__ == "__main__":

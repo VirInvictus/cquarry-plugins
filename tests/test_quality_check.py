@@ -2490,3 +2490,23 @@ class TestCliCorrectnessWave(PluginTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_cover_float_options_reject_nan_and_inf(self) -> None:
+        # nan slips past every ordering comparison and inf is a limit no
+        # cover has; both are usage errors, not silent no-op checks (#222).
+        for flag, value in (
+            ("--cover-size", "nan"),
+            ("--cover-size", "inf"),
+            ("--cover-aspect", "nan"),
+            ("--cover-tolerance", "inf"),
+        ):
+            with self.subTest(flag=flag, value=value):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = run_plugin_verb(
+                        self._manifest(),
+                        self._context(False),
+                        ["check", flag, value, "--ids", "1"],
+                    )
+                self.assertEqual(code, 2)
+                self.assertIn("finite", err.getvalue())

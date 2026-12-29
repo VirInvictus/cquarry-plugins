@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import csv
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -24,11 +25,22 @@ def _check_report_path(context, path, source):
         raise ValueError("report destination is inside the library")
     if path.resolve() == source.expanduser().resolve():
         raise ValueError("--json and --input need different paths")
-    if path.resolve().is_dir():
-        raise ValueError(f"report destination is a directory: {path.resolve()}")
-    parent = path.parent.resolve()
-    if parent.exists() and not parent.is_dir():
-        raise ValueError(f"report parent is not a directory: {parent}")
+    resolved = path.resolve()
+    if resolved.is_dir():
+        raise ValueError(f"report destination is a directory: {resolved}")
+    if resolved.exists() and not resolved.is_file():
+        return  # a device is written through directly
+    ancestor = resolved.parent
+    while not ancestor.exists():
+        ancestor = ancestor.parent
+    if not ancestor.is_dir():
+        raise ValueError(
+            f"the report destination sits under a non-directory: {ancestor}"
+        )
+    if not os.access(ancestor, os.W_OK):
+        raise ValueError(
+            f"the report destination's directory is not writable: {ancestor}"
+        )
 
 
 def _parser(verb, description):
@@ -113,6 +125,10 @@ def _prepare(context, args):
         raise ValueError("--no-header needs --map with column numbers")
     if (args.match_mode == "identifier") != (args.id_type is not None):
         raise ValueError("--match-mode identifier and --id-type need each other")
+    if args.id_type is not None and not args.id_type.strip():
+        raise ValueError("--id-type may not be blank")
+    if args.text_pattern is not None and not args.text_pattern.strip():
+        raise ValueError("--text-pattern may not be blank")
     args.mapping = lists.parse_map(args.map)
     id_type = (args.id_type or "isbn").strip().lower()
     rows = lists.read(path, args)

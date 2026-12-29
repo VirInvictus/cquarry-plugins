@@ -39,12 +39,18 @@ class _Page(HTMLParser):
         self.has_text = False
         self.is_jacket = False
         self._skip = 0
+        self._in_style = False
 
     def handle_starttag(self, tag, attrs):
-        values = {name: value or "" for name, value in attrs}
+        # Namespaced serializations (<xhtml:a>, <svg:image ns0:href=...>)
+        # carry the same meaning as their plain forms (#214).
+        tag = tag.rpartition(":")[2] or tag
+        values = {
+            (name.rpartition(":")[2] or name): (value or "") for name, value in attrs
+        }
         self.anchors.update(
             value
-            for name in ("id", "xml:id", *(("name",) if tag == "a" else ()))
+            for name in ("id", *(("name",) if tag == "a" else ()))
             if (value := values.get(name))
         )
         if tag in ("a", "area") and values.get("href"):
@@ -68,21 +74,28 @@ class _Page(HTMLParser):
             )
         elif tag in ("h1", "h2"):
             self.is_jacket |= values.get("class", "").startswith("calibrerescale")
-        self.media += _CSS_URL.findall(values.get("style", ""))
+        self.media += _CSS_URL.findall(
+            re.sub(r"/\*.*?\*/", " ", values.get("style", ""), flags=re.S)
+        )
+        self._in_style = tag == "style"
         self._skip += tag in ("head", "script", "style")
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
         self._skip -= tag in ("head", "script", "style")
+        self._in_style = False
 
     def handle_endtag(self, tag):
         if tag in ("head", "script", "style"):
             self._skip = max(0, self._skip - 1)
+            self._in_style = False
 
     def handle_data(self, data):
         self.has_text |= not self._skip and bool(data.strip())
-        if self._skip:
-            self.media += _CSS_URL.findall(data)
+        # A style body's url() references are real; a script body or a
+        # CSS comment mentioning a file is not (#214).
+        if self._skip and self._in_style:
+            self.media += _CSS_URL.findall(re.sub(r"/\*.*?\*/", " ", data, flags=re.S))
 
 
 def _decode(raw):
@@ -112,6 +125,22 @@ def _resolve(uri, base):
     return target, unquote(parts.fragment)
 
 
+#: Far above any real chapter, stylesheet, or package document.
+MAX_MEMBER_BYTES = 32 * 1024 * 1024
+
+
+def read_member(archive, member) -> bytes:
+    """Read one whole member (a name or a ZipInfo). zipfile never returns
+    more than the declared size, so refusing on that bounds the read (#214)."""
+    info = archive.getinfo(member) if isinstance(member, str) else member
+    if info.file_size > MAX_MEMBER_BYTES:
+        raise ValueError(
+            f"{member if isinstance(member, str) else member.filename} expands to "
+            f"{info.file_size:,} bytes (limit {MAX_MEMBER_BYTES:,})"
+        )
+    return archive.read(info)
+
+
 class _Book:
     def __init__(self, path):
         self.pages = {}
@@ -123,21 +152,23 @@ class _Book:
                 lower = name.lower()
                 if lower.endswith((*_HTML, ".ncx")):
                     page = _Page()
-                    page.feed(_decode(archive.read(member)))
+                    page.feed(_decode(read_member(archive, member)))
                     page.close()
                     self.pages[name] = page
                 elif lower.endswith(".css"):
-                    self.styles[name] = _CSS_URL.findall(_decode(archive.read(member)))
+                    self.styles[name] = _CSS_URL.findall(
+                        _decode(read_member(archive, member))
+                    )
             self.manifest = self._manifest(archive)
 
     @staticmethod
     def _manifest(archive):
         names = set()
         try:
-            container = ET.fromstring(archive.read("META-INF/container.xml"))
+            container = ET.fromstring(read_member(archive, "META-INF/container.xml"))
             for package in container.iterfind(".//{*}rootfile"):
                 opf = posixpath.normpath(unquote(package.get("full-path", "")))
-                for item in ET.fromstring(archive.read(opf)).iterfind(
+                for item in ET.fromstring(read_member(archive, opf)).iterfind(
                     "./{*}manifest/{*}item"
                 ):
                     if resolved := _resolve(item.get("href", ""), opf):
