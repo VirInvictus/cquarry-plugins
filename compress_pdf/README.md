@@ -49,11 +49,12 @@ Appearance is compared on small page images. It catches missing or moved
 content, not reduced sharpness, so set `--min-image-ppi` when fine detail
 matters.
 
-A missing or failing check tool holds the copy, and the report carries the
-reason. The `verification` field covers text, `render` covers appearance and
-resolution, and `structure` lists what was lost and what was not checked.
-Image-only pages have no text evidence, so their `verification` label stays
-unavailable; that is a label, not a hold. Exports remain derived reading
+A missing or failing preflight tool holds the copy, and the report carries
+the reason. The `verification` field covers text, `render` covers appearance
+and resolution, and `structure` lists what was lost and what was not
+checked; when those evidence tools are unavailable, their fields carry
+labels instead of holds, and image-only pages have no text evidence, so
+their `verification` label stays unavailable. Exports remain derived reading
 copies.
 Exports use a new path outside the library, including on filesystems
 without hard links.

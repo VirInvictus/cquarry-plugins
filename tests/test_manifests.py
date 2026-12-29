@@ -412,7 +412,7 @@ class TestVerbDeclarations(unittest.TestCase):
                                     check="append-is-array",
                                 ):
                                     if (
-                                        getattr(action, "action", None) == "append"
+                                        isinstance(action, argparse._AppendAction)
                                         and schema.get("type") != "array"
                                     ):
                                         self.fail(

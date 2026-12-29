@@ -266,7 +266,8 @@ def _check_report_destination(context, path) -> None:
     if resolved.is_dir():
         raise ValueError(f"report destination is a directory: {path}")
     if resolved.exists() and not resolved.is_file():
-        # A device (or FIFO) is written through directly.
+        # An existing non-regular destination (a device such as /dev/null)
+        # accepts the report without a staged write into its parent.
         return
     ancestor = resolved.parent
     while not ancestor.exists():

@@ -76,9 +76,12 @@ is specific to each plugin.
   JSON output can also save the same report with `--json FILE` outside the
   library. Its normal output format and exit status still apply when the
   report is saved. For every verb with a JSON report, the file and stdout
-  JSON are identical, and a failed report write emits no stdout. Interactive
-  progress stays out of JSON reports. The pager is opt-in for text written
-  to stdout.
+  JSON are identical, and interactive progress stays out of JSON reports.
+  The verbs whose report is written before stdout (Library Codes, Compress
+  PDF, Comments Census, Conversion Overrides, Verify Formats) emit no
+  stdout when the report write fails; the rest print their report and then
+  save the file, so a refused report destination is exit 2 with the stdout
+  report already shown. The pager is opt-in for text written to stdout.
 - **Quiet mode** suppresses progress or detail while retaining results and
   errors.
 - **Writes** go through PlanGate and WriteGate, with the host's apply and
@@ -86,7 +89,7 @@ is specific to each plugin.
   failed apply is reflected in the saved file and the stdout payload where
   the verb emits one on failure; Modify EPUB and Count Pages carry `applied`
   and `exit_code` in those reports, and Manage Series, Resize Cover, Tag
-  Mapper, and Import List refuse with exit 2 on a failed apply without
+  Mapper, and Import List surface the apply's own exit code without
   emitting a JSON report.
 - **State.** Persistent exemptions and exclusions use the host library key
   (UUID first, path hash for libraries without a UUID). Reads fall back to the
