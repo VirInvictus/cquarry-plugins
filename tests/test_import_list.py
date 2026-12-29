@@ -49,11 +49,13 @@ class TestLists(unittest.TestCase):
         self.assertEqual(row.values["rating"], "5")
 
     def test_storygraph_and_librarything_authors(self):
-        (row,) = self.read(
+        row, uid = self.read(
             "Title,Authors,Contributors,ISBN/UID,Format,Read Status,Star Rating\n"
             'Good Omens,"Terry Pratchett, Neil Gaiman",,9780060853983,paperback,'
             "read,4.25\n"
+            "Zine,Someone,,B08FHBV4ZX,digital,read,\n"
         )
+        self.assertEqual(uid.values["identifier:isbn"], "")
         self.assertEqual(row.authors, ["Terry Pratchett", "Neil Gaiman"])
         self.assertEqual(row.values["identifier:isbn"], "9780060853983")
         self.assertEqual(row.values["rating"], "4.25")
@@ -493,6 +495,7 @@ class TestImportList(PluginTestCase):
             ("rating", "9", "not between 0 and 5"),
             ("series_index", "two", "not a number"),
             ("isbn", "123", "not a valid ISBN"),
+            ("languages", "Klingonese", "unknown language"),
         ):
             field = "series" if column == "series_index" else column
             text = f"title,series,{column}\nEmma,S,\nDune,S,{value}\n"
@@ -523,6 +526,21 @@ class TestImportList(PluginTestCase):
             )
             self.assertEqual(rc, 0, err)
             self.assertEqual(self.books()["Dune"]["rating"], stored)
+
+    def test_ancient_years(self):
+        self.library({"title": "Iliad"}, {"title": "Beowulf"})
+        rc, report, err = self.run_list(
+            "sync",
+            "--update",
+            "pubdate",
+            "--create-missing",
+            apply=True,
+            text="title,pubdate,series\nIliad,-750,\nBeowulf,800,\nOdyssey,-725,Epic\n",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(report["books"][0]["changes"], [])
+        self.assertEqual(self.books()["Beowulf"]["pubdate"][:10], "0800-01-01")
+        self.assertEqual(self.books()["Odyssey"]["series"], "Epic")
 
     def test_usage_errors(self):
         self.library({"title": "Dune"})

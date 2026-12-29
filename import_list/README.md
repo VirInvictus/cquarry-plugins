@@ -56,7 +56,8 @@ a leading "by" are removed. Goodreads titles such as `Dune (Dune, #1)` also
 give the series. `--no-tidy` turns this off.
 
 Goodreads and LibraryThing keep further authors in a separate column, which is
-not read.
+not read. StoryGraph puts its own ID in the ISBN column when a book has no
+ISBN, and those are ignored.
 
 ## Matching
 
@@ -80,8 +81,8 @@ They count the header, but not line breaks inside a cell.
 `sync` needs at least one of these:
 
 - `--update FIELD,...` copies those fields to matched books. An empty cell
-  changes nothing, and neither does a rating of 0. Other ratings are rounded to
-  half stars.
+  changes nothing, and neither does a rating of 0 or a year before 1, which
+  Calibre cannot store. Other ratings are rounded to half stars.
 - `--add-tag TAG` tags every matched book. Tags are added to the ones a book
   has. `--replace-tags` with `--update tags` replaces them.
 - `--create-missing` adds an empty book for each missing row that has a title

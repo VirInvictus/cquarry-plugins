@@ -6,6 +6,8 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from .matching import isbn13
+
 FORMATS = {".csv": "csv", ".tsv": "tsv", ".tab": "tsv", ".json": "json", ".txt": "text"}
 FIELDS = (
     "title",
@@ -160,20 +162,22 @@ def _columns(headers, mapping, width):
     return found
 
 
-def _authors_style(headers, mapping):
-    """How a recognized export writes its authors, unless --map chose the column."""
-    names = {header.strip().lower() for header in headers}
-    if "authors" in mapping:
-        return None
-    if "isbn/uid" in names:
-        # StoryGraph: "Terry Pratchett, Neil Gaiman".
-        return lambda text: " & ".join(part.strip() for part in text.split(","))
-    if "primary author" in names:
-        # LibraryThing: "Doctorow, Cory".
-        return lambda text: " ".join(
-            part.strip() for part in reversed(text.split(",", 1))
-        )
-    return None
+def _restyle(values, names, mapping):
+    """Undo how a recognized export writes a field, unless --map chose the column."""
+    authors = values.get("authors")
+    if authors and "authors" not in mapping:
+        if "isbn/uid" in names:
+            # StoryGraph: "Terry Pratchett, Neil Gaiman".
+            values["authors"] = " & ".join(authors.split(","))
+        elif "primary author" in names:
+            # LibraryThing: "Doctorow, Cory".
+            last_first = authors.split(",", 1)
+            values["authors"] = " ".join(map(str.strip, reversed(last_first)))
+    if "isbn/uid" in names and "identifier:isbn" not in mapping:
+        # StoryGraph puts its own ID here when a book has no ISBN.
+        if not isbn13(values["identifier:isbn"]):
+            values["identifier:isbn"] = ""
+    return values
 
 
 def _table(text, options):
@@ -205,7 +209,6 @@ def _table(text, options):
         # LibraryThing's Date is the publication year.
         mapping = {"pubdate": "date"} | mapping
     columns = _columns(headers, mapping, width)
-    restyle = _authors_style(headers, mapping)
     for number, record in enumerate(records, first):
         values = {
             name: next(
@@ -219,9 +222,7 @@ def _table(text, options):
             )
             for name, positions in columns.items()
         }
-        if restyle and values.get("authors"):
-            values["authors"] = restyle(values["authors"])
-        yield number, values
+        yield number, _restyle(values, names, mapping)
 
 
 def _json_text(name, value):

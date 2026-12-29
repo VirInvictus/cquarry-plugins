@@ -30,8 +30,11 @@ def _stars(text, name):
 
 
 def _date(text, name):
+    """An ISO date, or None for a year before 1, which Calibre cannot store."""
+    if re.fullmatch(r"-\d{1,4}|0+", text.strip()):
+        return None
     match = re.fullmatch(
-        r"(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?(?:[T ].*)?", text.strip()
+        r"(\d{1,4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?(?:[T ].*)?", text.strip()
     )
     if match:
         try:
@@ -171,7 +174,7 @@ class Updater:
             same = not value or value == current
         elif kind == "datetime":
             value = _date(text, name)
-            same = str(current or "")[:10] == value
+            same = value is None or str(current or "")[:10] == value
         else:
             value = self._spell(name, text) if kind == "text" else text
             same = value == current
@@ -203,6 +206,8 @@ class Updater:
             if current.startswith("0101-"):
                 # Calibre's mark for a date that was never set.
                 current = None
+            if value is None:
+                return None
             action = plan.plan_set_pubdate
         elif name == "rating":
             value = _stars(text, name)
@@ -219,6 +224,8 @@ class Updater:
 
             current = book["languages"]
             value = [canonical_language(part) for part in _split(text)]
+            if any(not re.fullmatch("[a-z]{3}", code) for code in value):
+                raise ValueProblem(f"unknown language in {text!r}")
             if _same_words(value, current):
                 return None
             action = plan.plan_set_languages
@@ -290,8 +297,8 @@ class Updater:
             ],
             target: f"{series} [{index:g}]",
         }
-        if pubdate:
-            after["pubdate"] = pubdate = _date(pubdate, "pubdate")
+        if pubdate and (pubdate := _date(pubdate, "pubdate")):
+            after["pubdate"] = pubdate
         action = self.context.plan.plan_create_series_book(
             row.title,
             after["authors"],
