@@ -200,6 +200,20 @@ class TestManifestContract(unittest.TestCase):
                 self.assertIn(_load_manifest(plugin_dir)["upstream"]["source"], readme)
                 self.assertIn("GPL-3", readme)
 
+    def test_readmes_leave_version_floors_to_the_plugin_table(self) -> None:
+        # The table is checked against the manifests; restated floors drifted.
+        for plugin_dir in PLUGIN_DIRS:
+            readme = (REPO / plugin_dir / "README.md").read_text(encoding="utf-8")
+            with self.subTest(plugin=plugin_dir):
+                self.assertNotRegex(
+                    readme, r"[Rr]equires\s+(?:CalibreQuarry|cquarry)\s+\d"
+                )
+
+    def test_docs_use_no_em_dashes(self) -> None:
+        for path in REPO.glob("**/*.md"):
+            with self.subTest(path=path.relative_to(REPO)):
+                self.assertNotIn("\u2014", path.read_text(encoding="utf-8"))
+
     def test_all_python_sources_free_of_syntax_warnings(self) -> None:
         from tests._harness import find_syntax_warnings
 

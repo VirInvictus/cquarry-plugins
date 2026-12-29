@@ -1,5 +1,34 @@
 # Patchnotes
 
+## v0.36.1 (2026-12-28): Keep the full baseline on scoped updates and reconcile the plugin docs
+
+`verify_formats` 0.3.1 fixes two ways it could lose track of files:
+
+- `baseline --update` with `--ids` or `--formats` rewrote the baseline with
+  only the selected entries and lost the trusted hash of every other file.
+  Those entries are now kept. If you have run a scoped update, the entries it
+  dropped are gone, so run a full `baseline --update` once you trust the files.
+- A mistyped ID such as `--ids abc` was ignored, so a scan could check nothing
+  and exit 0. It is now an error.
+
+`--search` was accepted and then refused as unfinished. It now works on `scan`
+and `baseline`. `--id` works as an alias for `--ids`.
+
+Documentation:
+
+- `spec.md` states the shared storage and report rules once, then gives each
+  plugin one section. Several contracts had been split across distant
+  paragraphs, and `verify_formats` was missing (#173).
+- Plugin READMEs and the crosswalk now state the selector rules, options,
+  defaults, and quiet output the code has. That includes the `fix` keys that
+  need a selection, the `count_pages` apply rule, and the `spot_check` review
+  commands (#172).
+- The `quality_check` README lists every key that `exclude --check` accepts,
+  and a test keeps the list complete.
+- Eight READMEs restated minimum versions, most of them outdated. They now
+  point to the plugin table, which is tested against the manifests.
+- The `verify_formats` README is rewritten as a command reference.
+
 ## v0.36.0 (2026-12-28): Scoped renames, recoverable format removal and bulk format reads
 
 `find_duplicates` 0.11.0 (#171):

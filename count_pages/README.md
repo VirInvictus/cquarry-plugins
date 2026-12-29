@@ -12,7 +12,7 @@ Estimate or download page counts and report word and readability metrics.
 The calculation sources retain their upstream notices. The bundled NLTK
 source carries its Apache 2.0 notice in `_calibre_vendor/nltk_lite`.
 
-Requires CalibreQuarry 3.103.0 and cquarry 2.19.2 or newer.
+See the [plugin table](../README.md#plugins) for minimum host and engine versions.
 
 ```text
 cquarry plugin run --library METADATA_DB count_pages estimate --ids 21,22 --metrics pages,words --algorithm ade
@@ -22,10 +22,13 @@ cquarry plugin run --library METADATA_DB count_pages totals --native-pages --col
 
 Estimate runs the upstream algorithms using the existing `calibre-debug`
 executable. It accepts `paragraphs`, `viewer`, `ade`, and `chars`, and reads
-native PDF and comic page counts. Use a repeatable `--column METRIC=LABEL`
+native PDF and comic page counts. `--metrics` defaults to `pages` and
+`--algorithm` to `paragraphs`. Use a repeatable `--column METRIC=LABEL`
 or `--native-pages` to plan writes. Column targets must be editable integer
 or float columns.
 Use the host's `--apply` and `--backup-dir` before the plugin name to execute.
+Apply requires `--ids` or `--search`. Without a selector, a preview covers the
+whole library and apply exits 2.
 If any selected book returns an error, the run reports it and cancels all
 writes. Requesting an unavailable metric, such as words for a comic, is a
 book error. The report still shows any metrics available for that book.
@@ -62,6 +65,6 @@ for a separate machine report. `totals --quiet` prints the selection and
 metric summaries on one line. JSON output uses the same fields with or
 without `--quiet`.
 
-Download sources are `goodreads`, `lubimyczytac.pl`, `skoob`,
+Download sources are `goodreads` (the default), `lubimyczytac.pl`, `skoob`,
 `databazeknih.cz`, `cbdb.cz`, and `babelio.com`. Repeat `--source` to
 try providers in the listed command order.

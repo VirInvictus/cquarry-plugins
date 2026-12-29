@@ -66,10 +66,24 @@ def _sha256_file(path: Path) -> str:
 
 def _scoped_books(context, ids=None, search=None):
     """The scoped book rows, or (None, reason) when the scope is bad."""
-    del search  # the search seam lands with the reconcile slice (#132)
+    from cquarry.search import ParseException
+
     books = {book["id"]: book for book in context.db.get_all_books()}
-    if ids:
-        wanted = {int(x) for x in str(ids).split(",") if x.strip().isdigit()}
+    if search is not None:
+        if not search.strip():
+            return None, "--search may not be blank"
+        try:
+            matched = set(context.db.search(search))
+        except ParseException as exc:
+            return None, f"invalid --search: {exc}"
+        return [books[i] for i in sorted(matched & books.keys())], None
+    if ids is not None:
+        try:
+            wanted = {int(x) for x in ",".join(ids).split(",") if x.strip()}
+        except ValueError as exc:
+            return None, f"invalid --ids: {exc}"
+        if not wanted:
+            return None, "--ids may not be blank"
         missing = wanted - set(books)
         if missing:
             return None, f"book id(s) not in this library: {sorted(missing)}"
@@ -194,8 +208,9 @@ def _scan(context, argv: list[str]) -> int:
         allow_abbrev=False,
         description="Structural verification of catalogued formats.",
     )
-    ap.add_argument("--ids", default=None)
-    ap.add_argument("--search", default=None)
+    scope = ap.add_mutually_exclusive_group()
+    scope.add_argument("--ids", "--id", action="append", default=None)
+    scope.add_argument("--search", default=None, help="Calibre search expression")
     ap.add_argument("--formats", default=None)
     ap.add_argument("--deep", action="store_true")
     ap.add_argument("--epubcheck", action="store_true")
@@ -203,11 +218,6 @@ def _scan(context, argv: list[str]) -> int:
     ap.add_argument("--json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
-    if args.search:
-        raise ValueError(
-            "--search scoping lands with the reconcile slice; use --ids for now"
-        )
-
     books, reason = _scoped_books(context, args.ids, args.search)
     if books is None:
         raise ValueError(reason)
@@ -333,18 +343,14 @@ def _baseline(context, argv: list[str]) -> int:
     )
     ap.add_argument("--update", action="store_true")
     ap.add_argument("--verify-hashes", action="store_true")
-    ap.add_argument("--ids", default=None)
-    ap.add_argument("--search", default=None)
+    scope = ap.add_mutually_exclusive_group()
+    scope.add_argument("--ids", "--id", action="append", default=None)
+    scope.add_argument("--search", default=None, help="Calibre search expression")
     ap.add_argument("--formats", default=None)
     ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
-    if args.search:
-        raise ValueError(
-            "--search scoping lands with the reconcile slice; use --ids for now"
-        )
-
     books, reason = _scoped_books(context, args.ids, args.search)
     if books is None:
         raise ValueError(reason)
@@ -455,8 +461,18 @@ def _baseline(context, argv: list[str]) -> int:
                     }
                 )
 
-    removed = sorted(set(prior) - set(entries))
+    # A scoped pass says nothing about the rest of the baseline, so an update
+    # must carry those trusted digests over.
+    kept = {}
+    if args.ids is not None or args.search is not None or args.formats:
+        book_ids = {str(book["id"]) for book in books}
+        for key, entry in prior.items():
+            book_id, _, fmt = key.partition(":")
+            if book_id not in book_ids or not _scoped_formats({fmt: 0}, args.formats):
+                kept[key] = entry
+    removed = sorted(prior.keys() - entries.keys() - kept.keys())
     counts["removed_from_scope"] = len(removed)
+    counts["kept_out_of_scope"] = len(kept)
 
     anomalies = counts["bitrot"] + counts["missing"]
     if args.update:
@@ -465,7 +481,7 @@ def _baseline(context, argv: list[str]) -> int:
             "library_key": context.library_key(),
             "created": manifest.get("created") or now,
             "updated": now,
-            "entries": entries,
+            "entries": {**kept, **entries},
         }
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = manifest_path.with_name(manifest_path.name + f".tmp-{time.time_ns()}")
@@ -709,7 +725,7 @@ def _reconcile(context, argv: list[str]) -> int:
         "defect; opt-in because the ledger location is the caller's "
         "configuration choice",
     )
-    ap.add_argument("--ids", default=None)
+    ap.add_argument("--ids", "--id", action="append", default=None)
     ap.add_argument("--formats", default=None)
     ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--json", default=None)

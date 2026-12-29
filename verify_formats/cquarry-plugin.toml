@@ -4,7 +4,7 @@
 
 schema = 1
 name = "verify_formats"
-version = "0.3.0"
+version = "0.3.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -39,6 +39,7 @@ type = "array"
 items = { type = "integer" }
 separator = ","
 selects = "ids"
+flag = "--id"
 description = "Comma-separated book ids to scope the scan"
 
 [verbs.scan.input.properties.search]
@@ -96,6 +97,7 @@ type = "array"
 items = { type = "integer" }
 separator = ","
 selects = "ids"
+flag = "--id"
 description = "Comma-separated book ids to scope the pass"
 
 [verbs.baseline.input.properties.search]
@@ -145,6 +147,7 @@ type = "array"
 items = { type = "integer" }
 separator = ","
 selects = "ids"
+flag = "--id"
 description = "Comma-separated book ids to scope the pass"
 
 [verbs.reconcile.input.properties.formats]

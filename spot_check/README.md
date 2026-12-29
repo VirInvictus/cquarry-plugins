@@ -4,7 +4,21 @@ Sample catalogued books for metadata and file-integrity defects.
 
 ```text
 cquarry plugin run --library METADATA_DB spot_check scan [--n N] [--seed N] [--report PATH] [--bundle PATH] [--review] [--batch N] [--review-prefix PATH] [--ledger PATH] [--include-reviewed] [--quiet]
+cquarry plugin run --library METADATA_DB spot_check scan --record VERDICTS_FILE --against IDS_FILE [--ledger PATH]
+cquarry plugin run --library METADATA_DB spot_check scan --worklist [--ledger PATH]
 ```
+
+| Option | Default |
+|---|---|
+| `--n` | 600 books |
+| `--report` | `spot_check_report.tsv` |
+| `--bundle` | `spot_check_bundle.txt` |
+| `--batch` | 100 books per review chunk |
+| `--review-prefix` | `spot_review` |
+| `--ledger` | `spot_check_verdicts.tsv` |
+
+The default paths are relative to the current directory. A run started inside
+the library folder is refused unless you name paths outside it.
 
 Output files must be outside the library. Use `scan --worklist` for existing
 BAD verdicts. Use `--record VERDICTS_FILE --against IDS_FILE` to import

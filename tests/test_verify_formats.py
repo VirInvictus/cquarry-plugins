@@ -134,6 +134,35 @@ class ScanTests(PluginTestCase):
         self.assertEqual(code, 2)
         self.assertIn("not in this library", err)
 
+    def test_selectors_narrow_the_scan(self):
+        for argv, scoped in (
+            (["--search", 'title:"=Scratch One"'], 1),
+            (["--search", "title:=Nothing"], 0),
+            (["--id", "1", "--ids", "2,1"], 2),
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = self.run_verb(
+                    ["scan", *argv, "--format", "json"], capabilities=("read",)
+                )
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(out)["books_scoped"], scoped)
+
+    def test_unusable_selectors_are_errors_not_a_clean_scan(self):
+        for verb in ("scan", "baseline"):
+            for argv, message in (
+                (["--ids", "abc"], "invalid --ids"),
+                (["--ids", "1,abc"], "invalid --ids"),
+                (["--ids", ""], "--ids may not be blank"),
+                (["--search", " "], "--search may not be blank"),
+                (["--search", "nosuchfield:("], "invalid --search"),
+            ):
+                with self.subTest(verb=verb, argv=argv):
+                    code, out, err = self.run_verb(
+                        [verb, *argv], capabilities=("read",)
+                    )
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertIn(message, err)
+
     def test_json_report_lands_outside_the_library(self):
         _install_format(
             self.scratch,
@@ -242,6 +271,35 @@ class BaselineTests(PluginTestCase):
         self.assertEqual(
             manifest["entries"]["1:EPUB"]["size"], self.live_path.stat().st_size
         )
+
+    def test_a_scoped_update_keeps_the_rest_of_the_baseline(self):
+        _install_format(self.scratch, 1, "PDF", _healthy_pdf_bytes())
+        other = _install_format(self.scratch, 2, "EPUB", b"second book")
+        self._baseline("--update")
+        before = self._manifest()["entries"]
+        self.assertEqual(set(before), {"1:EPUB", "1:PDF", "2:EPUB"})
+        self.live_path.write_bytes(b"baseline text, revised")
+        for scope in (
+            ["--ids", "1", "--formats", "EPUB"],
+            ["--search", 'title:"=Scratch One"'],
+            ["--formats", "epub"],
+        ):
+            with self.subTest(scope=scope):
+                _code, payload = self._baseline("--update", *scope)
+                after = self._manifest()["entries"]
+                self.assertEqual(set(after), set(before))
+                self.assertEqual(after["2:EPUB"]["sha256"], before["2:EPUB"]["sha256"])
+                self.assertNotEqual(
+                    after["1:EPUB"]["sha256"], before["1:EPUB"]["sha256"]
+                )
+                self.assertEqual(payload["removed_from_scope"], [])
+        # A format that left the catalogue is still dropped by a full pass.
+        other.unlink()
+        with db_connect(self.scratch) as conn:
+            conn.execute("DELETE FROM data WHERE book = 2")
+        _code, payload = self._baseline("--update")
+        self.assertEqual(payload["removed_from_scope"], ["2:EPUB"])
+        self.assertEqual(set(self._manifest()["entries"]), {"1:EPUB", "1:PDF"})
 
     def test_missing_file_fails_the_baseline(self):
         self._baseline("--update")

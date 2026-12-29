@@ -1,8 +1,8 @@
 # find_duplicates
 
 A 1:1 port of kiwidude68's **Find Duplicates** calibre plugin for the
-CalibreQuarry plugin system. Requires CalibreQuarry 4.21.0 and cquarry
-2.13.0 or newer.
+CalibreQuarry plugin system. See the [plugin table](../README.md#plugins)
+for minimum host and engine versions.
 
 ## Upstream provenance (attribution)
 
@@ -34,6 +34,13 @@ rank members and suggest a keeper per group. Choose criteria in priority
 order. Use `newest` to favor higher book IDs. When all criteria tie, the
 lower ID leads. JSON adds `suggested_keeper`, a map from group IDs to book
 IDs. Merge still requires `--keeper`.
+
+Defaults: `search` compares title and author (`--type titleauthor`) with
+`identical` matching for both, sorts groups by title, and uses soundex lengths
+of 6 for titles and 8 for authors. An identifier search compares `isbn`.
+`variations` lists `authors` with `similar` matching. `merge --fields` covers
+authors, tags, languages, identifiers, rating, pubdate, publisher, and
+comments. `rename --kind` is `authors`.
 
 ## Status
 

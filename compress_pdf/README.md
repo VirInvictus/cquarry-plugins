@@ -10,7 +10,7 @@ This original GPL-3.0-only plugin was adapted from
 [CalibreQuarry 3.102.0's compress_pdf.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/compress_pdf.py).
 The source is MIT-licensed. See [LICENSE.source](LICENSE.source).
 
-Requires CalibreQuarry 3.103.0 and cquarry 2.1.5 or newer.
+See the [plugin table](../README.md#plugins) for minimum host and engine versions.
 
 ```text
 cquarry plugin run --library METADATA_DB compress_pdf inspect --min-size-mb 50

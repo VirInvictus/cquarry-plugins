@@ -11,11 +11,12 @@ What every upstream surface item becomes in this repository. Row dispositions:
 - **declined**: with the recorded reason. A deviation without a twin is
   recorded, never silent.
 
-Sources: the enumeration wave over `~/.gitrepos/calibre_plugins` at `e14a679`
-(extract_isbn 1.6.7, find_duplicates 1.10.11, quality_check 1.15.0); path
-cites are upstream files. A check lands in code only after it has a row here.
+Sources: `~/.gitrepos/calibre_plugins` at `e14a679` for extract_isbn 1.6.7,
+find_duplicates 1.10.11, quality_check 1.15.0, count_pages 1.15.3, and
+manage_series 1.5.5, and at `9bb4e541` for modify_epub 1.8.15. Path cites are
+upstream files. A check lands in code only after it has a row here.
 
-## Conventions carried across all three ports
+## Conventions carried across the ports
 
 - Upstream's marked-ids mechanism (`db.set_marked_ids` + `marked:<text>`
   searches) becomes the plugin's report: id lists (CSV/JSON, pipe-ready).
@@ -131,7 +132,7 @@ The ported framework is the same loop with the report as the surface.
 | `check_excess_tags` (unique count minus exclusions > `maxTags` default 5) | ported | Config carried. |
 | `check_html_comments` / `check_no_html_comments` (closing-tag patterns) | ported (corrected) | Upstream bug recorded: a missing comma concatenates `</div>` + `</p>` into one pattern (`check_metadata.py:393-394`). The port carries the intended list; the bug is the recorded deliberate correction. |
 | `check_authors_commas` / `check_authors_no_commas` / `check_authors_case` | ported | Carried. |
-| `check_authors_non_alpha` (post-unidecode `[^A-Za-z'.,\- ]`) / `check_authors_non_ascii` (unidecode != raw) | substituted | Unidecode has no stdlib twin; the port carries a small NFKD-strip approximation and the row records the substitution (a non-ascii author the approximation folds differently is a possible false negative; noted). |
+| `check_authors_non_alpha` (post-unidecode `[^A-Za-z'.,\- ]`) / `check_authors_non_ascii` (unidecode != raw) | substituted | CLI report keys: `check_authors_non_alphabetic` and `check_authors_non_ascii`. Unidecode has no stdlib twin; the port carries a small NFKD-strip approximation and the row records the substitution (a non-ascii author the approximation folds differently is a possible false negative; noted). |
 | `check_authors_initials` (formatted initials != author, mode from config) | ported | The four modes (`A.B.`, `A. B.`, `A B`, `AB`) use upstream's formatter (`helpers.py:7-76`) with stricter initial recognition to preserve name words and punctuation. |
 | `check_titles_series` (title contains `-` or starts with a digit) | ported | Carried. |
 | `check_title_case` (titlecase comparison) | ported | calibre's `titlecase` algorithm ported locally (small, pure). |
@@ -168,13 +169,13 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | Fix | Disposition | Notes |
 |---|---|---|
 | `fix_swap_author_names` (FN LN <-> LN, FN; polarity from first author) | ported | Selection-only upstream: requires an explicit target in the port (recorded). WriteGate. |
-| `fix_reformat_initials` (alias `fix_author_initials`) (four modes) | ported | Same targeting note; WriteGate. |
-| `fix_ascii_authors` (alias `fix_author_ascii`) (unidecode rename) | substituted | The NFKD approximation (same substitution as the check). Names with no nonblank ASCII form are deferred. |
+| `fix_reformat_initials` (alias `fix_author_initials`) (four modes) | ported | Selection-only, as above. WriteGate. |
+| `fix_ascii_authors` (alias `fix_author_ascii`) (unidecode rename) | substituted | Selection-only, as above. The NFKD approximation (same substitution as the check). Names with no nonblank ASCII form are deferred. |
 | `fix_author_sort` / `fix_title_sort` (recompute + write) | ported | Through the host's sort seams. |
 | `check_fix_book_size` (stored size vs filesystem; `format_metadata(update_db=True)`) | ported | Upstream requires calibre >= 5.9's API; the port's equivalent is the host's format-metadata rescan; floor note in the manifest when pinned. |
 | `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported | `quality_check` reports folder drift and applies the repair through `PlanGate.plan_update_path` and `WriteGate`. |
 | `cleanup_opf_files` (save-to-disk orphan cleanup) | declined | On upstream's own warning: never run against the calibre library itself. Recorded. |
-| `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Preview and apply validate the header. The stdlib updater in `quality_check/mobi_exth.py` stages the update and calls `PlanGate.plan_replace_format`. WriteGate verifies the source digest and applies the replacement and size update. |
+| `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Selection-only, as above. Preview and apply validate the header. The stdlib updater in `quality_check/mobi_exth.py` stages the update and calls `PlanGate.plan_replace_format`. WriteGate verifies the source digest and applies the replacement and size update. |
 | `fix_normalize_fields` (NFC over text fields except the composite/excluded set) | ported | Exclusion list carried verbatim; writable fields apply through `PlanGate` (including `title` and writable text custom columns). Built-in tag and series renames respect `--ids` and `--search`. Editable custom series are normalized with their existing indices. Read-only columns are deferred. |
 | `fix_normalize_notes` (NFC over category notes; calibre >= 7 notes API) | ported | The whole-sidecar NFC pass plans through `PlanGate.plan_notes` and applies through `WriteGate.apply_notes` (the engine's calibre-debug dispatch behind the snapshot rail). `normalize_colnames` stays off: upstream's fix normalizes note docs, not colnames. An absent or already-normalized sidecar is an honest no-op (CalibreQuarry #113). |
 
@@ -195,13 +196,13 @@ and word-breaking semantics.
 | Upstream surface | CLI twin |
 |---|---|
 | Estimate over selected books, preferences-based format selection, or preferred output | `estimate --ids/--search --preferred-format`; reports the format used and any unsupported or unreadable input |
-| Paragraph APNX, calibre viewer, Adobe Digital Editions, custom characters per page (`statistics.py`) | `estimate --algorithm paragraphs/viewer/ade/chars --chars-per-page`; helper runs the matching upstream calculation |
+| Paragraph APNX, calibre viewer, Adobe Digital Editions, custom characters per page (`statistics.py`) | `estimate --algorithm paragraphs/viewer/ade/chars --chars-per-page` (default `paragraphs`); helper runs the matching upstream calculation |
 | Exact PDF, CBR, CBZ page counts | `estimate` chooses the native page-count path for those formats |
 | Standard or ICU word count | `estimate --metrics words` uses ICU by default. The standard counter runs with `--no-icu-words` or when ICU returns no count. |
 | Flesch Reading Ease (including German), Flesch-Kincaid grade, Gunning Fog | `estimate --metrics ease,grade,fog`, using the upstream tokenizer and formulae with the operator-supplied pinned English model |
-| Six page-download providers; selected provider or ordered configured providers; try all sources | `download --source` (repeatable), `--all-sources`. Network calls use the host gate. Failed responses are reported by source and the next provider is tried. |
+| Six page-download providers; selected provider or ordered configured providers; try all sources | `download --source` (repeatable, default `goodreads`), `--all-sources`. Network calls use the host gate. Failed responses are reported by source and the next provider is tried. |
 | Optional word and readability estimates alongside downloaded pages | `download --metrics` combines downloaded counts with local statistics and retains the count if a local metric is unavailable. |
-| Column routing, overwrite-existing, update-if-unchanged | Explicit metric-to-column mapping with `--column METRIC=LABEL`; `--native-pages` for native page rows; overwrite controls the plan |
+| Column routing, overwrite-existing, update-if-unchanged | Explicit metric-to-column mapping with `--column METRIC=LABEL`; `--native-pages` for native page rows; overwrite controls the plan. Apply requires `--ids` or `--search`. |
 | Show totals, count/average/range for selection | `totals --column METRIC=LABEL` over the same scope |
 | Per-library settings and ordered source preferences | Explicit repeatable flags, with automation supplying the same arguments for subsequent runs |
 | Background batch size, confirmation, job failures, marked results | Foreground per-book work and results, dry-run/apply, stdout reports, stderr diagnostics |

@@ -2,7 +2,7 @@
 
 Look up Library of Congress classifications and optionally store LCC or DDC.
 
-Use `--ids` (also accepted as `--id`) or `--search EXPR` for book selection. `--format json` reports lookups and planned writes on stdout. `--quiet` suppresses the banner and progress display.
+Use `--ids` (also accepted as `--id`) or `--search EXPR` for book selection. `--format json` reports lookups and planned writes on stdout. `--quiet` leaves the totals and suppresses the banner, progress, per-book results, review holds, and the hit rate by tag branch.
 
 Ctrl+C during lookup exits 130 before any identifier writes. The JSON report
 sets `interrupted` and `aborted` to true and `applied` to false. Responses
@@ -18,7 +18,7 @@ cquarry plugin run --library METADATA_DB --apply --backup-dir BACKUPS library_co
 ```
 
 The default is a dry run. Queries use the host's logged network capability.
-Select books by repeatable `--id` or hierarchical `--tag`. The default requests
+Select books by repeatable `--id`, `--search`, or hierarchical `--tag`. The default requests
 LCC. Use `--all-codes` (legacy alias `--write-ddc`) to include Dewey.
 `--sru-fallback` tries a title fragment after a clean ISBN miss and labels a
 result as work-level when the full title and author evidence agree. The
