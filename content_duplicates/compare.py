@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import html
 import json
-import os
 import re
 import subprocess
 import sys
@@ -420,24 +419,10 @@ def compare(context, argv):
                 for path, _, _ in inputs
             ):
                 raise ValueError("report path must be separate from all inputs")
-            resolved = report_path.resolve()
-            if resolved.is_dir():
-                raise ValueError(f"report destination is a directory: {resolved}")
-            if resolved.exists() and not resolved.is_file():
-                pass  # a device is written through directly
-            else:
-                ancestor = resolved.parent
-                while not ancestor.exists():
-                    ancestor = ancestor.parent
-                if not ancestor.is_dir():
-                    raise ValueError(
-                        f"the report destination sits under a non-directory: {ancestor}"
-                    )
-                if not os.access(ancestor, os.W_OK):
-                    raise ValueError(
-                        f"the report destination's directory is not writable: {ancestor}"
-                    )
+            # The rest is the host's own usability check (#227).
+            from cquarry_cli.output import validate_output_file
 
+            validate_output_file(str(report_path), context.db_path, create_parent=False)
         sources, texts = [], []
         for index, entry in enumerate(inputs, 1):
             source, data = _source(*entry)

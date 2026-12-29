@@ -811,7 +811,9 @@ def scan(context, argv: list[str]) -> int:
         return 2
 
 
-def _external_destination(path: Path, library: Path, label: str) -> Path:
+def _external_destination(
+    path: Path, library: Path, label: str, *, db_path: str | None = None
+) -> Path:
     path = path.expanduser()
     target = path.resolve()
     if target.is_relative_to(library) or (
@@ -820,6 +822,10 @@ def _external_destination(path: Path, library: Path, label: str) -> Path:
         raise ValueError(f"{label} destination is inside the library")
     if target.is_dir() or any(p.exists() and not p.is_dir() for p in target.parents):
         raise ValueError(f"{label} needs a file path")
+    # The host's usability check rides the same probe (#227).
+    from cquarry_cli.output import validate_output_file
+
+    validate_output_file(str(target), db_path, create_parent=False)
     return target
 
 
@@ -912,17 +918,23 @@ def _scan(context, argv: list[str]) -> int:
 
     library = context.library_dir.resolve()
     cache_path = (
-        _external_destination(args.cache, library, "cache") if args.cache else None
+        _external_destination(args.cache, library, "cache", db_path=context.db_path)
+        if args.cache
+        else None
     )
     misses_path = (
-        _external_destination(args.misses_file, library, "misses output")
+        _external_destination(
+            args.misses_file, library, "misses output", db_path=context.db_path
+        )
         if args.misses_file
         else None
     )
     if not args.no_cache and cache_path is not None and cache_path == misses_path:
         raise ValueError("cache and misses output need separate destinations")
     if args.json:
-        report_path = _external_destination(args.json, library, "report")
+        report_path = _external_destination(
+            args.json, library, "report", db_path=context.db_path
+        )
         protected = {
             misses_path
             or (context.cache_dir() / f"misses-{context.library_key()}.txt").resolve()

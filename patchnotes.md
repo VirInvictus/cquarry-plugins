@@ -1,5 +1,44 @@
 # Patchnotes
 
+## v0.42.0 (2026-12-29): Unify report preflight on the host check, and extend the CLI contract tests
+
+The report-destination preflight is now one contract backed by the host
+(#227): every plugin that accepts `--json` or `--output` keeps its
+library-containment and input-collision checks and delegates the rest
+(directory targets, the nearest existing ancestor, writability, /dev/null)
+to the host's `validate_output_file`, which walks the unresolved path so a
+dangling-symlink ancestor refuses before the run. Compress PDF's
+`_pdfinfo_fields` rides the shared probe wrapper, and the setup checks
+duplicated inside `_compress` are gone (the catalogued-replacement hold
+stays). The host floor rises to 5.13.2 in the nineteen plugins whose
+preflight now rides the host check, and Import List's floor is 5.26.0
+(#229): `--create-missing` adds a plain book for a series-less row,
+carrying the row's ISBN, instead of refusing.
+
+Import List 0.2.0 (#226): the comments read is one cached query instead of
+a per-book loop, and a blank `--update` refuses as a usage error even when
+`--add-tag` rides along.
+
+Resize Cover 0.2.0 (#225): the ImageMagick backend converts CMYK covers to
+sRGB like the Calibre worker, so both backends produce standard 3-component
+JPEGs.
+
+Quality Check 0.13.0 (#222): `--cover-size`, `--cover-aspect`, and
+`--cover-tolerance` refuse `nan` and `inf` as usage errors.
+
+The legacy `--dry-run` shadow flag is deprecated (#228): hidden from
+`--help` in extract_isbn, find_duplicates, and quality_check, with a
+deprecation warning on use; the supported spelling for a dry run is
+omitting `--apply`.
+
+The cross-plugin CLI contract matrix now covers the newer plugins
+(#223): malformed-search, blank-search, JSON-parity, and library-symlink
+cases include verify_formats, tag_mapper, import_list, resize_cover, and
+find_duplicates rename, and the per-plugin suites gained the tag mapper's
+search and publisher drops, Import List's tab delimiter, JSON array root,
+and stored rating scale, Verify Formats' DjVu magic and quiet mode, and
+Compress PDF's option bounds.
+
 ## v0.41.5 (2026-12-29): Fix the audit wave's remaining per-plugin defects
 
 Tag Mapper 0.1.1 (#211): a rule naming a host-forbidden column (`#status`,

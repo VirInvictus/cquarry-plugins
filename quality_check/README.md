@@ -50,7 +50,7 @@ Verbs:
   `--cover-tolerance PERCENT` sets the aspect ratio tolerance (default 10).
   Damaged EPUB members produce an archive-corruption finding. Both
   replaceable-cover checks skip protected EPUBs.
-- `fix --key KEY [--ids ID,... | --search QUERY] [--initials-mode A.B.] [--dry-run] [--format text|json]`:
+- `fix --key KEY [--ids ID,... | --search QUERY] [--initials-mode A.B.] [--format text|json]`:
   dry-run by default; `--apply` executes behind the host's WriteGate and
   mandatory out-of-tree backup rail. `fix_swap_author_names`,
   `fix_reformat_initials`, `fix_ascii_authors`, their aliases, and

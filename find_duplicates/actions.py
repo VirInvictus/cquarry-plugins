@@ -266,7 +266,10 @@ def merge(context, argv: list[str]) -> int:
         action="store_true",
         help="move removed book files to .caltrash with --apply",
     )
-    parser.add_argument("--dry-run", action="store_true")
+    # The legacy --dry-run shadow of the host's own dry-run rail is
+    # deprecated (#228): hidden from help, a warning on use, still honored
+    # until a removal release.
+    parser.add_argument("--dry-run", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
@@ -379,7 +382,10 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
         help="move removed format files to .caltrash with --apply; without it "
         "only the catalogue entry is removed and the file stays in place",
     )
-    parser.add_argument("--dry-run", action="store_true")
+    # The legacy --dry-run shadow of the host's own dry-run rail is
+    # deprecated (#228): hidden from help, a warning on use, still honored
+    # until a removal release.
+    parser.add_argument("--dry-run", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--output-format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
@@ -539,7 +545,10 @@ def delete_books(context, argv: list[str]) -> int:
         action="store_true",
         help="move removed book files to .caltrash with --apply",
     )
-    parser.add_argument("--dry-run", action="store_true")
+    # The legacy --dry-run shadow of the host's own dry-run rail is
+    # deprecated (#228): hidden from help, a warning on use, still honored
+    # until a removal release.
+    parser.add_argument("--dry-run", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
@@ -681,7 +690,10 @@ def rename(context, argv: list[str]) -> int:
     )
     parser.add_argument("--from", dest="from_name", required=True)
     parser.add_argument("--to", dest="to_name", required=True)
-    parser.add_argument("--dry-run", action="store_true")
+    # The legacy --dry-run shadow of the host's own dry-run rail is
+    # deprecated (#228): hidden from help, a warning on use, still honored
+    # until a removal release.
+    parser.add_argument("--dry-run", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:

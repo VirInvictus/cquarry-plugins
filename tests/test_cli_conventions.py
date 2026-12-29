@@ -44,6 +44,12 @@ class TestCLIConventions(PluginTestCase):
             ("manage_series", ["renumber", "--series", "Example"]),
             ("modify_epub", ["modify", "--remove-os-artifacts"]),
             ("resize_cover", ["resize", "--width", "9", "--height", "9"]),
+            ("verify_formats", ["scan"]),
+            ("verify_formats", ["baseline"]),
+            (
+                "find_duplicates",
+                ["rename", "--kind", "authors", "--from", "A", "--to", "B"],
+            ),
         )
         with offline_network(), mock.patch("shutil.which", return_value=None):
             for plugin, argv in cases:
@@ -60,6 +66,10 @@ class TestCLIConventions(PluginTestCase):
         cases = (
             ("find_duplicates", ["delete"]),
             ("find_duplicates", ["remove-duplicate-formats"]),
+            (
+                "find_duplicates",
+                ["rename", "--kind", "authors", "--from", "A", "--to", "B"],
+            ),
             ("quality_check", ["fix", "--key", "fix_swap_author_names"]),
             ("extract_isbn", ["scan"]),
             ("library_codes", ["scan"]),
@@ -110,6 +120,8 @@ class TestCLIConventions(PluginTestCase):
             ("find_duplicates", ["search"]),
             ("quality_check", ["check"]),
             ("quality_check", ["search-epub", "--pattern", "x"]),
+            ("verify_formats", ["scan"]),
+            ("verify_formats", ["baseline"]),
         )
         with mock.patch(
             "cquarry.db.CalibreDB.search",
@@ -304,7 +316,7 @@ class TestCLIConventions(PluginTestCase):
             archive.writestr(
                 "OPS/doc1.xhtml", isbn_text + "<p>fixture body text</p>" * 1500
             )
-        self.assertIsNone(load_plugin("verify_formats")._check_epub_structure(source))
+        self.assertIsNone(load_plugin("verify_formats")._check_zip(source))
         self.assertEqual(
             load_plugin("quality_check").checks_epub.EpubBook(source).opf_name,
             "OPS/content one.opf",
@@ -337,6 +349,15 @@ class TestCLIConventions(PluginTestCase):
         texts = [self.tmp / name for name in ("left.txt", "right.txt")]
         for text in texts:
             text.write_text(" ".join(f"word{i}" for i in range(40)))
+        rules = self.tmp / "rules.toml"
+        rules.write_text(
+            '[[rule]]\nfield = "tags"\npattern = "zzz"\naction = "drop"\n',
+            encoding="utf-8",
+        )
+        book_list = self.tmp / "list.csv"
+        book_list.write_text(
+            "Title,Author\nScratch One,Scratch, Author\n", encoding="utf-8"
+        )
         cases = [
             ("audit_cover_aspect", ["scan", "--id", "1"]),
             ("audit_isbns", ["scan", "--id", "1"]),
@@ -370,6 +391,12 @@ class TestCLIConventions(PluginTestCase):
                 ["rename", "--kind", "authors", "--from", "A", "--to", "B"],
             ),
             ("library_codes", ["scan", "--search", "id:0"]),
+            ("tag_mapper", ["apply", "--rules", str(rules), "--id", "1"]),
+            ("import_list", ["match", "--input", str(book_list)]),
+            (
+                "import_list",
+                ["sync", "--input", str(book_list), "--update", "authors"],
+            ),
             (
                 "manage_series",
                 ["renumber", "--id", "1", "--ids", "2", "--series", "Example"],
@@ -453,6 +480,10 @@ class TestCLIConventions(PluginTestCase):
             ("audit_isbns", ["scan", "--id", "1"]),
             ("conversion_overrides", ["scan", "--id", "1"]),
             ("comments_census", ["scan", "--id", "1"]),
+            ("resize_cover", ["resize", "--id", "1", "--width", "9", "--height", "9"]),
+            ("library_codes", ["scan", "--id", "1"]),
+            ("verify_formats", ["scan", "--id", "1"]),
+            ("verify_formats", ["baseline", "--id", "1"]),
         ):
             with self.subTest(plugin=plugin):
                 rc, out, err = self.run_verb(
@@ -503,6 +534,32 @@ class TestCLIConventions(PluginTestCase):
                 self.assertEqual((rc, out), (2, ""), err)
                 self.assertIn("different paths", err)
                 self.assertEqual(source.read_bytes(), original)
+
+
+class TestDryRunDeprecation(PluginTestCase):
+    """#228: the legacy --dry-run shadow is hidden from help, warns on
+    use, and still honors its meaning."""
+
+    def test_help_hides_the_flag(self):
+        for plugin, verb in (
+            ("extract_isbn", "scan"),
+            ("find_duplicates", "delete"),
+            ("quality_check", "fix"),
+        ):
+            with self.subTest(plugin=plugin, verb=verb):
+                rc, out, err = self.run_verb([verb, "--help"], plugin_name=plugin)
+                self.assertEqual(rc, 0, err or out)
+                self.assertNotIn("--dry-run", out + err)
+
+    def test_the_flag_still_works_and_warns(self):
+        code, out, err = self.run_verb(
+            ["delete", "--ids", "1", "--dry-run", "--format", "json"],
+            plugin_name="find_duplicates",
+            capabilities=("read", "write"),
+        )
+        self.assertEqual(code, 0, err or out)
+        self.assertIn("WARNING: --dry-run is deprecated", err)
+        self.assertIn('"dry_run": true', out)
 
 
 if __name__ == "__main__":

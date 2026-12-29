@@ -35,7 +35,7 @@ Use `cquarry plugin run --library METADATA_DB extract_isbn scan`. Select
 books with `--id` or `--ids` (repeatable and comma-separated), or use
 `--search QUERY`. The verb accepts `--upgrade-isbn10`, `--prefixes 977,978,979`,
 `--format text|json`, `--json FILE`, `--quiet`, `--output PATH` or
-`--page`, and `--dry-run`. The verb is a dry run by default
+`--page`. The verb is a dry run by default
 (the report is the prompt; the changed-ids line is pipe-ready) and `--apply`
 writes through the host's WriteGate behind the mandatory out-of-tree backup
 rail. `--page` is for text reports. Supported scanning: EPUB (spine windows), PDF (page windows via poppler),

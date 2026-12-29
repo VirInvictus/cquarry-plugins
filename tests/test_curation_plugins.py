@@ -1453,7 +1453,7 @@ class TestAuditCorrectnessWave(PluginTestCase):
             plugin_name="audit_isbns",
         )
         self.assertEqual(code, 2)
-        self.assertIn("needs a report file path", err)
+        self.assertIn("got directory", err)
 
 
 class TestIssue168Regressions(PluginTestCase):

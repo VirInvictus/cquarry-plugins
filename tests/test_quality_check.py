@@ -2471,7 +2471,7 @@ class TestCliCorrectnessWave(PluginTestCase):
             apply=False,
         )
         self.assertEqual(code, 2)
-        self.assertIn("--output needs a report file path", err)
+        self.assertIn("got directory", err)
         self.assertFalse(json_path.exists())
 
     def test_guide_query_only_href_is_not_broken(self) -> None:

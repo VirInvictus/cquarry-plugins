@@ -541,3 +541,42 @@ class TestAuditedRefusals(TestTagMapper):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAuditedCoverage(TestTagMapper):
+    """#223: the search surface and publishers drop."""
+
+    def test_search_selects_and_malformed_search_refuses(self):
+        ids = self.library([{"tags": ["keep-me"]}, {"tags": ["drop-me"]}])
+        self.write_rules(
+            '[[rule]]\nfield = "tags"\npattern = "drop-me"\naction = "drop"\n'
+        )
+        rc, report, err = self.run_verb(
+            [
+                "apply",
+                "--rules",
+                str(self.rules),
+                "--search",
+                'tags:"=drop-me"',
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 0, err)
+        state = self.state()
+        self.assertEqual(state[ids[0]]["tags"], ["keep-me"])
+        self.assertEqual(state[ids[1]]["tags"], [])
+        rc, _report, err = self.run_verb(
+            ["apply", "--rules", str(self.rules), "--search", "("],
+        )
+        self.assertEqual(rc, 2)
+
+    def test_publishers_drop_applies(self):
+        ids = self.library([{"publisher": "Old House"}])
+        self.write_rules(
+            '[[rule]]\nfield = "publishers"\npattern = "Old House"\naction = "drop"\n'
+        )
+        rc, _report, err = self.map("--ids", str(ids[0]), apply=True)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.state()[ids[0]]["publishers"], [])

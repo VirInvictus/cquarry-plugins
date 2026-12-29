@@ -58,7 +58,7 @@ record not-duplicate sets per library in this plugin's config. Repeat
 honors `--format json`). Use `--output PATH` to save a search report or
 `--page` for interactive text. Exemptions follow the library UUID when present,
 with a fallback to existing path-keyed settings. The binary SHA cache is
-stored in the host cache directory. Action verbs, dry-run by default (`--dry-run`
+stored in the host cache directory. Action verbs, dry-run by default (no `--apply`
 overrides `--apply`) and `--apply` behind the host's gates and mandatory
 out-of-tree backup rail: `merge --keeper ID --ids ID,ID [--fields ...]
 [--trash] [--format text|json]` (calibre's merge: formats copied into the keeper, chosen
@@ -102,4 +102,4 @@ language metadata as well, and `--sort title|count` to order groups.
 For `variations`, choose `--item authors|series|publishers|tags` and
 `--match similar|soundex|fuzzy`. Verbs with an ID selector accept both
 `--id` and `--ids`. All verbs accept `--json FILE` and `--quiet`.
-Write verbs also accept `--dry-run` after the verb name.
+The legacy `--dry-run` flag still works on the write verbs but is deprecated and will be removed; omit `--apply` instead.

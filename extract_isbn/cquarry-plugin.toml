@@ -4,7 +4,7 @@
 
 schema = 1
 name = "extract_isbn"
-version = "0.6.8"
+version = "0.7.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -13,7 +13,7 @@ description = "Extract printed ISBNs from a book's own text and adopt them into 
 
 [requires]
 cquarry = ">=2.19.2"        # get_formats_bulk
-calibrequarry = ">=5.13.0" # api_version 4: open_output, progress, page, WriteGate backup_dir rail
+calibrequarry = ">=5.13.2" # api_version 4: open_output, progress, page, WriteGate backup_dir rail
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
@@ -77,7 +77,3 @@ default = "text"
 type = "string"
 description = "Write the JSON report to this file"
 
-[verbs.scan.input.properties.dry-run]
-type = "boolean"
-default = false
-flag = "--dry-run"

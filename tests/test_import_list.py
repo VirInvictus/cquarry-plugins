@@ -505,17 +505,13 @@ class TestImportList(PluginTestCase):
             "sync", "--create-missing", text=text, apply=True
         )
         self.assertEqual(rc, 0, err)
-        self.assertEqual(report["counts"]["create"], 1)
+        # The series row creates into Dune; the series-less row creates a
+        # plain book (#229). Only the duplicate row is skipped.
+        self.assertEqual(report["counts"]["create"], 2)
         reasons = [entry["reason"] for entry in report["skipped"]]
-        self.assertEqual(
-            reasons,
-            [
-                "the same book as row 3",
-                "missing, and only a book in a series can be added",
-            ],
-        )
+        self.assertEqual(reasons, ["the same book as row 3"])
         books = self.books()
-        self.assertEqual(set(books), {"Dune", "Dune Messiah"})
+        self.assertEqual(set(books), {"Dune", "Dune Messiah", "Emma"})
         added = books["Dune Messiah"]
         self.assertEqual((added["series"], added["series_index"]), ("Dune", 2.0))
         self.assertEqual(added["authors"], ["Frank Herbert"])
@@ -526,6 +522,7 @@ class TestImportList(PluginTestCase):
         )
         self.assertEqual(report["counts"]["create"], 0)
         self.assertEqual(self.books()["Dune Messiah"]["tags"], ["wishlist"])
+        self.assertEqual(self.books()["Emma"]["tags"], ["wishlist"])
 
     def test_custom_columns(self):
         self.library(
@@ -667,3 +664,180 @@ class TestImportList(PluginTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAuditedCommentsAndBlankUpdate(TestImportList):
+    """#226: the comments read is one cached query, and a blank --update
+    refuses even when another write flag rides along."""
+
+    PLUGIN_NAME = "import_list"
+    CLEAR_SCRATCH = True
+
+    def setUp(self):
+        super().setUp()
+        self.list = self.tmp / "list.csv"
+
+    def test_a_blank_update_refuses(self):
+        (dune,) = self.library({"title": "Dune", "authors": ["Frank Herbert"]})
+        self.list.write_text("Title,Author\nDune,Frank Herbert\n", encoding="utf-8")
+        rc, _out, err = self.run_verb(
+            [
+                "sync",
+                "--input",
+                str(self.list),
+                "--add-tag",
+                "X",
+                "--update",
+                "",
+            ],
+            apply=False,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("--update", err)
+
+    def test_comments_sync_still_writes(self):
+        from cquarry.write import WritableCalibreDB
+
+        (dune,) = self.library({"title": "Dune", "authors": ["Frank Herbert"]})
+        with WritableCalibreDB(str(self.scratch)) as db, db.batch():
+            db.set_comments(dune, "<p>old description</p>")
+        self.list.write_text(
+            "Title,Author,Description\nDune,Frank Herbert,<p>new text</p>\n",
+            encoding="utf-8",
+        )
+        rc, report, err = self.run_verb(
+            [
+                "sync",
+                "--input",
+                str(self.list),
+                "--map",
+                "comments=Description",
+                "--update",
+                "comments",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 0, err)
+        with self.make_context() as context:
+            self.assertEqual(context.db.field(dune, "comments"), "<p>new text</p>")
+
+
+class TestSeriesLessCreate(PluginTestCase):
+    """#229: --create-missing adds a plain book when the list has no
+    series."""
+
+    PLUGIN_NAME = "import_list"
+
+    def test_a_series_less_row_creates_a_plain_book(self):
+        self.list = self.tmp / "list.csv"
+        self.list.write_text(
+            "Title,Author,ISBN13\nOnly Book,Some Writer,9780060853983\n",
+            encoding="utf-8",
+        )
+        rc, out, err = self.run_verb(
+            [
+                "sync",
+                "--input",
+                str(self.list),
+                "--create-missing",
+                "--update",
+                "authors",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["counts"]["create"], 1)
+        with self.make_context() as context:
+            books = context.db.get_all_books()
+            self.assertEqual(len(books), 3)
+            created = [b for b in books if b["title"] == "Only Book"][0]
+            self.assertIsNone(created["series"])
+            self.assertEqual(
+                (created["identifiers"] or {}).get("isbn"), "9780060853983"
+            )
+            self.assertEqual(created["authors"], ["Some Writer"])
+
+
+class TestAuditedListParsing(TestImportList):
+    """#223: the delimiter, the JSON array root, and the stored rating."""
+
+    PLUGIN_NAME = "import_list"
+    CLEAR_SCRATCH = True
+
+    def setUp(self):
+        super().setUp()
+        self.list = self.tmp / "list.csv"
+
+    def test_a_tab_delimiter_is_taken_by_name(self):
+        one, _two = self.library(
+            {"title": "Emma", "authors": ["Jane Austen"]},
+            {"title": "Dune", "authors": ["Frank Herbert"]},
+        )
+        self.list.write_text(
+            "Title\tAuthor\nEmma\tJane Austen\nDune\tFrank Herbert\n",
+            encoding="utf-8",
+        )
+        rc, out, err = self.run_verb(
+            [
+                "match",
+                "--input",
+                str(self.list),
+                "--delimiter",
+                "tab",
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["counts"]["matched"], 2)
+
+    def test_a_json_array_root_is_accepted(self):
+        one, _two = self.library(
+            {"title": "Emma", "authors": ["Jane Austen"]},
+            {"title": "Dune", "authors": ["Frank Herbert"]},
+        )
+        self.list.write_text(
+            '[{"Title": "Emma", "Author": "Jane Austen"}]', encoding="utf-8"
+        )
+        rc, report, err = self.run_verb(
+            [
+                "match",
+                "--input",
+                str(self.list),
+                "--input-format",
+                "json",
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(rc, 0, err)
+        report = json.loads(report)
+        self.assertEqual(report["counts"]["rows"], 1)
+        self.assertEqual(report["rows"][0]["id"], one)
+
+    def test_a_rating_column_stores_the_doubled_scale(self):
+        (dune,) = self.library({"title": "Dune", "authors": ["Frank Herbert"]})
+        self.list.write_text(
+            "Title,Author,My Rating\nDune,Frank Herbert,4\n", encoding="utf-8"
+        )
+        rc, report, err = self.run_verb(
+            [
+                "sync",
+                "--input",
+                str(self.list),
+                "--update",
+                "rating",
+                "--format",
+                "json",
+            ],
+            apply=True,
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(report)["counts"]["update"], 1)
+        with self.make_context() as context:
+            # A 4-star list rating stores 8 raw; field() reads stars.
+            self.assertEqual(context.db.field(dune, "rating"), 4.0)

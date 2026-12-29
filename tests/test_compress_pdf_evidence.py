@@ -461,3 +461,26 @@ class TestAuditedObjectParsing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAuditedOptionBounds(PluginTestCase):
+    """#223: the compress option bounds refuse nan and out-of-range values
+    as usage errors before any run."""
+
+    def test_nan_and_out_of_range_bounds_are_usage_errors(self):
+        for argv in (
+            ["--out-dir", str(self.tmp), "--max-page-difference", "nan"],
+            ["--out-dir", str(self.tmp), "--max-page-difference", "120"],
+            ["--out-dir", str(self.tmp), "--min-image-ppi", "-4"],
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = self.run_verb(
+                    ["compress", "/nowrite.pdf", *argv],
+                    plugin_name="compress_pdf",
+                )
+                self.assertEqual(code, 2)
+                self.assertIn("takes a finite 0 to 100", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

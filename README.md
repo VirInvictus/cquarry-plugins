@@ -23,25 +23,25 @@ supported engine and host versions.
 
 | Plugin | Version | cquarry | CalibreQuarry | Purpose |
 |---|---|---|---|---|
-| [`audit_cover_aspect`](audit_cover_aspect/) | 0.2.4 | >=2.19.2 | >=5.13.0 | Find unusually narrow or wide covers |
-| [`audit_isbns`](audit_isbns/) | 0.4.4 | >=2.19.2 | >=5.13.0 | Audit printed ISBN and copyright evidence |
-| [`audit_truncation`](audit_truncation/) | 0.2.7 | >=2.19.2 | >=5.13.0 | Compare recorded page counts and PDF pages |
-| [`comments_census`](comments_census/) | 0.3.6 | >=2.19.2 | >=5.13.0 | Find mechanical description defects and exact duplicate bodies |
-| [`compress_pdf`](compress_pdf/) | 0.4.2 | >=2.1.5 | >=5.13.0 | Inspect PDFs and export derived reading copies |
-| [`content_duplicates`](content_duplicates/) | 0.3.5 | >=2.19.2 | >=5.13.0 | Find near-duplicates and compare explicit book formats and omnibus segments |
-| [`conversion_overrides`](conversion_overrides/) | 0.3.4 | >=2.19.2 | >=5.13.0 | List books with manual conversion recipes |
-| [`count_pages`](count_pages/) | 0.2.9 | >=2.19.2 | >=5.13.0 | Estimate or download page counts and report text metrics |
-| [`extract_isbn`](extract_isbn/) | 0.6.8 | >=2.19.2 | >=5.13.0 | Scan book formats and adopt non-conflicting ISBNs |
-| [`find_duplicates`](find_duplicates/) | 0.11.4 | >=2.19.2 | >=5.13.0 | Group duplicates and plan guarded merge or removal actions |
-| [`import_list`](import_list/) | 0.1.2 | >=2.19.2 | >=5.13.0 | Match a book list against the library, and update or add books |
-| [`library_codes`](library_codes/) | 0.4.3 | >=2.19.2 | >=5.13.0 | Look up and store LCC or Dewey classifications |
-| [`manage_series`](manage_series/) | 0.2.7 | >=2.19.2 | >=5.13.0 | Plan ordered and fractional series indices |
-| [`modify_epub`](modify_epub/) | 0.6.1 | >=2.19.2 | >=5.13.0 | Preview, apply, or export EPUB transforms on scratch copies |
-| [`quality_check`](quality_check/) | 0.12.14 | >=2.19.2 | >=5.13.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
-| [`resize_cover`](resize_cover/) | 0.1.2 | >=2.19.2 | >=5.13.0 | Resize covers in bulk and keep the originals |
-| [`spot_check`](spot_check/) | 0.3.4 | >=1.32.0 | >=3.101.0 | Build sampled review bundles and import verdicts |
-| [`tag_mapper`](tag_mapper/) | 0.1.1 | >=2.19.2 | >=5.13.0 | Rewrite tags, publishers, series, and authors from a rule file |
-| [`verify_formats`](verify_formats/) | 0.4.3 | >=3.4.0 | >=5.13.0 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |
+| [`audit_cover_aspect`](audit_cover_aspect/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Find unusually narrow or wide covers |
+| [`audit_isbns`](audit_isbns/) | 0.5.0 | >=2.19.2 | >=5.13.2 | Audit printed ISBN and copyright evidence |
+| [`audit_truncation`](audit_truncation/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Compare recorded page counts and PDF pages |
+| [`comments_census`](comments_census/) | 0.4.0 | >=2.19.2 | >=5.13.2 | Find mechanical description defects and exact duplicate bodies |
+| [`compress_pdf`](compress_pdf/) | 0.5.0 | >=2.1.5 | >=5.13.2 | Inspect PDFs and export derived reading copies |
+| [`content_duplicates`](content_duplicates/) | 0.4.0 | >=2.19.2 | >=5.13.2 | Find near-duplicates and compare explicit book formats and omnibus segments |
+| [`conversion_overrides`](conversion_overrides/) | 0.4.0 | >=2.19.2 | >=5.13.2 | List books with manual conversion recipes |
+| [`count_pages`](count_pages/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Estimate or download page counts and report text metrics |
+| [`extract_isbn`](extract_isbn/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Scan book formats and adopt non-conflicting ISBNs |
+| [`find_duplicates`](find_duplicates/) | 0.12.0 | >=2.19.2 | >=5.13.2 | Group duplicates and plan guarded merge or removal actions |
+| [`import_list`](import_list/) | 0.2.0 | >=2.19.2 | >=5.26.0 | Match a book list against the library, and update or add books |
+| [`library_codes`](library_codes/) | 0.5.0 | >=2.19.2 | >=5.13.2 | Look up and store LCC or Dewey classifications |
+| [`manage_series`](manage_series/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Plan ordered and fractional series indices |
+| [`modify_epub`](modify_epub/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Preview, apply, or export EPUB transforms on scratch copies |
+| [`quality_check`](quality_check/) | 0.13.0 | >=2.19.2 | >=5.13.2 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
+| [`resize_cover`](resize_cover/) | 0.2.0 | >=2.19.2 | >=5.13.2 | Resize covers in bulk and keep the originals |
+| [`spot_check`](spot_check/) | 0.4.0 | >=1.32.0 | >=5.13.2 | Build sampled review bundles and import verdicts |
+| [`tag_mapper`](tag_mapper/) | 0.2.0 | >=2.19.2 | >=5.13.2 | Rewrite tags, publishers, series, and authors from a rule file |
+| [`verify_formats`](verify_formats/) | 0.5.0 | >=3.4.0 | >=5.13.2 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |
 
 ## Install and use
 

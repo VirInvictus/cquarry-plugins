@@ -263,23 +263,11 @@ def _check_report_destination(context, path) -> None:
         for target in (resolved, path.parent.resolve() / path.name)
     ):
         raise ValueError("report destination is inside the library")
-    if resolved.is_dir():
-        raise ValueError(f"report destination is a directory: {path}")
-    if resolved.exists() and not resolved.is_file():
-        # An existing non-regular destination (a device such as /dev/null)
-        # accepts the report without a staged write into its parent.
-        return
-    ancestor = resolved.parent
-    while not ancestor.exists():
-        ancestor = ancestor.parent
-    if not ancestor.is_dir():
-        raise ValueError(
-            f"the report destination sits under a non-directory: {ancestor}"
-        )
-    if not os.access(ancestor, os.W_OK):
-        raise ValueError(
-            f"the report destination's directory is not writable: {ancestor}"
-        )
+    # The rest is the host's own usability check: directory targets, the
+    # nearest existing ancestor, writability, /dev/null (#227).
+    from cquarry_cli.output import validate_output_file
+
+    validate_output_file(str(path), context.db_path, create_parent=False)
 
 
 def _report(context, args, rows, count, *, applied, exit_code):

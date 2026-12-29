@@ -21,6 +21,13 @@ def _parse_args(context, parser: argparse.ArgumentParser, argv: list[str]):
     except SystemExit as exc:
         code = int(exc.code) if isinstance(exc.code, int) else 2
         return None, code
+    if getattr(args, "dry_run", False):
+        # The legacy --dry-run shadow is deprecated (#228); the host's own
+        # dry-run rail (no --apply) is the supported spelling.
+        print(
+            "WARNING: --dry-run is deprecated; omit --apply for a dry run",
+            file=sys.stderr,
+        )
     if getattr(args, "ids", None) is not None:
         args.ids = ",".join(args.ids)
     if args.json:

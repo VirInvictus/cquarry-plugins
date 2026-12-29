@@ -4,7 +4,6 @@ import argparse
 import contextlib
 import csv
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -25,22 +24,11 @@ def _check_report_path(context, path, source):
         raise ValueError("report destination is inside the library")
     if path.resolve() == source.expanduser().resolve():
         raise ValueError("--json and --input need different paths")
-    resolved = path.resolve()
-    if resolved.is_dir():
-        raise ValueError(f"report destination is a directory: {resolved}")
-    if resolved.exists() and not resolved.is_file():
-        return  # a device is written through directly
-    ancestor = resolved.parent
-    while not ancestor.exists():
-        ancestor = ancestor.parent
-    if not ancestor.is_dir():
-        raise ValueError(
-            f"the report destination sits under a non-directory: {ancestor}"
-        )
-    if not os.access(ancestor, os.W_OK):
-        raise ValueError(
-            f"the report destination's directory is not writable: {ancestor}"
-        )
+    # The rest is the host's own usability check: directory targets, the
+    # nearest existing ancestor, writability, /dev/null (#227).
+    from cquarry_cli.output import validate_output_file
+
+    validate_output_file(str(path), context.db_path, create_parent=False)
 
 
 def _parser(verb, description):
@@ -282,7 +270,11 @@ def _fields(args, results):
         for name in value.split(","):
             name = name.strip().lower()
             name = {"author": "authors", "isbn": "identifier:isbn"}.get(name, name)
-            if not name or name in fields:
+            if not name:
+                # An explicitly blank --update refuses (#226); omitting the
+                # flag still means every field the list carries.
+                raise ValueError("--update may not be blank")
+            if name in fields:
                 continue
             if name == "series_index" or not lists.valid_field(name):
                 raise ValueError(f"--update: unknown field {name!r}")
@@ -312,9 +304,6 @@ def _plan(args, books, results, updater):
                 continue
             if not row.title:
                 skip("missing, and the list gives no title")
-                continue
-            if not row.values.get("series"):
-                skip("missing, and only a book in a series can be added")
                 continue
         key = result["id"] if status == "matched" else same_book_key(row)
         if key in seen:

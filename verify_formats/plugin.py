@@ -62,6 +62,8 @@ MANIFEST_SCHEMA_VERSION = 1
 # The structural vocabulary per format family. Formats outside these
 # families get the existence/size checks only: their structure is
 # unknown here, and unknown is never a defect.
+_CONTAINER_LIMIT = 4 * 1024 * 1024
+
 _ZIP_FORMATS = {"EPUB", "CBZ"}
 _PDF_FORMATS = {"PDF"}
 _PALM_FORMATS = {"MOBI", "AZW3", "AZW"}
@@ -128,57 +130,42 @@ def _scoped_formats(detail: dict, fmt_filter: str | None) -> dict:
 
 
 def _check_zip(path: Path) -> str | None:
-    """The archive CRC sweep plus EPUB's container/OPF requirement."""
+    """The archive CRC sweep plus, for an EPUB, the container/OPF check
+    over the same single open (#224)."""
     import zlib
     import zipfile
+    import xml.etree.ElementTree as ET
 
+    is_epub = path.suffix.upper() == ".EPUB" or path.name.lower().endswith(".epub")
     try:
         with zipfile.ZipFile(path) as archive:
             bad = archive.testzip()
             if bad is not None:
                 return f"corrupt archive member: {bad}"
-            if path.suffix.upper() == ".EPUB" or path.name.lower().endswith(".epub"):
-                names = set(archive.namelist())
-                if "META-INF/container.xml" not in names:
-                    return "no META-INF/container.xml"
-    except zipfile.BadZipFile, zlib.error:
-        return "not a readable ZIP container"
-    # zipfile raises RuntimeError for a password and NotImplementedError for
-    # an unknown compression method.
-    except (OSError, EOFError, RuntimeError) as exc:
-        return f"unreadable ({type(exc).__name__})"
-    return None
-
-
-def _check_epub_structure(path: Path) -> str | None:
-    """The container names the OPF; a container without a resolvable
-    rootfile is a broken EPUB even when the CRC passes."""
-    import zipfile
-    import zlib
-    import xml.etree.ElementTree as ET
-
-    try:
-        with zipfile.ZipFile(path) as archive:
-            container = ET.fromstring(archive.read("META-INF/container.xml"))
+            if not is_epub:
+                return None
+            if "META-INF/container.xml" not in set(archive.namelist()):
+                return "no META-INF/container.xml"
+            # The container names the OPF; a container without a resolvable
+            # rootfile is a broken EPUB even when the CRC passes.
+            info = archive.getinfo("META-INF/container.xml")
+            if info.file_size > _CONTAINER_LIMIT:
+                return "the container declaration is implausibly large"
+            container = ET.fromstring(archive.read(info))
             rootfile = container.find(".//{*}rootfile")
             if rootfile is None or not rootfile.get("full-path"):
                 return "container names no rootfile OPF"
             # Percent escapes and dot segments are valid in the declaration;
             # the archive lookup wants the member name (#218).
             opf_path = posixpath.normpath(unquote(rootfile.get("full-path")))
-            names = set(archive.namelist())
-            if opf_path not in names:
+            if opf_path not in set(archive.namelist()):
                 return f"the container's OPF is missing from the archive: {opf_path}"
-    except (
-        zipfile.BadZipFile,
-        zlib.error,
-        KeyError,
-        ET.ParseError,
-        OSError,
-        EOFError,
-        RuntimeError,
-    ) as exc:
-        return f"container unreadable ({type(exc).__name__})"
+    except zipfile.BadZipFile, zlib.error:
+        return "not a readable ZIP container"
+    # zipfile raises RuntimeError for a password and NotImplementedError for
+    # an unknown compression method.
+    except (OSError, EOFError, RuntimeError, ET.ParseError, KeyError) as exc:
+        return f"unreadable ({type(exc).__name__})"
     return None
 
 
@@ -223,7 +210,17 @@ def _external_validator(command: list[str], label: str, path: Path):
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, f"{label} failed to run ({type(exc).__name__})"
     if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        # Both streams carry fragments; the last nonempty line from either
+        # names the real rejection (#224).
+        lines = [
+            line
+            for line in (
+                *proc.stderr.strip().splitlines(),
+                *proc.stdout.strip().splitlines(),
+            )
+            if line.strip()
+        ]
+        tail = lines
         return (
             f"{label} rejected the file: {tail[-1][:160] if tail else proc.returncode}",
             None,
@@ -246,7 +243,6 @@ def _check_content(path: Path, fmt: str, args) -> dict:
     if fmt in _ZIP_FORMATS:
         note("ZIP-CRC", _check_zip(path))
         if fmt == "EPUB":
-            note("EPUB-CONTAINER", _check_epub_structure(path))
             if args.epubcheck:
                 command = ["epubcheck", "-quiet"]
                 note("EPUBCHECK", *_external_validator(command, "epubcheck", path))
@@ -325,7 +321,15 @@ def _scan_books(context, args, books, progress) -> int:
                     row_base | {"check": "MISSING", "detail": "no file on disk"}
                 )
                 continue
-            size = path.stat().st_size
+            try:
+                size = path.stat().st_size
+            except OSError:
+                # A file unlinked between the two reads is missing, not a
+                # whole-sweep crash (#224).
+                defects.append(
+                    row_base | {"check": "MISSING", "detail": "no file on disk"}
+                )
+                continue
             if size == 0:
                 defects.append(
                     row_base | {"check": "EMPTY", "detail": "zero-byte file"}
@@ -340,9 +344,18 @@ def _scan_books(context, args, books, progress) -> int:
                         "detail": f"catalogued {stored} bytes, disk holds {size}",
                     }
                 )
-            found = progress.get(path, lambda p, f=fmt: _check_content(p, f, args))
+            try:
+                found = progress.get(path, lambda p, f=fmt: _check_content(p, f, args))
+            except OSError:
+                # The file vanished mid-read; that is this book's defect,
+                # never a whole-sweep crash (#224).
+                defects.append(
+                    row_base | {"check": "MISSING", "detail": "no file on disk"}
+                )
+                continue
             defects += [row_base | defect for defect in found["defects"]]
-            skipped += found["skipped"]
+            # A missing validator is reported once, not once per book (#224).
+            skipped += [s for s in found["skipped"] if s not in skipped]
 
     defect_books = {d["book_id"] for d in defects}
     # #121's contract: exit 1 when any defect exists, never a count
@@ -751,26 +764,14 @@ def _check_report_path(context, target) -> None:
     """Refuse an unusable report destination before a long pass, not after."""
     if target is None:
         return
-    resolved = _validate_report_path(context, Path(target))
-    if resolved.is_dir():
-        raise ValueError(f"report destination is a directory: {target}")
-    if resolved.exists() and not resolved.is_file():
-        # A device (or FIFO) is written through directly; only the file
-        # itself has to accept the report.
-        return
-    # Whatever the report needs created or staged must sit in a writable
-    # directory tree (#212).
-    ancestor = resolved.parent
-    while not ancestor.exists():
-        ancestor = ancestor.parent
-    if not ancestor.is_dir():
-        raise ValueError(
-            f"the report destination sits under a non-directory: {ancestor}"
-        )
-    if not os.access(ancestor, os.W_OK):
-        raise ValueError(
-            f"the report destination's directory is not writable: {ancestor}"
-        )
+    _validate_report_path(context, Path(target))
+    # The rest is the host's own usability check: directory targets, the
+    # nearest existing ancestor, writability, /dev/null (#227).
+    from cquarry_cli.output import validate_output_file
+
+    validate_output_file(
+        str(Path(target).expanduser()), context.db_path, create_parent=False
+    )
 
 
 def reconcile(context, argv: list[str]) -> int:

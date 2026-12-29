@@ -243,7 +243,9 @@ class Updater:
                 return None
             action = plan.plan_set_rating
         elif name == "comments":
-            current = self.context.db.get_comments(book_id).get(book_id)
+            # One cached whole-table read per run, not a per-book query
+            # (#226); the engine's field() caches it.
+            current = self.context.db.field(book_id, "comments")
             value, action = text, plan.plan_set_comments
         elif name == "languages":
             from cquarry.search import canonical_language
@@ -317,12 +319,11 @@ class Updater:
         return [change for change in changes if change is not None]
 
     def create(self, row):
-        """The plan for one placeholder book. The host can only make one in a series."""
-        index_text = row.values.get("series_index")
-        index = _number(index_text, "series index") if index_text else 0.0
+        """The plan for one placeholder book. A list with a series creates
+        into that series; a series-less list creates a plain book (#229)."""
         pubdate = row.values.get("pubdate")
-        target = self.series_column or "series"
-        series = self._spell(target, row.values["series"])
+        if pubdate:
+            pubdate = _date(pubdate, "pubdate")
         after = {
             "title": row.title,
             "authors": list(
@@ -331,17 +332,36 @@ class Updater:
                     for author in row.authors or ["Unknown"]
                 )
             ),
-            target: f"{series} [{index:g}]",
         }
-        if pubdate and (pubdate := _date(pubdate, "pubdate")):
+        if pubdate:
             after["pubdate"] = pubdate
-        action = self.context.plan.plan_create_series_book(
+        series = row.values.get("series")
+        if series:
+            index_text = row.values.get("series_index")
+            index = _number(index_text, "series index") if index_text else 0.0
+            target = self.series_column or "series"
+            series = self._spell(target, series)
+            after[target] = f"{series} [{index:g}]"
+            action = self.context.plan.plan_create_series_book(
+                row.title,
+                after["authors"],
+                series,
+                index,
+                label=self.series_column and self.series_column.lstrip("#"),
+                pubdate=pubdate or None,
+                quiet=True,
+            )
+            return after, action
+        identifiers = {
+            name.removeprefix("identifier:"): value
+            for name, value in row.values.items()
+            if name.startswith("identifier:") and value
+        }
+        action = self.context.plan.plan_create_book(
             row.title,
             after["authors"],
-            series,
-            index,
-            label=self.series_column and self.series_column.lstrip("#"),
             pubdate=pubdate or None,
+            identifiers=identifiers or None,
             quiet=True,
         )
         return after, action

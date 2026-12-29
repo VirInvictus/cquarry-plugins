@@ -4,7 +4,7 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.11.4"
+version = "0.12.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -13,7 +13,7 @@ description = "Find duplicate books across the matcher ladder (identical/similar
 
 [requires]
 cquarry = ">=2.19.2"
-calibrequarry = ">=5.13.0" # PlanGate.plan_add_format_file (journalled merge installs)
+calibrequarry = ">=5.13.2" # PlanGate.plan_add_format_file (journalled merge installs)
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
@@ -200,11 +200,6 @@ default = "authors,tags,languages,identifiers,rating,pubdate,publisher,comments"
 type = "boolean"
 default = false
 
-[verbs.merge.input.properties.dry-run]
-type = "boolean"
-default = false
-flag = "--dry-run"
-
 [verbs.merge.input.properties.quiet]
 type = "boolean"
 default = false
@@ -247,11 +242,6 @@ type = "boolean"
 default = false
 description = "Move removed format files to .caltrash with --apply"
 
-[verbs.remove-duplicate-formats.input.properties.dry-run]
-type = "boolean"
-default = false
-flag = "--dry-run"
-
 [verbs.remove-duplicate-formats.input.properties.output-format]
 type = "string"
 enum = ["text", "json"]
@@ -289,11 +279,6 @@ selects = "search"
 [verbs.delete.input.properties.trash]
 type = "boolean"
 default = false
-
-[verbs.delete.input.properties.dry-run]
-type = "boolean"
-default = false
-flag = "--dry-run"
 
 [verbs.delete.input.properties.quiet]
 type = "boolean"
@@ -373,11 +358,6 @@ type = "string"
 
 [verbs.rename.input.properties.to]
 type = "string"
-
-[verbs.rename.input.properties.dry-run]
-type = "boolean"
-default = false
-flag = "--dry-run"
 
 [verbs.rename.input.properties.quiet]
 type = "boolean"

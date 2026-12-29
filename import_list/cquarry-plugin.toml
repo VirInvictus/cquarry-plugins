@@ -1,6 +1,6 @@
 schema = 1
 name = "import_list"
-version = "0.1.2"
+version = "0.2.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -9,7 +9,7 @@ description = "Match a CSV, TSV, JSON, or text book list against the library, an
 
 [requires]
 cquarry = ">=2.19.2"
-calibrequarry = ">=5.13.0"
+calibrequarry = ">=5.26.0"  # plan_create_book (series-less create)
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"

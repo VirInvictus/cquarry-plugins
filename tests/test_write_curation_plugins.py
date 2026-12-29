@@ -5,6 +5,7 @@ import errno
 import io
 import json
 import unittest
+from subprocess import CompletedProcess
 from unittest import mock
 
 from tests._harness import (
@@ -832,8 +833,12 @@ class TestCompressPDF(PluginTestCase):
                 side_effect=lambda tool: "/mock/pdfinfo" if tool == "pdfinfo" else None,
             ),
             mock.patch(
-                "subprocess.check_output",
-                return_value="Pages: 9\nForm: AcroForm\nOptimized: yes\nTagged: no\n",
+                "subprocess.run",
+                return_value=CompletedProcess(
+                    [],
+                    0,
+                    stdout="Pages: 9\nForm: AcroForm\nOptimized: yes\nTagged: no\n",
+                ),
             ) as probe,
         ):
             self.assertEqual(plugin.page_count(pdf), 9)

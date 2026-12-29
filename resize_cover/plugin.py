@@ -118,6 +118,9 @@ def _resize_with_imagemagick(executable, jobs, quality, _temp):
                 f"{coder}:-",
                 *("-background", "black", "-alpha", "remove", "-alpha", "off"),
                 *("-resize", f"{job['width']}x{job['height']}!"),
+                # A CMYK source must land as sRGB like the Qt backend's
+                # output, before the ICC strip (#225).
+                *("-colorspace", "sRGB"),
                 *("+profile", "!icc,*"),
                 *("-quality", str(quality)),
                 "jpeg:-",
@@ -174,22 +177,11 @@ def _check_report_path(context, path):
         for target in (path.resolve(), path.parent.resolve() / path.name)
     ):
         raise ValueError("report destination is inside the library")
-    resolved = path.resolve()
-    if resolved.is_dir():
-        raise ValueError(f"report destination is a directory: {resolved}")
-    if resolved.exists() and not resolved.is_file():
-        return  # a device is written through directly
-    ancestor = resolved.parent
-    while not ancestor.exists():
-        ancestor = ancestor.parent
-    if not ancestor.is_dir():
-        raise ValueError(
-            f"the report destination sits under a non-directory: {ancestor}"
-        )
-    if not os.access(ancestor, os.W_OK):
-        raise ValueError(
-            f"the report destination's directory is not writable: {ancestor}"
-        )
+    # The rest is the host's own usability check: directory targets, the
+    # nearest existing ancestor, writability, /dev/null (#227).
+    from cquarry_cli.output import validate_output_file
+
+    validate_output_file(str(path), context.db_path, create_parent=False)
 
 
 def _measure(context, books, args):

@@ -1,6 +1,6 @@
 schema = 1
 name = "count_pages"
-version = "0.2.9"
+version = "0.3.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write", "network"]
@@ -9,7 +9,7 @@ description = "Estimate or download page counts and report word and readability 
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=5.13.0"
+calibrequarry = ">=5.13.2"
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"

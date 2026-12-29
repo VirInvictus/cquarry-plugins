@@ -1,6 +1,6 @@
 schema = 1
 name = "tag_mapper"
-version = "0.1.1"
+version = "0.2.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -9,7 +9,7 @@ description = "Rewrite tags, publishers, series, authors, and text columns from 
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=5.13.0"
+calibrequarry = ">=5.13.2"
 
 [upstream]
 source = "https://github.com/VirInvictus/cquarry-plugins"
