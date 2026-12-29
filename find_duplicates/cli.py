@@ -96,9 +96,14 @@ def _parse_ids(raw: str) -> list[int]:
 
 def _targets(context, args, db):
     if args.ids is not None:
-        if not str(args.ids).strip():
+        # args.ids is the shared parser's comma-joined string; a blank or
+        # whitespace-only selector from a wrapper's empty variable refuses
+        # (#217), and omitting the flag still means the whole library.
+        # (A strip-based check misses " , ": stripping it leaves a comma.)
+        wanted = set(_parse_ids(args.ids))
+        if not wanted:
             raise ValueError("--ids must not be blank")
-        return set(_parse_ids(args.ids))
+        return wanted
     if args.search is not None:
         if not args.search.strip():
             raise ValueError("--search must not be blank")

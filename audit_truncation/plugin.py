@@ -169,6 +169,11 @@ def scan(context, argv: list[str]) -> int:
                 except ValueError:
                     print(f"ERROR: invalid id {part!r}.", file=sys.stderr)
                     return 2
+        if not id_filter:
+            # An explicitly blank selector refuses (#217); omitting the flag
+            # still means the whole library.
+            print("ERROR: --ids must not be blank.", file=sys.stderr)
+            return 2
 
     db = context.db
     if args.search is not None:

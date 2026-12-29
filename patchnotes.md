@@ -1,5 +1,33 @@
 # Patchnotes
 
+## v0.41.3 (2026-12-29): Reject blank ID selectors and decode encoded EPUB container paths
+
+Blank selectors fail closed (#217):
+
+- `library_codes` 0.4.3: `scan --id ""` no longer falls back to the whole
+  library and, under `--apply`, queries the network gate and writes
+  identifiers everywhere; the blank selector is a usage error, exit code 2,
+  before either happens.
+- `comments_census` 0.3.5, `audit_cover_aspect` 0.2.4, `audit_truncation`
+  0.2.7, and `conversion_overrides` 0.3.4 no longer report a clean scan of
+  zero books for a blank `--id`/`--ids`; the same selection refusal applies.
+- `find_duplicates` 0.11.2: `remove-duplicate-formats` no longer reports a
+  clean empty sweep for a whitespace-only `--ids`; its selector refusal now
+  matches the other verbs.
+- Omitting `--id`/`--ids` still means the whole library, and the spec's
+  shared selection contract now states the blank-selector rule for every
+  verb.
+
+Encoded EPUB container paths (#218): `quality_check` 0.12.12,
+`content_duplicates` 0.3.3, `audit_isbns` 0.4.3, and `verify_formats` 0.4.2
+decode percent escapes and collapse dot segments in the container's
+`full-path` before archive lookups, following the extract_isbn hardening. An
+EPUB whose container names `OPS/content%20one.opf` now resolves
+`OPS/content one.opf`: Quality Check finds its OPF, the ISBN audit and
+Content Duplicates read the declared package, and Verify Formats no longer
+reports the OPF as missing from the archive. A decoy `.opf` member can no
+longer rescue a misread declaration in the ISBN audit.
+
 ## v0.41.2 (2026-12-29): Keep Verify Formats sweeps running and its reconciliation alerts honest
 
 `verify_formats` 0.4.1 (#210, #212):

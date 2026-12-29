@@ -67,6 +67,10 @@ def scan(context, argv: list[str]) -> int:
             selected = {
                 int(book_id) for book_id in args.ids.split(",") if book_id.strip()
             }
+            if not selected:
+                # An explicitly blank selector refuses (#217); omitting the
+                # flag still means the whole library.
+                raise ValueError("--ids must not be blank")
         else:
             selected = None
     except (ValueError, ParseException) as exc:

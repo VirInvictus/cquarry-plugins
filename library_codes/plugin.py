@@ -624,12 +624,16 @@ def fetch_codes(
 def ids_from_flags(tokens: list[str] | None) -> set[int] | None:
     """The --id flags' ids: repeated flags accumulate (issue #75 -- the
     single-string argparse default silently dropped every flag but the
-    last), and the old comma-separated spelling keeps working. Blank
-    tokens only (`--id ""` from a wrapper's empty variable) mean no
-    filter; ValueError's caller keeps its own setup error."""
-    if not tokens or not any(t.strip() for t in tokens):
+    last), and the old comma-separated spelling keeps working. Omitting
+    the flag means no filter; an explicitly blank selector (`--id ""`
+    from a wrapper's empty variable) refuses instead of silently
+    widening to the whole library (#217)."""
+    if tokens is None:
         return None
-    return {int(x) for tok in tokens for x in tok.split(",") if x.strip()}
+    wanted = {int(x) for tok in tokens for x in tok.split(",") if x.strip()}
+    if not wanted:
+        raise ValueError("--id may not be blank")
+    return wanted
 
 
 def load_targets(db, ids: set[int] | None, prefixes: list[str] | None) -> list[dict]:

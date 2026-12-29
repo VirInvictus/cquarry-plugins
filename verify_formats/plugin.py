@@ -46,11 +46,13 @@ import argparse
 import contextlib
 import json
 import os
+import posixpath
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 from .checkpoint import Checkpoint
 from .restore import build_items, parse_selections, write_request
@@ -159,9 +161,11 @@ def _check_epub_structure(path: Path) -> str | None:
         with zipfile.ZipFile(path) as archive:
             container = ET.fromstring(archive.read("META-INF/container.xml"))
             rootfile = container.find(".//{*}rootfile")
-            opf_path = rootfile.get("full-path") if rootfile is not None else None
-            if not opf_path:
+            if rootfile is None or not rootfile.get("full-path"):
                 return "container names no rootfile OPF"
+            # Percent escapes and dot segments are valid in the declaration;
+            # the archive lookup wants the member name (#218).
+            opf_path = posixpath.normpath(unquote(rootfile.get("full-path")))
             names = set(archive.namelist())
             if opf_path not in names:
                 return f"the container's OPF is missing from the archive: {opf_path}"

@@ -392,11 +392,14 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
     try:
         if args.search is not None and not args.search.strip():
             raise ValueError("--search may not be blank")
-        ids = (
-            list(dict.fromkeys(_parse_ids(args.ids)))
-            if args.ids
-            else sorted(set(context.db.search(args.search)))
-        )
+        if args.ids:
+            ids = list(dict.fromkeys(_parse_ids(args.ids)))
+            if not ids:
+                # A whitespace-only selector from a wrapper's empty variable
+                # refuses (#217); an empty search match is legitimate.
+                raise ValueError("--ids must not be blank")
+        else:
+            ids = sorted(set(context.db.search(args.search)))
     except (ValueError, ParseException) as exc:
         selector = "--search" if args.search is not None else "--ids"
         print(f"ERROR: invalid {selector}: {exc}", file=sys.stderr)
