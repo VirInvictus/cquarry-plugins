@@ -430,6 +430,12 @@ class TestCLIConventions(PluginTestCase):
                     if plugin == "find_duplicates" and argv[0] == "search":
                         self.assertTrue(expected.pop("timestamp"))
                         self.assertTrue(found.pop("timestamp"))
+                    # The two runs may straddle a second boundary; per-run
+                    # timestamps are not part of the parity contract.
+                    for payload in (expected, found):
+                        progress = payload.get("progress")
+                        if isinstance(progress, dict):
+                            progress.pop("pass_started", None)
                     self.assertEqual(found, expected)
 
     def test_report_guard_refuses_a_link_in_the_library_before_apply(self):
