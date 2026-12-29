@@ -11,8 +11,9 @@ Blank selectors fail closed (#217):
 - `comments_census` 0.3.5, `audit_cover_aspect` 0.2.4, `audit_truncation`
   0.2.7, and `conversion_overrides` 0.3.4 no longer report a clean scan of
   zero books for a blank `--id`/`--ids`; the same selection refusal applies.
-- `find_duplicates` 0.11.2 now refuses `--id " , "` the same way it refuses
-  `--id ""`.
+- `find_duplicates` 0.11.2: `remove-duplicate-formats` no longer reports a
+  clean empty sweep for a whitespace-only `--ids`; its selector refusal now
+  matches the other verbs.
 - Omitting `--id`/`--ids` still means the whole library, and the spec's
   shared selection contract now states the blank-selector rule for every
   verb.

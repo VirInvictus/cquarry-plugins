@@ -141,6 +141,7 @@ class TestCLIConventions(PluginTestCase):
             ("modify_epub", ["modify", "--remove-os-artifacts"], None),
             ("quality_check", ["check"], None),
             ("resize_cover", ["resize", "--width", "9", "--height", "9"], None),
+            ("verify_formats", ["baseline"], "--ids may not be blank"),
             ("verify_formats", ["scan"], "--ids may not be blank"),
         )
         with (
@@ -171,9 +172,16 @@ class TestCLIConventions(PluginTestCase):
 
     def test_write_id_selectors_reject_blank_ids_before_the_write_gate(self):
         cases = (
+            ("count_pages", ["download"]),
             ("count_pages", ["estimate"]),
             ("extract_isbn", ["scan"]),
             ("find_duplicates", ["delete"]),
+            ("find_duplicates", ["merge", "--keeper", "1"]),
+            ("find_duplicates", ["remove-duplicate-formats"]),
+            (
+                "find_duplicates",
+                ["rename", "--kind", "authors", "--from", "A", "--to", "B"],
+            ),
             ("library_codes", ["scan"]),
             ("manage_series", ["renumber", "--series", "Example"]),
             ("modify_epub", ["modify", "--remove-os-artifacts"]),
@@ -231,6 +239,17 @@ class TestCLIConventions(PluginTestCase):
                     self.assertEqual(
                         selected(json.loads(out)), 1 if plugin == "count_pages" else [1]
                     )
+
+    def test_a_multi_digit_id_selector_stays_whole(self):
+        # The find_duplicates shared parser pre-joins --ids into one string;
+        # joining it again splits 12 into 1 and 2. Book 12 does not exist in
+        # the scratch library, so a whole 12 matches nothing.
+        rc, out, err = self.run_verb(
+            ["search", "--ids", "12", "--format", "json"],
+            plugin_name="find_duplicates",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["books_for_group"], {})
 
     def test_epub_readers_resolve_declared_encoded_spine_members(self):
         import zipfile
@@ -296,6 +315,19 @@ class TestCLIConventions(PluginTestCase):
         self.assertIn(
             "9780140445688", load_plugin("content_duplicates").epub_text(source)
         )
+        # A rootfile without a full-path attribute is skipped, not a crash;
+        # the next declared rootfile still resolves.
+        guard = self.tmp / "guard.epub"
+        with zipfile.ZipFile(guard, "w") as archive:
+            archive.writestr(
+                "META-INF/container.xml",
+                '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                "<rootfiles><rootfile media-type='application/oebps-package+xml'/>"
+                "<rootfile full-path='OPS/content%20one.opf'/></rootfiles></container>",
+            )
+            archive.writestr("OPS/content one.opf", _opf(1))
+            archive.writestr("OPS/doc1.xhtml", isbn_text + "<p>body</p>" * 1500)
+        self.assertIn("9780140445688", load_plugin("audit_isbns").epub_text(str(guard)))
 
     def test_report_verbs_use_the_same_json_for_file_and_stdout(self):
         pdf = self.tmp / "fixture.pdf"
