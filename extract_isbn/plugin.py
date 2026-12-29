@@ -192,6 +192,19 @@ def scan_texts(
 
 
 EPUB_READ_ERRORS = (zipfile.BadZipFile, EOFError, RuntimeError, OSError, zlib.error)
+#: Far above any real chapter or package document.
+MAX_TEXT_MEMBER_BYTES = 32 * 1024 * 1024
+
+
+def _read_member(archive: zipfile.ZipFile, name: str) -> bytes:
+    """Read one whole text member. zipfile never returns more than the
+    declared size, so refusing on that bounds the read."""
+    size = archive.getinfo(name).file_size
+    if size > MAX_TEXT_MEMBER_BYTES:
+        raise ValueError(
+            f"{name} expands to {size:,} bytes (limit {MAX_TEXT_MEMBER_BYTES:,})"
+        )
+    return archive.read(name)
 
 
 def _local(tag: str) -> str:
@@ -201,7 +214,7 @@ def _local(tag: str) -> str:
 def _spine_paths(epub_path: Path) -> list[str]:
     """The spine's member names, in order, via container.xml + OPF."""
     with zipfile.ZipFile(epub_path) as archive:
-        container = ET.fromstring(archive.read("META-INF/container.xml"))
+        container = ET.fromstring(_read_member(archive, "META-INF/container.xml"))
         opf_path = None
         for el in container.iter():
             if _local(el.tag) == "rootfile" and el.get("full-path"):
@@ -211,7 +224,7 @@ def _spine_paths(epub_path: Path) -> list[str]:
                 break
         if opf_path is None:
             raise ValueError("no rootfile in the container.xml")
-        opf = ET.fromstring(archive.read(opf_path))
+        opf = ET.fromstring(_read_member(archive, opf_path))
         hrefs: dict[str, str] = {}
         spine_ids: list[str] = []
         for el in opf.iter():
@@ -251,18 +264,22 @@ def scan_epub(epub_path: Path, prefixes: tuple[str, ...]) -> tuple[str | None, s
             if count - min_files > 0:
                 middle_files = names[front_count:rear_count]
             break
-    missing = 0
+    missing = oversized = 0
     hit: tuple[str, str] | None = None
     try:
         with zipfile.ZipFile(epub_path) as archive:
             available = set(archive.namelist())
 
             def read(name: str) -> str | None:
-                nonlocal missing
+                nonlocal missing, oversized
                 if name not in available:
                     missing += 1
                     return None
-                return archive.read(name).decode("utf-8", "replace")
+                try:
+                    return _read_member(archive, name).decode("utf-8", "replace")
+                except ValueError:
+                    oversized += 1
+                    return None
 
             for name in first_files:
                 text = read(name)
@@ -300,6 +317,8 @@ def scan_epub(epub_path: Path, prefixes: tuple[str, ...]) -> tuple[str | None, s
     )
     if missing:
         detail += f"; {missing} spine file(s) missing from the archive"
+    if oversized:
+        detail += f"; {oversized} spine file(s) too large to scan"
     return None, detail
 
 

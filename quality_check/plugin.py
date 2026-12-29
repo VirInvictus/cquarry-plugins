@@ -467,6 +467,9 @@ def check(context, argv: list[str]) -> int:
                 ):
                     results["check_epub_corrupt_zip"].append(book_id)
                 continue
+            except checks_epub.OversizedMember as exc:
+                errors.append(f"epub checks #{book_id}: {exc!r}")
+                continue
             with book:
                 for key, fn in EPUB_CHECKS.items():
                     if book_id in exclusions_by_check.get(key, set()):

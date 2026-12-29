@@ -21,6 +21,8 @@ per-book report (identical stored / missing stored / none found).
 
 Choose one selector, `--ids` or `--search`. An unreadable EPUB or text file
 is reported for its book, and the scan continues through the selection.
+A spine file that expands past 32 MiB is skipped and counted in the book's
+"no ISBN" detail. A package file past that limit makes the EPUB unreadable.
 
 Equivalent ISBN-10 and ISBN-13 values are reported as the same ISBN. Pass
 `--upgrade-isbn10` to preview replacing an equivalent stored ISBN-10 with

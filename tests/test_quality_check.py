@@ -5,6 +5,7 @@ and the gated fixes."""
 import contextlib
 import io
 import json
+import random
 import shutil
 import struct
 import subprocess
@@ -840,6 +841,111 @@ class TestQualityCheckUnits(unittest.TestCase):
 
 
 @unittest.skipUnless(HOST_AVAILABLE, "the calibrequarry host is not installed")
+class TestBoundedReads(PluginTestCase):
+    """#170: media is verified without being kept, and an oversized text
+    member is an explicit error instead of an unbounded read."""
+
+    PLUGIN_NAME = "quality_check"
+    CLEAR_SCRATCH = True
+
+    def _epub(self, path, *extra):
+        _make_epub(path, {"ch1": "<html><body><p>needle</p></body></html>"})
+        with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as archive:
+            for name, data in extra:
+                archive.writestr(name, data)
+        return path
+
+    def _install(self, *extra):
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO books (title, sort, author_sort, timestamp, pubdate,"
+                " has_cover, last_modified, series_index, path, uuid) VALUES"
+                " ('Big', 'Big', 'A', '2026-01-01', '2026-01-01', 0,"
+                " '2026-01-01', 1.0, 'big', 'big')"
+            )
+            bid = conn.execute("SELECT max(id) FROM books").fetchone()[0]
+            conn.execute(
+                "INSERT INTO data (book, format, uncompressed_size, name)"
+                " VALUES (?, 'EPUB', 100, 'E')",
+                (bid,),
+            )
+        folder = self.scratch.parent / "big"
+        folder.mkdir()
+        self._epub(folder / "E.epub", *extra)
+        return bid
+
+    def _run(self, limit, verb, *argv):
+        """Run a verb in this module's copy of the plugin, where the limit
+        can be patched (the host loads its own copy)."""
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(plugin.checks_epub, "MAX_TEXT_MEMBER_BYTES", limit),
+            self.make_context() as context,
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = plugin.register(context)[verb](context, list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_media_is_verified_without_being_cached(self):
+        ce = plugin.checks_epub
+        picture = random.Random(1).randbytes(200_000)
+        path = self._epub(self.tmp / "art.epub", ("art.jpg", picture))
+        with ce.EpubBook(path) as book:
+            self.assertFalse(ce.check_corrupt_zip_entry(book))
+            self.assertEqual(
+                set(book._bytes_cache), {"META-INF/container.xml", "content.opf"}
+            )
+            offset = book.archive.getinfo("art.jpg").header_offset
+        data = bytearray(path.read_bytes())
+        data[offset + 150_000] ^= 0xFF
+        path.write_bytes(data)
+        with ce.EpubBook(path) as book:
+            self.assertTrue(ce.check_corrupt_zip_entry(book))
+
+    def test_oversized_page_is_a_named_error_not_a_finding(self):
+        bid = self._install(("big.xhtml", "x" * 5000))
+        code, out, err = self._run(
+            4000, "check", "--family", "epub", "--format", "json"
+        )
+        payload = json.loads(out)
+        self.assertEqual(code, 1, err)
+        self.assertNotIn("check_epub_corrupt_zip", payload["results"])
+        self.assertTrue(
+            any(
+                f"check_epub_address_tags #{bid}" in row
+                and "big.xhtml expands to 5,000 bytes" in row
+                for row in payload["errors"]
+            ),
+            payload["errors"],
+        )
+
+    def test_oversized_package_skips_the_book_with_one_error(self):
+        bid = self._install()
+        _code, out, _err = self._run(
+            10, "check", "--family", "epub", "--format", "json"
+        )
+        payload = json.loads(out)
+        self.assertEqual(payload["results"], {})
+        self.assertEqual(len(payload["errors"]), 1)
+        self.assertIn(f"epub checks #{bid}: OversizedMember", payload["errors"][0])
+
+    def test_search_reports_an_oversized_member_and_continues(self):
+        bid = self._install(("big.xhtml", "needle" * 1000))
+        code, out, err = self._run(
+            4000,
+            "search-epub",
+            "--pattern",
+            "needle",
+            "--ids",
+            str(bid),
+            "--all-matches",
+        )
+        self.assertIn("ch1.xhtml", out)
+        self.assertNotIn("big.xhtml", out)
+        self.assertIn(f"ERROR: EPUB for #{bid}, big.xhtml: big.xhtml expands to", err)
+
+
 class TestFixAndSearch(PluginTestCase):
     PLUGIN_NAME = "quality_check"
 

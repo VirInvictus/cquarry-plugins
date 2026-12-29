@@ -26,7 +26,9 @@ upstream's own warning (never run against the calibre library itself).
 Use either `--ids` or `--search` to select books. The EPUB family flags
 damaged archives and reports unexpected check errors. EPUB search continues
 past unreadable members and searches both representations with
-`--scope html,plaintext`.
+`--scope html,plaintext`. A page, stylesheet, or package file that
+expands past 32 MiB is not loaded. A check that needs it is listed under
+check errors, not as a finding, and EPUB search names the skipped member.
 
 ## Status
 

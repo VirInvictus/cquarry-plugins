@@ -282,6 +282,31 @@ class TestEpubSpine(unittest.TestCase):
 
 
 @unittest.skipUnless(ENGINE_AVAILABLE, "the cquarry engine is not installed")
+class TestBoundedEpubReads(unittest.TestCase):
+    """#170: an oversized member is bounded and named in the detail."""
+
+    ISBN = "<p>ISBN 978-0-14-044568-8</p>"
+
+    def _scan(self, docs, limit):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "book.epub"
+            _make_epub(path, docs)
+            with mock.patch.object(plugin, "MAX_TEXT_MEMBER_BYTES", limit):
+                return plugin.scan_epub(path, plugin.DEFAULT_ISBN13_PREFIXES)
+
+    def test_an_oversized_chapter_does_not_hide_an_isbn_elsewhere(self):
+        big = "x" * 5000
+        self.assertEqual(self._scan([big, self.ISBN], 4000)[0], "9780140445688")
+        isbn, detail = self._scan([big, "<p>none</p>"], 4000)
+        self.assertIsNone(isbn)
+        self.assertIn("1 spine file(s) too large to scan", detail)
+
+    def test_an_oversized_package_is_unreadable(self):
+        isbn, detail = self._scan([self.ISBN], 10)
+        self.assertIsNone(isbn)
+        self.assertIn("unreadable EPUB: META-INF/container.xml expands to", detail)
+
+
 class TestPdfWindows(unittest.TestCase):
     def test_whole_pass_at_15_pages(self) -> None:
         calls = []

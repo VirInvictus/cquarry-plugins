@@ -159,6 +159,9 @@ and plaintext independently when both are selected.
 A damaged EPUB produces a per-book finding, failure, or skip according to the
 plugin's report contract. Quality Check reports damaged members as archive
 corruption and skips replaceable-cover checks on protected EPUBs.
+Quality Check and Extract ISBN load EPUB text members of at most 32 MiB
+decompressed and report a larger one. Archive integrity is checked by
+streaming, so images and fonts are never held in memory.
 Extract ISBN compares valid ISBNs in canonical
 ISBN-13 form and upgrades an equivalent stored ISBN-10 only by explicit
 request through the write gate. Spot Check validates its report and review paths

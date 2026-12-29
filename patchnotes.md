@@ -1,5 +1,16 @@
 # Patchnotes
 
+## v0.35.1 (2026-12-28): Bound EPUB member reads and stream the CRC check
+
+- `quality_check` 0.12.11 checks archive integrity by streaming each file.
+  It used to keep every image and font in memory until the book's last
+  check, so a 300 MB illustrated EPUB cost at least 300 MB (#170).
+- `quality_check` and `extract_isbn` 0.6.5 no longer load a page,
+  stylesheet, or package file that expands past 32 MiB. Each reports it by
+  name or count instead: `check` lists the affected checks as errors rather
+  than findings, `search-epub` names the skipped file, and `extract_isbn`
+  keeps scanning the other chapters.
+
 ## v0.35.0 (2026-12-28): Hold EPUB candidates that lose links, navigation or markup
 
 `modify_epub` 0.6.0 holds edits that earlier versions installed. A copy that

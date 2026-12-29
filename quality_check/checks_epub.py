@@ -24,6 +24,9 @@ from urllib.parse import quote, unquote
 ARCHIVE_READ_ERRORS = (zipfile.BadZipFile, EOFError, RuntimeError, OSError, zlib.error)
 MEMBER_READ_ERRORS = (KeyError, *ARCHIVE_READ_ERRORS)
 HTML_OVER_BYTES = 260 * 1024
+#: Far above any real chapter, stylesheet, or package document.
+MAX_TEXT_MEMBER_BYTES = 32 * 1024 * 1024
+_STREAM_CHUNK = 64 * 1024
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".bmp"}
 FONT_EXTS = {".otf", ".ttf"}
 ITUNES_FILES = ("iTunesMetadata.plist", "iTunesArtwork")
@@ -42,9 +45,27 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
+class OversizedMember(Exception):
+    """A text member too large to load. Deliberately outside the read-error
+    tuples: a check that skipped it silently could report a wrong result."""
+
+
+def read_text_member(archive: zipfile.ZipFile, name: str) -> bytes:
+    """Read one whole text or XML member, refusing an oversized one.
+
+    zipfile never returns more than the declared size, so checking that
+    bounds the read."""
+    size = archive.getinfo(name).file_size
+    if size > MAX_TEXT_MEMBER_BYTES:
+        raise OversizedMember(
+            f"{name} expands to {size:,} bytes (limit {MAX_TEXT_MEMBER_BYTES:,})"
+        )
+    return archive.read(name)
+
+
 def _is_drm_encrypted(archive) -> bool | None:
     try:
-        data = archive.read("META-INF/encryption.xml")
+        data = read_text_member(archive, "META-INF/encryption.xml")
     except KeyError:
         return False
     try:
@@ -92,9 +113,17 @@ class EpubBook:
         cached = self._bytes_cache.get(name)
         if cached is not None:
             return cached
-        data = self.archive.read(name)
+        data = read_text_member(self.archive, name)
         self._bytes_cache[name] = data
         return data
+
+    def verify_member(self, name: str) -> None:
+        """Decompress one member to check its CRC, keeping none of it."""
+        if name in self._bytes_cache:
+            return
+        with self.archive.open(name) as stream:
+            while stream.read(_STREAM_CHUNK):
+                pass
 
     def read_text(self, name: str) -> str:
         cached = self._text_cache.get(name)
@@ -427,7 +456,7 @@ def check_corrupt_zip_entry(book: EpubBook) -> bool:
         if not _manifest_worthy(name):
             continue
         try:
-            book.read_bytes(name)
+            book.verify_member(name)
         except ARCHIVE_READ_ERRORS:
             return True
     return False

@@ -201,8 +201,13 @@ def search_epub(context, argv: list[str]) -> int:
                 views = []
                 if wanted:
                     try:
-                        raw = archive.read(name).decode("utf-8", "replace")
-                    except checks_epub.ARCHIVE_READ_ERRORS as exc:
+                        raw = checks_epub.read_text_member(archive, name).decode(
+                            "utf-8", "replace"
+                        )
+                    except (
+                        checks_epub.OversizedMember,
+                        *checks_epub.ARCHIVE_READ_ERRORS,
+                    ) as exc:
                         print(
                             f"ERROR: EPUB for #{book_id}, {name}: {exc}",
                             file=sys.stderr,
