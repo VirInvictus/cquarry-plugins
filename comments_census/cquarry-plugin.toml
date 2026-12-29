@@ -1,6 +1,6 @@
 schema = 1
 name = "comments_census"
-version = "0.3.5"
+version = "0.3.6"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -8,7 +8,7 @@ entry = "plugin:register"
 description = "Find mechanical defects and duplicate book descriptions."
 
 [requires]
-cquarry = ">=1.32.0"
+cquarry = ">=2.19.2"
 calibrequarry = ">=5.13.0"
 
 [upstream]

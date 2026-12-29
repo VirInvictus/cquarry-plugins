@@ -29,7 +29,7 @@ for resize_cover 1.3.0 and import_list 1.9.11. Path cites are upstream files. A 
   error/info dialogs become stderr and the host's exit 0/1/2 contract.
 - Confirmation dialogs become the host's dry-run default plus `--apply`
   (upstream's `askForConfirmation: True` default matches the house rail).
-- `common/` imports are GUI-only in all three plugins (icons, menus, dialogs,
+- `common/` imports are GUI-only in every ported plugin (icons, menus, dialogs,
   widgets; verified per plugin); zero logic ports from `common/`.
 - Upstream gates some features on the running calibre version (quality_check:
   size repair needs calibre >= 5.9's API, notes normalization >= 7.0). The
@@ -173,7 +173,7 @@ check with a named reason), the file-class lists, and stdlib zip/XML parsing
 | `fix_reformat_initials` (alias `fix_author_initials`) (four modes) | ported | Selection-only, as above. WriteGate. |
 | `fix_ascii_authors` (alias `fix_author_ascii`) (unidecode rename) | substituted | Selection-only, as above. The NFKD approximation (same substitution as the check). Names with no nonblank ASCII form are deferred. |
 | `fix_author_sort` / `fix_title_sort` (recompute + write) | ported | Through the host's sort seams. |
-| `check_fix_book_size` (stored size vs filesystem; `format_metadata(update_db=True)`) | ported | Upstream requires calibre >= 5.9's API; the port's equivalent is the host's format-metadata rescan; floor note in the manifest when pinned. |
+| `check_fix_book_size` (stored size vs filesystem; `format_metadata(update_db=True)`) | ported | Upstream requires calibre >= 5.9's API; the port's equivalent is the host's format-metadata rescan; the calibre floor rides the manifest's `[requires]` pin. |
 | `check_fix_book_paths` (comma-less folder repair via calibre's `construct_path_name`) | ported | `quality_check` reports folder drift and applies the repair through `PlanGate.plan_update_path` and `WriteGate`. |
 | `cleanup_opf_files` (save-to-disk orphan cleanup) | declined | On upstream's own warning: never run against the calibre library itself. Recorded. |
 | `fix_mobi_asin` (ASIN priority: asin/mobi-asin -> amazon -> amazon_* -> uuid; EXTH 113/504/501 rebuild per format) | ported | Selection-only, as above. Preview and apply validate the header. The stdlib updater in `quality_check/mobi_exth.py` stages the update and calls `PlanGate.plan_replace_format`. WriteGate verifies the source digest and applies the replacement and size update. |

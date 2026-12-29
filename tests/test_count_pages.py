@@ -465,6 +465,88 @@ class TestCountPages(PluginTestCase):
                 self.assertIsNone(context.db.field(book, "#words"))
         self.assertFalse(list(self.backup_dir.rglob("*.db")))
 
+    def test_a_failed_apply_reports_the_plan_and_the_exit_code(self):
+        from cquarry.write import WritableCalibreDB
+
+        plugin = load_plugin("count_pages")
+        source = self.tmp / "book.txt"
+        source.write_text("A fixture with words.")
+        with WritableCalibreDB(str(self.scratch)) as writer:
+            writer.create_custom_column("words", "Words", "int")
+            book = writer.add_book("Fixture", ["Example"], formats=[source])
+        with (
+            self.make_context(apply=True) as context,
+            mock.patch.object(
+                plugin,
+                "_local_statistics",
+                return_value=[{"metrics": {"words": 100}}],
+            ),
+            mock.patch("cquarry_cli.plugins.gates.WriteGate.apply", return_value=2),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            code = plugin.estimate(
+                context,
+                [
+                    "--ids",
+                    str(book),
+                    "--metrics",
+                    "words",
+                    "--column",
+                    "words=words",
+                    "--format",
+                    "json",
+                ],
+            )
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(code, 2)
+        self.assertEqual(payload["planned_actions"], 1)
+        self.assertFalse(payload["applied"])
+        self.assertEqual(payload["exit_code"], 2)
+
+    def test_a_directory_json_destination_refuses_before_any_download(self):
+        plugin = load_plugin("count_pages")
+        target = self.tmp / "report-dir"
+        target.mkdir()
+        with db_connect(self.scratch) as db:
+            before = db.execute("SELECT COUNT(*) FROM books_pages_link").fetchone()[0]
+        with (
+            self.make_context(apply=True) as context,
+            mock.patch.object(
+                plugin,
+                "_download_pages",
+                side_effect=AssertionError("download ran past the preflight"),
+            ),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            code = plugin.download(
+                context,
+                ["--ids", "1", "--native-pages", "--json", str(target)],
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("directory", stderr.getvalue())
+        with db_connect(self.scratch) as db:
+            after = db.execute("SELECT COUNT(*) FROM books_pages_link").fetchone()[0]
+        self.assertEqual(after, before)
+
+    def test_a_missing_worker_refuses_before_the_downloads(self):
+        plugin = load_plugin("count_pages")
+        with (
+            self.make_context() as context,
+            mock.patch("shutil.which", return_value=None),
+            mock.patch.object(
+                plugin,
+                "_download_pages",
+                side_effect=AssertionError("download ran before the worker check"),
+            ),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            code = plugin.download(
+                context,
+                ["--ids", "1", "--metrics", "pages,words"],
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("calibre-debug", stderr.getvalue())
+
     def test_provider_preserves_path_segments_and_reports_failures(self):
         with db_connect(self.scratch) as db:
             db.execute(

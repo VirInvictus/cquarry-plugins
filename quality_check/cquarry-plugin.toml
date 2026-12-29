@@ -4,7 +4,7 @@
 
 schema = 1
 name = "quality_check"
-version = "0.12.12"
+version = "0.12.13"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -62,8 +62,7 @@ default = "A.B."
 
 [verbs.check.input.properties.cover-mode]
 type = "string"
-enum = ["auto", "no-cover", "size", "dimensions", "aspect"]
-default = "auto"
+enum = ["no-cover", "size", "dimensions", "aspect"]
 
 [verbs.check.input.properties.cover-op]
 type = "string"

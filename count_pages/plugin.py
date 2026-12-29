@@ -250,8 +250,44 @@ def _download_pages(context, book, sources):
     return None, None, failures
 
 
-def _report(context, args, rows, count):
-    payload = {"books": rows, "planned_actions": count}
+def _check_report_destination(context, path) -> None:
+    """Refuse an unusable report destination before any fetch, worker, or
+    write runs (#207): a directory, a non-directory parent, and an
+    unwritable parent are setup errors, and a destination inside the
+    library is refused with it."""
+    path = path.expanduser()
+    resolved = path.resolve()
+    library = context.library_dir.resolve()
+    if any(
+        target.is_relative_to(library)
+        for target in (resolved, path.parent.resolve() / path.name)
+    ):
+        raise ValueError("report destination is inside the library")
+    if resolved.is_dir():
+        raise ValueError(f"report destination is a directory: {path}")
+    if resolved.exists() and not resolved.is_file():
+        # A device (or FIFO) is written through directly.
+        return
+    ancestor = resolved.parent
+    while not ancestor.exists():
+        ancestor = ancestor.parent
+    if not ancestor.is_dir():
+        raise ValueError(
+            f"the report destination sits under a non-directory: {ancestor}"
+        )
+    if not os.access(ancestor, os.W_OK):
+        raise ValueError(
+            f"the report destination's directory is not writable: {ancestor}"
+        )
+
+
+def _report(context, args, rows, count, *, applied, exit_code):
+    payload = {
+        "books": rows,
+        "planned_actions": count,
+        "applied": applied,
+        "exit_code": exit_code,
+    }
     if args.json:
         try:
             with context.open_output(args.json) as (stream, _):
@@ -305,16 +341,11 @@ def _measure(context, argv, *, download):
         parser.error("apply requires an explicit --ids or --search selection")
     try:
         if args.json:
-            path = args.json.expanduser()
-            library = context.library_dir.resolve()
-            if any(
-                target.is_relative_to(library)
-                for target in (path.resolve(), path.parent.resolve() / path.name)
-            ):
-                raise ValueError("report destination is inside the library")
+            _check_report_destination(context, args.json)
             if (
                 args.readability_model
-                and path.resolve() == args.readability_model.expanduser().resolve()
+                and args.json.expanduser().resolve()
+                == args.readability_model.expanduser().resolve()
             ):
                 raise ValueError("--json and --readability-model need different paths")
         columns = _columns(context, args.column, writable=True)
@@ -346,6 +377,14 @@ def _measure(context, argv, *, download):
     measurements = []
     download_count = download and "pages" in metrics
     requested_local = [m for m in metrics if not (download_count and m == "pages")]
+    if requested_local and ids and shutil.which("calibre-debug") is None:
+        # One clean refusal before the network fetches run (#163, #207):
+        # never download for statistics the local worker cannot compute.
+        print(
+            "ERROR: calibre-debug is required to estimate these statistics",
+            file=sys.stderr,
+        )
+        return 2
     for book_id in ids:
         book = books.get(book_id)
         if book is None:
@@ -507,7 +546,7 @@ def _measure(context, argv, *, download):
 
     failed = any("error" in row for row in rows)
     if failed:
-        report_code = _report(context, args, rows, 0)
+        report_code = _report(context, args, rows, 0, applied=False, exit_code=1)
         return report_code or 1
     # The WriteGate apply runs BEFORE the report is emitted (#163): a
     # failed catalog write is reflected in the saved --json file and the
@@ -527,9 +566,16 @@ def _measure(context, argv, *, download):
                 quiet=args.quiet or args.format == "json",
             )
         if apply_code:
-            report_code = _report(context, args, rows, apply_code)
+            # The count stays the plan's size; the exit code names the
+            # failure, and applied stays false (#207).
+            report_code = _report(
+                context, args, rows, len(actions), applied=False, exit_code=apply_code
+            )
             return report_code or apply_code
-    report_code = _report(context, args, rows, len(actions))
+    applied = bool(actions) and not context.dry_run and apply_code == 0
+    report_code = _report(
+        context, args, rows, len(actions), applied=applied, exit_code=apply_code
+    )
     return report_code or apply_code
 
 
@@ -545,13 +591,7 @@ def totals(context, argv):
     args = _parser("totals").parse_args(argv)
     try:
         if args.json:
-            path = args.json.expanduser()
-            library = context.library_dir.resolve()
-            if any(
-                target.is_relative_to(library)
-                for target in (path.resolve(), path.parent.resolve() / path.name)
-            ):
-                raise ValueError("report destination is inside the library")
+            _check_report_destination(context, args.json)
         columns = _columns(context, args.column)
         ids = _selection(context, args)
     except (OSError, ValueError) as exc:

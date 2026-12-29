@@ -4,7 +4,7 @@
 
 schema = 1
 name = "verify_formats"
-version = "0.4.2"
+version = "0.4.3"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -12,7 +12,7 @@ entry = "plugin:register"
 description = "Whole-library structural format verification and an incremental SHA-256 bitrot baseline stored in the plugin cache, keyed by library identity."
 
 [requires]
-cquarry = ">=1.32.0"
+cquarry = ">=3.4.0"  # cquarry.preservation (receipts) landed in v3.4.0
 calibrequarry = ">=5.13.0"  # stable verb JSON envelopes carry version+output schemas
 
 [upstream]
@@ -140,12 +140,17 @@ version = 1
 [verbs.reconcile.output]
 type = "object"
 
+[verbs.reconcile.input]
+required = ["replica"]
+
 [verbs.reconcile.input.properties.replica]
-type = "string"
+type = "array"
+items = { type = "string" }
 description = "An independent copy mirroring the library layout (LABEL=DIR); repeatable"
 
 [verbs.reconcile.input.properties.domain]
-type = "string"
+type = "array"
+items = { type = "string" }
 description = "The user-declared failure domain of a replica (LABEL=DOMAIN); repeatable; independence is never inferred"
 
 [verbs.reconcile.input.properties.receipts]
@@ -153,7 +158,8 @@ type = "string"
 description = "A preservation ledger (JSONL); a replica change it records with measured provenance is EXPECTED-CHANGE"
 
 [verbs.reconcile.input.properties.restore]
-type = "string"
+type = "array"
+items = { type = "string" }
 description = "A reviewed file for the restoration request (BOOKID:FORMAT[=LABEL]); repeatable"
 
 [verbs.reconcile.input.properties.restore-request]

@@ -33,6 +33,9 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `description` | A single, nonempty line summarizing the plugin's supported work. |
 | `[requires]` | Minimum host and engine versions. Plugins that depend on catalogue, cover, or guarded format fixes declare the engine floor described below. |
 | `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. A plugin written here names this repository, its own directory, and the version it first shipped with. |
+| `[verbs]` | One `[verbs.NAME]` table per registered verb, nonempty. `summary` names the verb's work; `effects` lists `library_read`, `library_write`, `file_write`, `network`; `scope` names what a selection covers (`none`, `optional`, `required`); an optional integer `version` tracks the verb's own contract. |
+| `[verbs.NAME.input]` | The verb's flags as typed properties: `type` with optional `enum`, `minimum`, `maximum`, `default`; repeatable flags declare `type = "array"` with `items`, and `required` names the inputs the verb refuses to run without. The lint suite checks the declared flags, types, choices, and defaults against the live argparse parser. |
+| `[verbs.NAME.output]` | The report schema the verb emits. |
 | `[verify]` | Optional `probes` list of plugin verb and argument strings. The host runs each as a dry run against a fresh scratch library, never against the live library. Modify EPUB uses an empty selection so the probe can run without Calibre. |
 
 ### The version floors (fail-closed)
@@ -53,8 +56,9 @@ honestly and re-pinned when the releases they name actually cut; the lint
 suite validates manifest structure and that the API 4 host floor is compatible.
 
 The [plugin table](README.md#plugins) mirrors the current manifest versions
-and floors. The eleven search consumers on cquarry 2.19.2 use the clean
-tag-hierarchy rule. A tag containing an empty hierarchy component is an
+and floors. The fifteen search consumers on cquarry 2.19.2 use the clean
+tag-hierarchy rule, and Verify Formats (pinned higher for its receipts
+work) uses the same rule. A tag containing an empty hierarchy component is an
 opaque root and is excluded from ancestor matches. Existing search results
 for well-formed hierarchies keep their engine semantics.
 
@@ -71,15 +75,19 @@ is specific to each plugin.
 - **Reports.** Report files use the host's guarded output API. A verb with
   JSON output can also save the same report with `--json FILE` outside the
   library. Its normal output format and exit status still apply when the
-  report is saved. For Library Codes, Compress PDF, Comments Census, and
-  Conversion Overrides, the file and stdout JSON are identical and a failed
-  report write emits no stdout. Interactive progress stays out of JSON reports. The pager is opt-in for text written to stdout.
+  report is saved. For every verb with a JSON report, the file and stdout
+  JSON are identical, and a failed report write emits no stdout. Interactive
+  progress stays out of JSON reports. The pager is opt-in for text written
+  to stdout.
 - **Quiet mode** suppresses progress or detail while retaining results and
   errors.
 - **Writes** go through PlanGate and WriteGate, with the host's apply and
   backup rails. A catalogued write runs before its report is emitted, so a
-  failed apply is reflected in the saved file and the stdout payload. Modify
-  EPUB and Count Pages carry `applied` and `exit_code` in those reports.
+  failed apply is reflected in the saved file and the stdout payload where
+  the verb emits one on failure; Modify EPUB and Count Pages carry `applied`
+  and `exit_code` in those reports, and Manage Series, Resize Cover, Tag
+  Mapper, and Import List refuse with exit 2 on a failed apply without
+  emitting a JSON report.
 - **State.** Persistent exemptions and exclusions use the host library key
   (UUID first, path hash for libraries without a UUID). Reads fall back to the
   old resolved database path when the host key is absent, and editing that

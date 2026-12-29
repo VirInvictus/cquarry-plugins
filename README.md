@@ -26,22 +26,22 @@ supported engine and host versions.
 | [`audit_cover_aspect`](audit_cover_aspect/) | 0.2.4 | >=2.19.2 | >=5.13.0 | Find unusually narrow or wide covers |
 | [`audit_isbns`](audit_isbns/) | 0.4.3 | >=2.19.2 | >=5.13.0 | Audit printed ISBN and copyright evidence |
 | [`audit_truncation`](audit_truncation/) | 0.2.7 | >=2.19.2 | >=5.13.0 | Compare recorded page counts and PDF pages |
-| [`comments_census`](comments_census/) | 0.3.5 | >=1.32.0 | >=5.13.0 | Find mechanical description defects and exact duplicate bodies |
-| [`compress_pdf`](compress_pdf/) | 0.4.0 | >=2.1.5 | >=5.13.0 | Inspect PDFs and export derived reading copies |
-| [`content_duplicates`](content_duplicates/) | 0.3.3 | >=1.32.0 | >=5.13.0 | Find near-duplicates and compare explicit book formats and omnibus segments |
+| [`comments_census`](comments_census/) | 0.3.6 | >=2.19.2 | >=5.13.0 | Find mechanical description defects and exact duplicate bodies |
+| [`compress_pdf`](compress_pdf/) | 0.4.1 | >=2.1.5 | >=5.13.0 | Inspect PDFs and export derived reading copies |
+| [`content_duplicates`](content_duplicates/) | 0.3.4 | >=2.19.2 | >=5.13.0 | Find near-duplicates and compare explicit book formats and omnibus segments |
 | [`conversion_overrides`](conversion_overrides/) | 0.3.4 | >=2.19.2 | >=5.13.0 | List books with manual conversion recipes |
-| [`count_pages`](count_pages/) | 0.2.8 | >=2.19.2 | >=5.13.0 | Estimate or download page counts and report text metrics |
-| [`extract_isbn`](extract_isbn/) | 0.6.6 | >=2.10.0 | >=5.13.0 | Scan book formats and adopt non-conflicting ISBNs |
-| [`find_duplicates`](find_duplicates/) | 0.11.2 | >=2.13.0 | >=5.13.0 | Group duplicates and plan guarded merge or removal actions |
-| [`import_list`](import_list/) | 0.1.0 | >=2.19.2 | >=5.13.0 | Match a book list against the library, and update or add books |
+| [`count_pages`](count_pages/) | 0.2.9 | >=2.19.2 | >=5.13.0 | Estimate or download page counts and report text metrics |
+| [`extract_isbn`](extract_isbn/) | 0.6.7 | >=2.19.2 | >=5.13.0 | Scan book formats and adopt non-conflicting ISBNs |
+| [`find_duplicates`](find_duplicates/) | 0.11.3 | >=2.19.2 | >=5.13.0 | Group duplicates and plan guarded merge or removal actions |
+| [`import_list`](import_list/) | 0.1.1 | >=2.19.2 | >=5.13.0 | Match a book list against the library, and update or add books |
 | [`library_codes`](library_codes/) | 0.4.3 | >=2.19.2 | >=5.13.0 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.2.7 | >=2.19.2 | >=5.13.0 | Plan ordered and fractional series indices |
 | [`modify_epub`](modify_epub/) | 0.6.0 | >=2.19.2 | >=5.13.0 | Preview, apply, or export EPUB transforms on scratch copies |
-| [`quality_check`](quality_check/) | 0.12.12 | >=2.19.2 | >=5.13.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
-| [`resize_cover`](resize_cover/) | 0.1.0 | >=2.19.2 | >=5.13.0 | Resize covers in bulk and keep the originals |
+| [`quality_check`](quality_check/) | 0.12.13 | >=2.19.2 | >=5.13.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
+| [`resize_cover`](resize_cover/) | 0.1.1 | >=2.19.2 | >=5.13.0 | Resize covers in bulk and keep the originals |
 | [`spot_check`](spot_check/) | 0.3.4 | >=1.32.0 | >=3.101.0 | Build sampled review bundles and import verdicts |
 | [`tag_mapper`](tag_mapper/) | 0.1.0 | >=2.19.2 | >=5.13.0 | Rewrite tags, publishers, series, and authors from a rule file |
-| [`verify_formats`](verify_formats/) | 0.4.2 | >=1.32.0 | >=5.13.0 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |
+| [`verify_formats`](verify_formats/) | 0.4.3 | >=3.4.0 | >=5.13.0 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |
 
 ## Install and use
 
@@ -112,10 +112,12 @@ the lock) before running plugins or `--against` cross-library scans.
 ## Tests
 
 The required `test (published)` CI job installs the native Calibre package
-and checks that its executables run before exercising the real Count Pages,
-Modify EPUB, Manage Series, and Resize Cover workers. To run the same suite locally, use
-Python 3.14 or newer with CalibreQuarry and Calibre installed, and close
-Calibre before running the scratch-library integration tests.
+plus Ghostscript, ImageMagick, and Poppler, and checks that their executables
+run before exercising the real Count Pages, Modify EPUB, Manage Series, and
+Resize Cover workers. To run the same suite locally, use Python 3.14 or newer
+with CalibreQuarry, Calibre, `ghostscript`, `imagemagick`, and
+`poppler-utils` installed, and close Calibre before running the
+scratch-library integration tests.
 
 ```sh
 calibre-debug --version && calibredb --version
