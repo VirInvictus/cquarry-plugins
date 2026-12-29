@@ -14,6 +14,7 @@ PORTS = (
     "modify_epub",
     "manage_series",
     "resize_cover",
+    "import_list",
 )
 CURATION_PLUGINS = (
     "audit_cover_aspect",
@@ -134,6 +135,7 @@ class TestManifestContract(unittest.TestCase):
             "quality_check",
             "resize_cover",
             "tag_mapper",
+            "import_list",
         ):
             with self.subTest(plugin=name):
                 floor = _load_manifest(name)["requires"]["cquarry"]

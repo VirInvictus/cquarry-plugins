@@ -1,5 +1,23 @@
 # Patchnotes
 
+## v0.41.0 (2026-12-28): Match book lists against the library
+
+New plugin `import_list` 0.1.0, a port of kiwidude68's Import List 1.9.11
+(#119):
+
+- `match --input FILE` reports which books of a CSV, TSV, JSON, or text list
+  the library has. Goodreads, StoryGraph, and LibraryThing exports need no
+  setup, and `--map` names the columns of any other list.
+- Rows match by ISBN first, then by title and author with upstream's steps.
+  A row that fits several books is reported and never written, unless you
+  settle it with `--choose`.
+- `sync` previews, and with `--apply` writes, the fields you name with
+  `--update`, tags from `--add-tag`, and empty entries for missing books in a
+  series with `--create-missing`.
+- Missing books without a series are only reported, because the host cannot
+  add them yet (CalibreQuarry #510).
+- Upstream's web page import is not included. The plugin never goes online.
+
 ## v0.40.0 (2026-12-28): Rewrite tags and names from a rule file
 
 New plugin `tag_mapper` 0.1.0 (#120):

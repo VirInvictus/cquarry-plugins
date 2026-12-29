@@ -14,7 +14,7 @@ What every upstream surface item becomes in this repository. Row dispositions:
 Sources: `~/.gitrepos/calibre_plugins` at `e14a679` for extract_isbn 1.6.7,
 find_duplicates 1.10.11, quality_check 1.15.0, count_pages 1.15.3, and
 manage_series 1.5.5, at `9bb4e541` for modify_epub 1.8.15, and at `a627543`
-for resize_cover 1.3.0. Path cites are upstream files. A check lands in code only after it has a row here.
+for resize_cover 1.3.0 and import_list 1.9.11. Path cites are upstream files. A check lands in code only after it has a row here.
 
 ## Conventions carried across the ports
 
@@ -276,3 +276,30 @@ Shipped in v0.39.0.
 | Calibre is always present | Extension: `--backend imagemagick`, and automatic fallback to it |
 | "No selected covers met the resize conditions" message | Per-book skip reasons and totals |
 | Menus, shortcuts, help, cover browser refresh | Declined: GUI-only controls |
+
+## import_list 1.9.11 (upstream `import_list/`)
+
+Shipped in v0.41.0.
+
+| Upstream surface | CLI twin |
+|---|---|
+| CSV tab: delimiter, tab, skip first row, quoting, encoding | `--delimiter`, `.tsv`, `--no-header`, `--no-quotes`, `--encoding` |
+| CSV tab: header names set the columns | Same field names, plus the headers of Goodreads, StoryGraph, and LibraryThing exports. They are recognized without a preset flag |
+| CSV tab: pick a column for each field | `--map FIELD=COLUMN`, by name or number |
+| Clipboard tab: lines, an optional pattern with named groups, five sample patterns | `.txt` lists, `--text-pattern`, `--text-layout` |
+| Tidy titles, authors, and dates | Same rules, `--no-tidy`. Deviation: a title such as "1.5 Degrees" keeps its number. Extension: the series in Goodreads titles is read |
+| Reverse list | `--reverse` |
+| Web page tab and its site settings | Declined: the port is offline only |
+| JSON input | Extension |
+| Match by title and author, five steps, or two steps without authors | Same steps and order. The first step that finds a book decides |
+| `get_udc()` transliteration in the similar and fuzzy steps | Substituted: accents are removed and other alphabets are kept, so a title does not match its transliteration |
+| Match by one identifier type or UUID, exact value | `--match-mode identifier --id-type TYPE` |
+| ISBN-10 and ISBN-13 are different values | Extension: compared as ISBN-13, and tried before the title by default |
+| Resolve page: choose a book, search again, clear a match | `--choose ROW=BOOKID`, `--choose ROW=none` |
+| Resolve page: add an empty book for an unmatched row | `sync --create-missing`, for rows with a series. Others are reported until the host has a gate for them (CalibreQuarry #510) |
+| Update title, authors, series, publisher, date, rating, tags, comments, languages, identifiers, custom columns | `sync --update FIELD,...` through the matching `PlanGate` action |
+| Append or replace tags | Append by default, `--replace-tags` |
+| Series without a number becomes number 0 | Same for a new book. Deviation: a matched book keeps its number in the same series, or gets 1 in another |
+| Export the list to CSV | `match --format tsv` or `json` |
+| Add the books to the Reading List plugin | Declined: it is a Calibre GUI plugin. `--add-tag` marks the books instead |
+| Saved settings, last-used state, column widths, wizard pages | Declined: GUI configuration |

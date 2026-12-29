@@ -1,0 +1,218 @@
+schema = 1
+name = "import_list"
+version = "0.1.0"
+api_version = 4
+license = "GPL-3.0-only"
+capabilities = ["read", "write"]
+entry = "plugin:register"
+description = "Match a CSV, TSV, JSON, or text book list against the library, and update or add books from it."
+
+[requires]
+cquarry = ">=2.19.2"
+calibrequarry = ">=5.13.0"
+
+[upstream]
+source = "https://github.com/kiwidude68/calibre_plugins"
+plugin = "import_list"
+version = "1.9.11"
+license = "GPL-3.0"
+derivation = "port"
+
+[verbs.match]
+summary = "Report which books of a list the library has."
+effects = ["library_read", "file_write"]
+scope = "none"
+version = 1
+
+[verbs.match.output]
+type = "object"
+required = ["counts", "rows"]
+
+[verbs.match.input]
+required = ["input"]
+
+[verbs.match.input.properties.input]
+type = "string"
+description = "The list file"
+
+[verbs.match.input.properties.input-format]
+type = "string"
+enum = ["csv", "tsv", "json", "text"]
+
+[verbs.match.input.properties.map]
+type = "array"
+items = { type = "string" }
+description = "FIELD=COLUMN, by column name or number (repeatable)"
+
+[verbs.match.input.properties.delimiter]
+type = "string"
+
+[verbs.match.input.properties.encoding]
+type = "string"
+default = "utf-8"
+
+[verbs.match.input.properties.no-header]
+type = "boolean"
+default = false
+
+[verbs.match.input.properties.no-quotes]
+type = "boolean"
+default = false
+
+[verbs.match.input.properties.text-layout]
+type = "string"
+enum = ["title", "title-dash-author", "title-by-author", "title-slash-author", "title-paren-author", "title-tab-author"]
+default = "title"
+
+[verbs.match.input.properties.text-pattern]
+type = "string"
+description = "Regular expression with named groups for each line of a text list"
+
+[verbs.match.input.properties.no-tidy]
+type = "boolean"
+default = false
+
+[verbs.match.input.properties.reverse]
+type = "boolean"
+default = false
+
+[verbs.match.input.properties.match-mode]
+type = "string"
+enum = ["isbn-then-title", "isbn", "titleauthor", "identifier"]
+default = "isbn-then-title"
+
+[verbs.match.input.properties.id-type]
+type = "string"
+description = "Identifier type for the identifier match mode"
+
+[verbs.match.input.properties.choose]
+type = "array"
+items = { type = "string" }
+description = "ROW=BOOKID or ROW=none (repeatable)"
+
+[verbs.match.input.properties.json]
+type = "string"
+description = "Also write the JSON report to this file"
+
+[verbs.match.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.match.input.properties.status]
+type = "array"
+items = { type = "string" }
+description = "Report only matched, ambiguous, or missing rows (repeatable)"
+
+[verbs.match.input.properties.format]
+type = "string"
+enum = ["text", "tsv", "json"]
+default = "text"
+
+[verbs.sync]
+summary = "Update matched books and add missing ones from a list."
+effects = ["library_read", "library_write", "file_write"]
+scope = "none"
+version = 1
+
+[verbs.sync.output]
+type = "object"
+required = ["applied", "counts", "books", "skipped", "problems"]
+
+[verbs.sync.input]
+required = ["input"]
+
+[verbs.sync.input.properties.input]
+type = "string"
+description = "The list file"
+
+[verbs.sync.input.properties.input-format]
+type = "string"
+enum = ["csv", "tsv", "json", "text"]
+
+[verbs.sync.input.properties.map]
+type = "array"
+items = { type = "string" }
+description = "FIELD=COLUMN, by column name or number (repeatable)"
+
+[verbs.sync.input.properties.delimiter]
+type = "string"
+
+[verbs.sync.input.properties.encoding]
+type = "string"
+default = "utf-8"
+
+[verbs.sync.input.properties.no-header]
+type = "boolean"
+default = false
+
+[verbs.sync.input.properties.no-quotes]
+type = "boolean"
+default = false
+
+[verbs.sync.input.properties.text-layout]
+type = "string"
+enum = ["title", "title-dash-author", "title-by-author", "title-slash-author", "title-paren-author", "title-tab-author"]
+default = "title"
+
+[verbs.sync.input.properties.text-pattern]
+type = "string"
+description = "Regular expression with named groups for each line of a text list"
+
+[verbs.sync.input.properties.no-tidy]
+type = "boolean"
+default = false
+
+[verbs.sync.input.properties.reverse]
+type = "boolean"
+default = false
+
+[verbs.sync.input.properties.match-mode]
+type = "string"
+enum = ["isbn-then-title", "isbn", "titleauthor", "identifier"]
+default = "isbn-then-title"
+
+[verbs.sync.input.properties.id-type]
+type = "string"
+description = "Identifier type for the identifier match mode"
+
+[verbs.sync.input.properties.choose]
+type = "array"
+items = { type = "string" }
+description = "ROW=BOOKID or ROW=none (repeatable)"
+
+[verbs.sync.input.properties.json]
+type = "string"
+description = "Also write the JSON report to this file"
+
+[verbs.sync.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.sync.input.properties.update]
+type = "array"
+items = { type = "string" }
+separator = ","
+description = "Copy these fields from the list to matched books"
+
+[verbs.sync.input.properties.add-tag]
+type = "array"
+items = { type = "string" }
+description = "Add this tag to matched books (repeatable)"
+
+[verbs.sync.input.properties.replace-tags]
+type = "boolean"
+default = false
+
+[verbs.sync.input.properties.create-missing]
+type = "boolean"
+default = false
+description = "Add an empty book for each missing row that names a series"
+
+[verbs.sync.input.properties.series-column]
+type = "string"
+description = "Store the series in this custom column instead"
+
+[verbs.sync.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"

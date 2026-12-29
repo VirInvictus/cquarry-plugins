@@ -5,6 +5,11 @@ Dated windows. The reference clone lives at `~/.gitrepos/calibre_plugins`
 what the upstream window carried. Format follows the house's upstream-triage
 idiom (see Viaduct's sync notes).
 
+## 2026-12-28: Import List window (a627543)
+
+- Added Import List **1.9.11** without its web page tab. Its matching steps
+  and order are kept, and transliteration is replaced by accent removal.
+
 ## 2026-12-28: Resize Cover window (a627543)
 
 - Added Resize Cover **1.3.0**. Its scaling runs in a Calibre worker and

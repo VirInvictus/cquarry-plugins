@@ -5,9 +5,9 @@ The contract. Read before changing semantics.
 ## Purpose
 
 This repository holds the GPL-3 plugins for the CalibreQuarry plugin system.
-Seven plugins are 1:1 ports of the same-named plugins from
+Eight plugins are 1:1 ports of the same-named plugins from
 kiwidude68/calibre_plugins (Quality Check, Extract ISBN, Find Duplicates,
-Count Pages, Modify EPUB, Manage Series, and Resize Cover): each reproduces its
+Count Pages, Modify EPUB, Manage Series, Resize Cover, and Import List): each reproduces its
 upstream plugin's functional contract exactly, with GUI idioms mapped to named
 CLI twins. The CalibreQuarry host is MIT and lives in a separate repository; the import boundary is one-way (plugins depend on the
 host API; the host never imports from this repository), so the MIT license of
@@ -293,6 +293,20 @@ seam with their indices retained. Non-normalized text keeps the per-book gated
 write. `fix_normalize_notes` runs the whole-sidecar NFC pass through the
 host's notes gate. Selectors do not narrow it, and an absent or
 already-normalized sidecar is a no-op.
+
+#### Import List
+
+Reads a local list and never opens a network connection. Each row is matched,
+ambiguous, or missing. A valid ISBN in the library decides first, then the
+strictest title and author step that finds any book. More than one book at
+that step is ambiguous, and an ambiguous row is never written.
+
+Only the fields named by `--update` are written, and an empty cell never
+clears one. A value the library already holds keeps its spelling, so an update
+cannot recase other books. Two rows for one book use the first. One value that
+does not fit its field cancels the write. A missing book is created only when
+its row has a title and a series, which is what the host's empty-book action
+supports.
 
 #### Resize Cover
 

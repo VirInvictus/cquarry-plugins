@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.40.0. The plugin system is Phase 21 of the
+Updated as of v0.41.0. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -52,3 +52,4 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.38.0 | 2026-12-28 | Resume interrupted Verify Formats passes and write reviewed restoration requests. |
 | v0.39.0 | 2026-12-28 | Port Resize Cover 1.3.0 with saved originals. |
 | v0.40.0 | 2026-12-28 | Add Tag Mapper for declarative metadata rules. |
+| v0.41.0 | 2026-12-28 | Port Import List 1.9.11 for local book lists. |

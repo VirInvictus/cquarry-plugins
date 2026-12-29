@@ -33,6 +33,7 @@ supported engine and host versions.
 | [`count_pages`](count_pages/) | 0.2.8 | >=2.19.2 | >=5.13.0 | Estimate or download page counts and report text metrics |
 | [`extract_isbn`](extract_isbn/) | 0.6.6 | >=2.10.0 | >=5.13.0 | Scan book formats and adopt non-conflicting ISBNs |
 | [`find_duplicates`](find_duplicates/) | 0.11.0 | >=2.13.0 | >=5.13.0 | Group duplicates and plan guarded merge or removal actions |
+| [`import_list`](import_list/) | 0.1.0 | >=2.19.2 | >=5.13.0 | Match a book list against the library, and update or add books |
 | [`library_codes`](library_codes/) | 0.4.2 | >=2.19.2 | >=5.13.0 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.2.7 | >=2.19.2 | >=5.13.0 | Plan ordered and fractional series indices |
 | [`modify_epub`](modify_epub/) | 0.6.0 | >=2.19.2 | >=5.13.0 | Preview, apply, or export EPUB transforms on scratch copies |
@@ -96,7 +97,8 @@ the lock) before running plugins or `--against` cross-library scans.
 ## Layout
 
 - Upstream ports: `extract_isbn/`, `find_duplicates/`, `quality_check/`,
-  `count_pages/`, `modify_epub/`, `manage_series/`, and `resize_cover/`.
+  `count_pages/`, `modify_epub/`, `manage_series/`, `resize_cover/`, and
+  `import_list/`.
 - Read-only curation: `content_duplicates/`, `audit_isbns/`,
   `audit_cover_aspect/`, `audit_truncation/`, `conversion_overrides/`,
   `comments_census/`, `spot_check/`, and `verify_formats/`.
