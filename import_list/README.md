@@ -40,7 +40,9 @@ The fields are `title`, `authors`, `series`, `series_index`, `publisher`,
 `pubdate`, `rating`, `tags`, `languages`, `comments`, `identifier:TYPE`, and
 `#custom_column`. `author` and `isbn` are short for `authors` and
 `identifier:isbn`. For a custom series, `#name_index` holds the number.
-Separate several authors with `&`. `--delimiter`, `--encoding`, `--no-quotes`,
+Separate several authors with `&`. `--update series_index` is rejected: the
+`series` field writes the index itself, so the list carries the series and
+the import derives the number. `--delimiter`, `--encoding`, `--no-quotes`,
 and `--no-header` describe unusual files.
 
 **JSON.** An array of objects, or `{"books": [...]}`, with the same names.

@@ -4,7 +4,7 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.11.2"
+version = "0.11.3"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -12,7 +12,7 @@ entry = "plugin:register"
 description = "Find duplicate books across the matcher ladder (identical/similar/soundex/fuzzy), byte-identical formats, and identifiers, with group reports and gated merge actions (a 1:1 port of kiwidude68's Find Duplicates)."
 
 [requires]
-cquarry = ">=2.13.0"
+cquarry = ">=2.19.2"
 calibrequarry = ">=5.13.0" # PlanGate.plan_add_format_file (journalled merge installs)
 
 [upstream]
@@ -348,6 +348,9 @@ version = 1
 [verbs.rename.output]
 type = "object"
 required = ["action", "applied", "dry_run", "exit_code", "from", "kind", "to"]
+
+[verbs.rename.input]
+required = ["from", "to"]
 
 [verbs.rename.input.properties.ids]
 type = "array"

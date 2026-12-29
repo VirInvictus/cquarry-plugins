@@ -51,7 +51,7 @@ three search types with the per-field matcher ladder carried verbatim, accepting
 record not-duplicate sets per library in this plugin's config. Repeat
 `--author` to enter exact names such as `--author "Smith, Jane" --author
 "Jane Smith"`. Each set requires at least two distinct members. Use
-`--list`/`--remove [--kind book|author]`/`--clear` manage them, with
+`--list`/`--remove [--kind book|author]`/`--clear` to manage them, with
 `--format text|json`), `variations` (the field clusters per matcher, with
 `--format text|json`), and cross-library comparison via `search --against
 /path/to/other/metadata.db` (report-only, no exemptions, upstream's rule;

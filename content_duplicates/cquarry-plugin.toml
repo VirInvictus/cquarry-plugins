@@ -1,6 +1,6 @@
 schema = 1
 name = "content_duplicates"
-version = "0.3.3"
+version = "0.3.4"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -8,7 +8,7 @@ entry = "plugin:register"
 description = "Find duplicate or overlapping book contents and compare explicit formats."
 
 [requires]
-cquarry = ">=1.32.0"
+cquarry = ">=2.19.2"
 calibrequarry = ">=5.13.0"
 
 [upstream]
@@ -72,10 +72,12 @@ required = ["inputs", "comparisons"]
 
 [verbs.compare.input.properties.file]
 type = "array"
-description = "Loose EPUB/PDF/DjVu files to compare (repeatable)"
+items = { type = "string" }
+description = "Loose EPUB/PDF/TXT/Markdown files to compare (repeatable)"
 
 [verbs.compare.input.properties.held]
 type = "array"
+items = { type = "string" }
 description = "Catalogued formats as ID:FORMAT (repeatable)"
 
 [verbs.compare.input.properties.quiet]

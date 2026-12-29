@@ -135,7 +135,11 @@ class TestManifestContract(unittest.TestCase):
             "quality_check",
             "resize_cover",
             "tag_mapper",
-            "import_list",
+            "comments_census",
+            "content_duplicates",
+            "extract_isbn",
+            "find_duplicates",
+            "verify_formats",
         ):
             with self.subTest(plugin=name):
                 floor = _load_manifest(name)["requires"]["cquarry"]
@@ -224,7 +228,12 @@ class TestManifestContract(unittest.TestCase):
     def test_docs_use_no_em_dashes(self) -> None:
         for path in REPO.glob("**/*.md"):
             with self.subTest(path=path.relative_to(REPO)):
-                self.assertNotIn("\u2014", path.read_text(encoding="utf-8"))
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("\u2014", text)
+                # The ASCII spaced double hyphen is an em-dash substitute;
+                # fenced code blocks are exempt (flag spells live there).
+                prose = re.sub(r"```.*?```", "", text, flags=re.S)
+                self.assertNotIn(" -- ", prose)
 
     def test_all_python_sources_free_of_syntax_warnings(self) -> None:
         from tests._harness import find_syntax_warnings
@@ -377,6 +386,72 @@ class TestVerbDeclarations(unittest.TestCase):
                                 set(),
                                 "manifest flags the parser does not take",
                             )
+                            # The schema must also agree with the parser's
+                            # own types, choices, and defaults (#208): a
+                            # manifest default the parser rejects, or an
+                            # action="append" flag declared as a plain
+                            # string, sends typed callers wrong.
+                            by_flag = {}
+                            for action in caught.exception.args[0]._actions:
+                                for option in action.option_strings:
+                                    if option.startswith("--"):
+                                        by_flag[option.removeprefix("--")] = action
+                            for name, schema in (
+                                manifest["verbs"][verb]
+                                .get("input", {})
+                                .get("properties", {})
+                                .items()
+                            ):
+                                action = by_flag.get(name)
+                                if action is None:
+                                    continue
+                                with self.subTest(
+                                    plugin=plugin_dir,
+                                    verb=verb,
+                                    flag=name,
+                                    check="append-is-array",
+                                ):
+                                    if (
+                                        isinstance(action, argparse._AppendAction)
+                                        and schema.get("type") != "array"
+                                    ):
+                                        self.fail(
+                                            "the parser repeats this flag but "
+                                            "the manifest declares a plain "
+                                            f"{schema.get('type')!r}"
+                                        )
+                                choices = getattr(action, "choices", None)
+                                enums = [schema.get("enum")]
+                                items = schema.get("items")
+                                if isinstance(items, dict):
+                                    enums.append(items.get("enum"))
+                                for enum in enums:
+                                    if not choices or not enum:
+                                        continue
+                                    with self.subTest(
+                                        plugin=plugin_dir,
+                                        verb=verb,
+                                        flag=name,
+                                        check="enum-matches-choices",
+                                    ):
+                                        self.assertEqual(sorted(enum), sorted(choices))
+                                default = schema.get("default")
+                                if choices is not None and default is not None:
+                                    with self.subTest(
+                                        plugin=plugin_dir,
+                                        verb=verb,
+                                        flag=name,
+                                        check="default-accepted",
+                                    ):
+                                        # An array default repeats the flag, so
+                                        # its elements must each be a choice.
+                                        values = (
+                                            default
+                                            if isinstance(default, list)
+                                            else [default]
+                                        )
+                                        for value in values:
+                                            self.assertIn(value, choices)
 
 
 if __name__ == "__main__":

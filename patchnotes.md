@@ -1,5 +1,45 @@
 # Patchnotes
 
+## v0.41.4 (2026-12-29): Fix Count Pages reports, correct the manifest schemas, and reconcile the plugin docs
+
+Count Pages 0.2.9 (#207):
+
+- `estimate` and `download` JSON reports carry `planned_actions` (the true
+  plan size, even when the apply fails), `applied`, and `exit_code`; a
+  failing catalogued write no longer reports the exit code as a planned
+  action count.
+- `--json` destinations are preflighted in `estimate`, `download`, and
+  `totals`: a directory, a non-directory parent, and an unwritable parent
+  are refused with exit 2 before any network fetch, worker launch, or
+  database write.
+- `download --metrics` that needs local statistics refuses up front when
+  `calibre-debug` is missing, instead of downloading every page count
+  first.
+
+Manifest schemas and floors (#208, #209): `quality_check` 0.12.13 drops the
+impossible `--cover-mode auto` enum/default; `verify_formats` 0.4.3 raises
+its engine floor to the receipts-capable cquarry 3.4.0 and declares
+`--replica`, `--domain`, and `--restore` as string arrays with `--replica`
+required; `content_duplicates` 0.3.4 corrects its file description (no DjVu)
+and completes its array schemas; `find_duplicates` 0.11.3 marks `rename`'s
+`from`/`to` required; `compress_pdf` 0.4.1 marks `compress`'s path required;
+`resize_cover` 0.1.1 bounds quality to 100; `import_list` 0.1.1 enumerates
+`match --status`; and `comments_census` 0.3.6, `extract_isbn` 0.6.7,
+`find_duplicates`, and `content_duplicates` re-pin their search-capable
+engine floors to 2.19.2. The manifest lint now checks enum values against
+argparse choices, manifest defaults against choices, and repeatable flags
+against array types.
+
+Docs reconciliation (#209): spec.md documents the `[verbs]` manifest tables,
+states the file-and-stdout JSON parity for every verb, and names which write
+plugins emit JSON on a failed apply; AGENTS.md carries the current upstream
+pin and lint scope; the root README names the real test prerequisites;
+compress_pdf, import_list, and find_duplicates READMEs state the real hold,
+update, and grammar behavior; crosswalk rows lost their stale phrasing; the
+v0.34.0 entry is dated 2026-12-28; prose em-dashes are rewritten and now
+linted; and the v0.31.0/v0.32.0 GitHub release titles lost their stray
+markdown prefixes.
+
 ## v0.41.3 (2026-12-29): Reject blank ID selectors and decode encoded EPUB container paths
 
 Blank selectors fail closed (#217):
@@ -297,7 +337,7 @@ Test coverage (#169):
   JavaScript, tagged, and attachment-carrying PDFs, missing Ghostscript,
   and invalid Ghostscript output.
 
-## v0.34.0 (2026-12-29): The stale-candidate digest gate (#130)
+## v0.34.0 (2026-12-28): The stale-candidate digest gate (#130)
 
 `modify_epub` binds the verified candidate digest to the bytes about
 to install: the bindery verify bridge records the candidate's sha256
@@ -306,7 +346,7 @@ paths refuse when the candidate's bytes no longer match ("stale
 candidate: the bytes changed after bindery verified them"). The
 issue's stale-candidate fixture holds. A verification that never ran
 (unavailable bindery) carries no digest and degrades to its label as
-always -- the binding applies only when there is something to bind.
+always: the binding applies only when there is something to bind.
 
 Suite: 437 tests + 491 subtests.
 
@@ -343,7 +383,7 @@ the baseline never saw: recorded, never blessed), and BASELINE-DRIFT
 replica comparison). The tool flags what only a human can judge:
 matching-corrupt replica sets (identical wrong bytes with the
 baseline as the only witness), undeclared domains, and single-domain
-exposure -- independence is the human's declaration, never an
+exposure; independence is the human's declaration, never an
 inference. The report is a read-only plan of known-good candidates
 matched to previous trusted digests; no restore, transfer, or delete
 is ever automatic, and a scan that cannot read a replica fails that
@@ -356,15 +396,15 @@ indistinguishable from good ones. Receipt-linked expected changes
 
 The new read-only `verify_formats` plugin closes the gap between
 `spot_check`'s sample and the loose-file PDF check: `scan` verifies
-every scoped catalogued file -- missing, zero-byte, catalogued-size
+every scoped catalogued file: missing, zero-byte, catalogued-size
 mismatches, ZIP member CRC (EPUB/CBZ), EPUB container/OPF resolution,
-PDF/PalmDB/DjVu magic bytes -- continuing past per-book failures and
+PDF/PalmDB/DjVu magic bytes, continuing past per-book failures and
 exiting 1 when defects exist, with the external validators (pdfinfo,
 epubcheck) behind `--deep`/`--epubcheck` and an unavailable validator
 recorded as skipped, never a defect. `baseline` maintains a per-library
 SHA-256 manifest in the plugin cache keyed by library identity (never
 inside the library): compare without `--update`, sweep for bitrot with
-`--verify-hashes` (same size, same mtime, different bytes -- the
+`--verify-hashes` (same size, same mtime, different bytes: the
 silent corruption signature), and `--update` rehashes everything,
 reports the diff, and rewrites the manifest, never silently. CHANGED
 and NEW are recorded evolution, not anomalies; BITROT and MISSING fail
@@ -385,7 +425,7 @@ turns the hold into a labeled install: the report carries
 the operation, and the catalogued path plans the install with the
 label instead of aborting the batch. Without the flag the hold stands
 exactly as before, and an ambiguous attribution (two or more
-vocabulary operations enabled) never installs -- there is no
+vocabulary operations enabled) never installs; there is no
 approve-all.
 
 Suite: 389 tests (the reviewed-loss install and the ambiguous-hold
@@ -420,7 +460,7 @@ Suite: 387 tests.
 
 The modify_epub half of the safety audit's priority-high pair (#130; the compress_pdf half shipped as v0.27.8), and the consumption end of the Spine A proof slice: bindery 1.40.0's `bindery verify` is the engine, and this plugin consumes it through the CLI JSON bridge decided 2026-12-28 (the public verb, never its code; never a mandatory dependency).
 
-- **Content proof on the install paths.** When a derived candidate actually changed and the run is applying, the plugin runs `bindery verify SOURCE CANDIDATE --json --max-rows 400` and reads the digest-bound report. The net-shrink gate (decided 2026-12-28 with Brandon, after the real Calibre jacket worker's replacement shape tripped the first cut) holds an install only on genuine shrinkage: lost text with no counterpart addition, or a dropped noncover image. A held standalone export exits 1 with the candidate unwritten and the report carrying `held` plus the verification payload; a held catalogued book cancels the whole batch through its abort gate, leaving the catalogued EPUB byte-identical (pinned byte-for-byte by a test). A replacement that added at least as much as it lost -- the jacket shape -- installs with the verification label attached.
+- **Content proof on the install paths.** When a derived candidate actually changed and the run is applying, the plugin runs `bindery verify SOURCE CANDIDATE --json --max-rows 400` and reads the digest-bound report. The net-shrink gate (decided 2026-12-28 with Brandon, after the real Calibre jacket worker's replacement shape tripped the first cut) holds an install only on genuine shrinkage: lost text with no counterpart addition, or a dropped noncover image. A held standalone export exits 1 with the candidate unwritten and the report carrying `held` plus the verification payload; a held catalogued book cancels the whole batch through its abort gate, leaving the catalogued EPUB byte-identical (pinned byte-for-byte by a test). A replacement that added at least as much as it lost (the jacket shape) installs with the verification label attached.
 - **Explicit labels, never a fake pass.** Bindery absent from PATH degrades to `verification: unavailable (bindery not on PATH)` and behavior stays exactly as before the bridge; a non-zero verb exit (an older bindery without the verb, a refused compare) degrades to `unavailable (<detail>)`; an unreadable report degrades likewise. Nothing unverifiable is labeled verified.
 - **Report payload.** Changed standalone and catalogued rows carry `verification` with the verb's verdict, lost/added unit counts, restructured/reordered counts, missing-image count, and the candidate SHA-256. Exact-payload tests scrub the key when absent, so a PATH without bindery (CI) and one with v1.39.0 both stay green.
 - **Deferred remainders kept on #130:** profile-aware protection inspection beyond `_safe_zip`'s font-obfuscation set, signature-aware refusals, reviewed-exception vocabulary (approved cover replacement and the like), validator comparison, and per-operation deltas with expected exceptions.

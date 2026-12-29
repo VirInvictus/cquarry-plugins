@@ -16,7 +16,7 @@ import from here. No GPL bytes enter the MIT repos.**
 ## Upstream
 
 - Reference clone: `~/.gitrepos/calibre_plugins` (kiwidude68/calibre_plugins,
-  HEAD e14a679 as of 2026-11-23). READ-ONLY by policy; never edit it, never
+  HEAD a627543 as of 2026-12-28). READ-ONLY by policy; never edit it, never
   run anything in it. Sync windows: `docs/upstream-sync.md`.
 - Pinned ports: extract_isbn 1.6.7, find_duplicates 1.10.11, quality_check
   1.15.0, count_pages 1.15.3, modify_epub 1.8.15, manage_series 1.5.5,
@@ -47,7 +47,9 @@ import from here. No GPL bytes enter the MIT repos.**
 - Python >= 3.14, stdlib only. Format and lint with ruff (pinned `0.15.20`,
   the CI version; local runs gate with `uvx ruff@0.15.20`).
 - Tests: `python3 -m unittest discover -s tests` from the repo root. The
-  manifest lint loads TOML by path (tomllib); it never imports plugin code.
+  manifest suite loads TOML by path (tomllib) and, wherever the host stack
+  is importable, also verifies every verb parser and the host `verify()`
+  against the loaded plugins.
 - Version carriers move together: `VERSION` == pyproject `project.version` ==
   the newest `## vX.Y.Z` heading in patchnotes.md (`tests/test_version.py`).
 - Each plugin's manifest version is that plugin's own lineage; the repo

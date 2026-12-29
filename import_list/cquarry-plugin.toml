@@ -1,6 +1,6 @@
 schema = 1
 name = "import_list"
-version = "0.1.0"
+version = "0.1.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -101,6 +101,7 @@ default = false
 [verbs.match.input.properties.status]
 type = "array"
 items = { type = "string" }
+enum = ["matched", "ambiguous", "missing"]
 description = "Report only matched, ambiguous, or missing rows (repeatable)"
 
 [verbs.match.input.properties.format]
