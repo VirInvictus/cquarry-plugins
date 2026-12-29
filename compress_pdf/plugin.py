@@ -93,13 +93,27 @@ def _reading_copy_preflight(path):
         return None, "pdfinfo could not establish the input page count"
 
     signatures = _probe_pdf("pdfsig", path, "-nocert", "-no-ocsp")
+    problems = (
+        ["pdfsig missing or failed"]
+        if signatures is None
+        # Only checking a certificate needs the user's certificate store. Whether
+        # a signature exists does not, so its absence is not a problem here.
+        else [
+            line.strip()
+            for line in signatures.stderr.splitlines()
+            if line.strip() and not re.search(r"NSS|Firefox", line)
+        ]
+    )
     if (
-        signatures is None
+        problems
         or signatures.returncode not in (0, 2)
-        or signatures.stderr.strip()
         or not signatures.stdout.strip().endswith(" does not contain any signatures")
     ):
-        return None, "the input PDF is signed or its signature status is unknown"
+        detail = f" ({problems[0]})" if problems else ""
+        return (
+            None,
+            f"the input PDF is signed or its signature status is unknown{detail}",
+        )
 
     attachments = _probe_pdf("pdfdetach", path, "-list")
     if (

@@ -19,6 +19,8 @@ means nothing. Export them again if you rely on them.
 - `--min-image-ppi` holds a copy whose images were reduced below a resolution
   you choose. It is off by default.
 - Ghostscript no longer rotates pages whose text runs sideways.
+- A missing or unusable certificate store no longer makes every PDF look
+  signed. On such machines each export was held.
 - The report gains `render` and `structure` sections, which also name any check
   that could not run.
 

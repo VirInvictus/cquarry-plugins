@@ -155,6 +155,42 @@ class TestPdfObjectReader(unittest.TestCase):
                 self._read(data, pages)
 
 
+class TestSignaturePreflight(unittest.TestCase):
+    def _preflight(self, code, stdout, stderr):
+        profile = "Pages: 1\nEncrypted: no\nForm: none\nJavaScript: no\nTagged: no\n"
+        answers = {
+            "pdfinfo": subprocess.CompletedProcess([], 0, profile, ""),
+            "pdfsig": subprocess.CompletedProcess([], code, stdout, stderr),
+            "pdfdetach": subprocess.CompletedProcess([], 0, "0 embedded files\n", ""),
+        }
+        with mock.patch.object(
+            plugin, "_probe_pdf", side_effect=lambda tool, *_a, **_k: answers[tool]
+        ):
+            return plugin._reading_copy_preflight(Path("book.pdf"))
+
+    def test_a_missing_certificate_store_is_not_a_signature(self):
+        unsigned = "File 'book.pdf' does not contain any signatures\n"
+        for message in (
+            "NSS_Init failed: security library: bad database.\n",
+            "Internal Error (0): couldn't find default Firefox Folder\n",
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self._preflight(2, unsigned, message), (1, None))
+        for code, stdout, stderr in (
+            (2, unsigned, "Syntax Error: Couldn't read xref table\n"),
+            (1, "", "NSS_Init failed: security library: bad database.\n"),
+            (0, "Signature #1:\n", ""),
+        ):
+            with self.subTest(stdout=stdout, stderr=stderr):
+                pages, reason = self._preflight(code, stdout, stderr)
+                self.assertIsNone(pages)
+                self.assertIn("signed or its signature status is unknown", reason)
+        self.assertIn(
+            "(Syntax Error: Couldn't read xref table)",
+            self._preflight(2, unsigned, "Syntax Error: Couldn't read xref table")[1],
+        )
+
+
 class TestPageComparisons(unittest.TestCase):
     def test_changed_text_ignores_spacing_and_ligatures(self):
         first = "The office staff filed every form in the first drawer."
