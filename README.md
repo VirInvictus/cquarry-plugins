@@ -37,7 +37,7 @@ supported engine and host versions.
 | [`library_codes`](library_codes/) | 0.5.0 | >=2.19.2 | >=5.13.2 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Plan ordered and fractional series indices |
 | [`modify_epub`](modify_epub/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Preview, apply, or export EPUB transforms on scratch copies |
-| [`quality_check`](quality_check/) | 0.13.0 | >=2.19.2 | >=5.13.2 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
+| [`quality_check`](quality_check/) | 0.13.1 | >=2.19.2 | >=5.13.2 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
 | [`resize_cover`](resize_cover/) | 0.2.0 | >=2.19.2 | >=5.13.2 | Resize covers in bulk and keep the originals |
 | [`spot_check`](spot_check/) | 0.4.0 | >=1.32.0 | >=5.13.2 | Build sampled review bundles and import verdicts |
 | [`tag_mapper`](tag_mapper/) | 0.2.0 | >=2.19.2 | >=5.13.2 | Rewrite tags, publishers, series, and authors from a rule file |
