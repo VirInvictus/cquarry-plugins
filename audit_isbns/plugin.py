@@ -196,9 +196,9 @@ def _opf_members(zf):
             container = ET.fromstring(stream.read(MAX_TEXT_BYTES))
         package = next(
             (
-                elem.get("full-path")
+                posixpath.normpath(unquote(elem.get("full-path")))
                 for elem in container.iterfind(".//{*}rootfile")
-                if elem.get("full-path") in names
+                if posixpath.normpath(unquote(elem.get("full-path"))) in names
             ),
             None,
         )

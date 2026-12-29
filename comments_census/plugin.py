@@ -168,6 +168,10 @@ def scan(context, argv: list[str]) -> int:
             wanted = {
                 int(x) for token in args.id for x in token.split(",") if x.strip()
             }
+            if not wanted:
+                # An explicitly blank selector refuses (#217); omitting the
+                # flag still means the whole library.
+                raise ValueError("--id must not be blank")
         else:
             wanted = None
     except (ValueError, ParseException) as exc:

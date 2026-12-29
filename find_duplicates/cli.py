@@ -96,9 +96,12 @@ def _parse_ids(raw: str) -> list[int]:
 
 def _targets(context, args, db):
     if args.ids is not None:
-        if not str(args.ids).strip():
+        # A blank selector from a wrapper's empty variable refuses (#217);
+        # omitting the flag still means the whole library.
+        wanted = set(_parse_ids(",".join(args.ids)))
+        if not wanted:
             raise ValueError("--ids must not be blank")
-        return set(_parse_ids(args.ids))
+        return wanted
     if args.search is not None:
         if not args.search.strip():
             raise ValueError("--search must not be blank")

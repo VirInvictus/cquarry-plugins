@@ -66,8 +66,8 @@ is specific to each plugin.
 - **Selection.** Book ID selectors accept repeatable `--id` and `--ids`
   spellings and comma-separated IDs, and duplicate IDs do not repeat work.
   Where a verb offers `--search`, searching and selecting by ID are mutually
-  exclusive. An explicitly blank search is rejected, before planning for
-  verbs that write.
+  exclusive. An explicitly blank search or an explicitly blank ID selector
+  is rejected, before planning for verbs that write.
 - **Reports.** Report files use the host's guarded output API. A verb with
   JSON output can also save the same report with `--json FILE` outside the
   library. Its normal output format and exit status still apply when the

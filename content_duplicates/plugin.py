@@ -184,7 +184,7 @@ def _epub_members(archive, *, max_package_bytes=None):
         container = read_package("META-INF/container.xml")
         opf_name = next(
             (
-                element.get("full-path")
+                posixpath.normpath(unquote(element.get("full-path")))
                 for element in container.iterfind(".//{*}rootfile")
                 if element.get("full-path")
             ),

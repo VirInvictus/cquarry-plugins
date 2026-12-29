@@ -140,7 +140,10 @@ class EpubBook:
             return None
         for el in container.iter():
             if _local(el.tag) == "rootfile" and el.get("full-path"):
-                return posixpath.normpath(el.get("full-path"))
+                # Percent escapes and dot segments are valid in the
+                # declaration; the archive lookup wants the member name
+                # (the extract_isbn hardening's shape, #218).
+                return posixpath.normpath(unquote(el.get("full-path")))
         return None
 
     def _parse_opf(self) -> None:

@@ -123,6 +123,88 @@ class TestCLIConventions(PluginTestCase):
                         )
                         self.assertEqual(rc, 2, err)
 
+    def test_id_selectors_reject_blank_ids_before_querying(self):
+        # A blank --id/--ids from a wrapper's empty variable must refuse,
+        # never widen to the whole library or report a clean empty scan (#217).
+        cases = (
+            ("audit_cover_aspect", ["scan"], "--ids must not be blank"),
+            ("audit_isbns", ["scan"], None),
+            ("audit_truncation", ["scan"], "--ids must not be blank"),
+            ("comments_census", ["scan"], "--id must not be blank"),
+            ("content_duplicates", ["scan"], None),
+            ("conversion_overrides", ["scan"], "--ids must not be blank"),
+            ("count_pages", ["totals"], None),
+            ("extract_isbn", ["scan"], None),
+            ("find_duplicates", ["search"], None),
+            ("library_codes", ["scan"], "--id may not be blank"),
+            ("manage_series", ["renumber", "--series", "Example"], None),
+            ("modify_epub", ["modify", "--remove-os-artifacts"], None),
+            ("quality_check", ["check"], None),
+            ("resize_cover", ["resize", "--width", "9", "--height", "9"], None),
+            ("verify_formats", ["scan"], "--ids may not be blank"),
+        )
+        with (
+            offline_network(),
+            mock.patch(
+                "cquarry.db.CalibreDB.search",
+                side_effect=AssertionError("blank ID selection queried"),
+            ) as search,
+            mock.patch(
+                "cquarry_cli.plugins.gates.WriteGate.apply",
+                side_effect=AssertionError("blank selection reached apply"),
+            ) as write,
+        ):
+            for plugin, args, message in cases:
+                for flag in ("--id", "--ids"):
+                    for blank in ("", " , "):
+                        with self.subTest(plugin=plugin, flag=flag, blank=blank):
+                            rc, _, err = self.run_verb(
+                                [*args, flag, blank], plugin_name=plugin
+                            )
+                            self.assertEqual(rc, 2, err)
+                            self.assertNotIn("Traceback", err)
+                            if message is not None:
+                                self.assertIn(message, err)
+            search.assert_not_called()
+            write.assert_not_called()
+        self.assertEqual(list(self.backup_dir.iterdir()), [])
+
+    def test_write_id_selectors_reject_blank_ids_before_the_write_gate(self):
+        cases = (
+            ("count_pages", ["estimate"]),
+            ("extract_isbn", ["scan"]),
+            ("find_duplicates", ["delete"]),
+            ("library_codes", ["scan"]),
+            ("manage_series", ["renumber", "--series", "Example"]),
+            ("modify_epub", ["modify", "--remove-os-artifacts"]),
+            ("quality_check", ["fix", "--key", "fix_swap_author_names"]),
+            ("resize_cover", ["resize", "--width", "9", "--height", "9"]),
+        )
+        with (
+            offline_network(),
+            mock.patch(
+                "cquarry_cli.plugins.gates.WriteGate.apply",
+                side_effect=AssertionError("blank selection reached apply"),
+            ) as write,
+        ):
+            for plugin, args in cases:
+                for apply in (False, True):
+                    for flag in ("--id", "--ids"):
+                        for blank in ("", " , "):
+                            with self.subTest(
+                                plugin=plugin, apply=apply, flag=flag, blank=blank
+                            ):
+                                rc, _, err = self.run_verb(
+                                    [*args, flag, blank],
+                                    plugin_name=plugin,
+                                    apply=apply,
+                                    capabilities=("read", "write", "network"),
+                                )
+                                self.assertEqual(rc, 2, err)
+                                self.assertNotIn("Traceback", err)
+            write.assert_not_called()
+        self.assertEqual(list(self.backup_dir.iterdir()), [])
+
     def test_comma_separated_and_repeated_ids_are_coalesced(self):
         cases = (
             ("audit_isbns", ["scan"], lambda payload: [row["id"] for row in payload]),
@@ -179,6 +261,41 @@ class TestCLIConventions(PluginTestCase):
             "9780140445688", load_plugin("content_duplicates").epub_text(source)
         )
         self.assertEqual(load_plugin("spot_check").check_epub(source), [])
+
+    def test_epub_readers_resolve_an_encoded_container_opf_path(self):
+        # The container's full-path is percent-encoded; the archive member is
+        # not. A raw lookup misses the member (or a decoy .opf rescues the
+        # miss), so every reader must decode before it looks (#218).
+        import zipfile
+
+        from tests._harness import load_plugin
+        from tests.test_extract_isbn import _opf
+
+        source = self.tmp / "encoded-opf.epub"
+        isbn_text = "<p>Copyright 2010. ISBN 9780140445688.</p>"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr(
+                "META-INF/container.xml",
+                '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                "<rootfiles><rootfile full-path='OPS/content%20one.opf'/>"
+                "</rootfiles></container>",
+            )
+            archive.writestr("OPS/a decoy.opf", "<package/>")
+            archive.writestr("OPS/content one.opf", _opf(1))
+            archive.writestr(
+                "OPS/doc1.xhtml", isbn_text + "<p>fixture body text</p>" * 1500
+            )
+        self.assertIsNone(load_plugin("verify_formats")._check_epub_structure(source))
+        self.assertEqual(
+            load_plugin("quality_check").checks_epub.EpubBook(source).opf_name,
+            "OPS/content one.opf",
+        )
+        self.assertIn(
+            "9780140445688", load_plugin("audit_isbns").epub_text(str(source))
+        )
+        self.assertIn(
+            "9780140445688", load_plugin("content_duplicates").epub_text(source)
+        )
 
     def test_report_verbs_use_the_same_json_for_file_and_stdout(self):
         pdf = self.tmp / "fixture.pdf"
