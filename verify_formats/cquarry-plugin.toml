@@ -4,7 +4,7 @@
 
 schema = 1
 name = "verify_formats"
-version = "0.3.1"
+version = "0.4.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -27,7 +27,7 @@ probes = ["scan --format json", "baseline --format json"]
 
 [verbs.scan]
 summary = "Structural verification of every scoped catalogued format: missing, empty, size mismatch, archive CRC, container/OPF, magic bytes, optional deep validators."
-effects = ["library_read"]
+effects = ["library_read", "file_write"]
 scope = "optional"
 version = 1
 
@@ -68,6 +68,11 @@ default = "text"
 [verbs.scan.input.properties.json]
 type = "string"
 description = "Write the machine report to this file (outside the library)"
+
+[verbs.scan.input.properties.resume]
+type = "boolean"
+default = false
+description = "Continue an interrupted pass from its recorded progress"
 
 [verbs.scan.input.properties.quiet]
 type = "boolean"
@@ -117,13 +122,18 @@ default = "text"
 type = "string"
 description = "Write the machine report to this file (outside the library)"
 
+[verbs.baseline.input.properties.resume]
+type = "boolean"
+default = false
+description = "Continue an interrupted pass from its recorded progress"
+
 [verbs.baseline.input.properties.quiet]
 type = "boolean"
 default = false
 
 [verbs.reconcile]
 summary = "Reconcile explicit independent replica copies byte by byte against the trusted baseline; a read-only plan of known-good candidates, never a recovery action."
-effects = ["library_read"]
+effects = ["library_read", "file_write"]
 scope = "optional"
 version = 1
 
@@ -141,6 +151,14 @@ description = "The user-declared failure domain of a replica (LABEL=DOMAIN); rep
 [verbs.reconcile.input.properties.receipts]
 type = "string"
 description = "A preservation ledger (JSONL); a replica change it records with measured provenance is EXPECTED-CHANGE"
+
+[verbs.reconcile.input.properties.restore]
+type = "string"
+description = "A reviewed file for the restoration request (BOOKID:FORMAT[=LABEL]); repeatable"
+
+[verbs.reconcile.input.properties.restore-request]
+type = "string"
+description = "Write the restoration request to this new file; nothing is restored"
 
 [verbs.reconcile.input.properties.ids]
 type = "array"
@@ -162,6 +180,11 @@ default = "text"
 [verbs.reconcile.input.properties.json]
 type = "string"
 description = "Write the machine report to this file (outside the library)"
+
+[verbs.reconcile.input.properties.resume]
+type = "boolean"
+default = false
+description = "Continue an interrupted pass from its recorded progress"
 
 [verbs.reconcile.input.properties.quiet]
 type = "boolean"

@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.37.0. The plugin system is Phase 21 of the
+Updated as of v0.38.0. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -49,3 +49,4 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.34.0–v0.35.1 | 2026-12-28 | Bind installs to verified bytes, hold EPUB candidates that lose structure, and bound EPUB reads. |
 | v0.36.0–v0.36.1 | 2026-12-28 | Scope renames, trash removed formats, protect scoped baselines, and regroup the spec by plugin. |
 | v0.37.0 | 2026-12-28 | Compare text, rendered pages, and structure before a Compress PDF export. |
+| v0.38.0 | 2026-12-28 | Resume interrupted Verify Formats passes and write reviewed restoration requests. |

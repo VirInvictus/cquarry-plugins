@@ -4,10 +4,16 @@ update-with-a-stated-diff contract. End to end through the host's
 verb runner over scratch libraries seeded with real fixture files at
 the engine's own derived layout paths."""
 
+import contextlib
+import hashlib
+import io
 import json
 import os
+import sys
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
 from tests._harness import (
     HOST_AVAILABLE,
@@ -133,6 +139,35 @@ class ScanTests(PluginTestCase):
         )
         self.assertEqual(code, 2)
         self.assertIn("not in this library", err)
+
+    def test_a_password_protected_archive_does_not_stop_the_scan(self):
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            archive.writestr("page.jpg", b"image")
+        data = bytearray(packed.getvalue())
+        # Set the encryption flag in the local and the central header.
+        data[6] |= 1
+        data[data.index(b"PK\x01\x02") + 8] |= 1
+        _install_format(self.scratch, 1, "CBZ", bytes(data))
+        _install_format(self.scratch, 2, "PDF", b"not a pdf at all, just some text")
+        code, out, _err = self.run_verb(
+            ["scan", "--format", "json"], capabilities=("read",)
+        )
+        payload = json.loads(out)
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            [(d["check"], d["detail"]) for d in payload["defects"]],
+            [("ZIP-CRC", "unreadable (RuntimeError)"), ("MAGIC", "no %PDF- magic")],
+        )
+
+    def test_an_unusable_report_path_is_refused_before_the_pass(self):
+        with mock.patch("zipfile.ZipFile.testzip") as read:
+            code, out, err = self.run_verb(
+                ["scan", "--json", str(self.tmp)], capabilities=("read",)
+            )
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("is a directory", err)
+        read.assert_not_called()
 
     def test_selectors_narrow_the_scan(self):
         for argv, scoped in (
@@ -271,6 +306,31 @@ class BaselineTests(PluginTestCase):
         self.assertEqual(
             manifest["entries"]["1:EPUB"]["size"], self.live_path.stat().st_size
         )
+
+    def test_an_update_never_blesses_damage(self):
+        self._baseline("--update")
+        trusted = self._manifest()["entries"]["1:EPUB"]["sha256"]
+        stat, good = self.live_path.stat(), self.live_path.read_bytes()
+        self.live_path.write_bytes(b"X" + good[1:])
+        os.utime(self.live_path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        for _ in range(2):
+            code, payload = self._baseline("--update")
+            self.assertEqual((code, payload["counts"]["bitrot"]), (1, 1))
+        self.live_path.unlink()
+        code, payload = self._baseline("--update")
+        self.assertEqual((code, payload["counts"]["missing"]), (1, 1))
+        self.assertEqual(self._manifest()["entries"]["1:EPUB"]["sha256"], trusted)
+        # A new modification time marks a deliberate change, which is accepted.
+        self.live_path.write_bytes(b"X" + good[1:])
+        os.utime(self.live_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+        self.assertEqual(self._baseline("--update")[0], 0)
+        self.assertNotEqual(self._manifest()["entries"]["1:EPUB"]["sha256"], trusted)
+
+    def test_a_report_can_go_to_a_device(self):
+        code, _out, err = self.run_verb(
+            ["baseline", "--json", "/dev/null"], capabilities=("read",)
+        )
+        self.assertEqual(code, 0, err)
 
     def test_a_scoped_update_keeps_the_rest_of_the_baseline(self):
         _install_format(self.scratch, 1, "PDF", _healthy_pdf_bytes())
@@ -516,6 +576,248 @@ class ReconcileTests(PluginTestCase):
         self.assertEqual(payload["counts"]["unexpected_change"], 0)
 
 
+class ResumeTests(PluginTestCase):
+    """An interrupted pass continues from its recorded progress (#132)."""
+
+    PLUGIN_NAME = PLUGIN_DIR_NAME
+
+    def setUp(self):
+        super().setUp()
+        self.files = [
+            _install_format(self.scratch, 1, "EPUB", b"first"),
+            _install_format(self.scratch, 1, "PDF", _healthy_pdf_bytes()),
+            _install_format(self.scratch, 2, "EPUB", b"third"),
+        ]
+
+    def _pass(self, *argv, stop_after=None) -> tuple[int | None, dict, list[str], str]:
+        """Run one verb, optionally stopping it as Ctrl-C would. Returns the
+        exit code, the report, the files read and stderr."""
+        read = []
+        checkpoint = sys.modules[plugin.Checkpoint.__module__]
+        real = {"sha256": checkpoint.sha256_file, "content": plugin._check_content}
+
+        def measured(kind):
+            def run(path, *rest):
+                if stop_after is not None and len(read) >= stop_after:
+                    raise KeyboardInterrupt
+                read.append(path.name)
+                return real[kind](path, *rest)
+
+            return run
+
+        out, err, code = io.StringIO(), io.StringIO(), None
+        with (
+            self.make_context(capabilities=("read",)) as context,
+            mock.patch.object(checkpoint, "sha256_file", measured("sha256")),
+            mock.patch.object(plugin, "_check_content", measured("content")),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            self.cache = context.cache_dir()
+            with contextlib.suppress(KeyboardInterrupt):
+                code = plugin.register(context)[argv[0]](
+                    context, [*argv[1:], "--format", "json"]
+                )
+        report = json.loads(out.getvalue()) if out.getvalue() else {}
+        return code, report, read, err.getvalue()
+
+    def _progress_files(self):
+        return list(self.cache.glob("progress-*"))
+
+    def test_a_stopped_update_leaves_the_baseline_and_resumes(self):
+        self.assertEqual(self._pass("baseline", "--update")[0], 0)
+        manifest = next(self.cache.glob("integrity-*.json"))
+        before = manifest.read_bytes()
+        code, _report, read, err = self._pass("baseline", "--update", stop_after=2)
+        self.assertEqual((code, len(read)), (None, 2))
+        self.assertIn("Add --resume", err)
+        self.assertEqual(manifest.read_bytes(), before)
+        code, report, read, _err = self._pass("baseline", "--update", "--resume")
+        self.assertEqual((code, len(read)), (0, 1))
+        self.assertEqual(report["progress"]["files_reused"], 2)
+        self.assertEqual(report["counts"]["unchanged"], 3)
+        self.assertEqual(self._progress_files(), [])
+
+    def test_resume_reads_a_changed_file_and_survives_a_torn_line(self):
+        self._pass("baseline", stop_after=2)
+        self.files[0].write_bytes(b"first, edited")
+        progress = self._progress_files()[0]
+        with progress.open("a", encoding="utf-8") as stream:
+            stream.write('["/torn')
+        code, _report, read, _err = self._pass("baseline", "--resume", stop_after=1)
+        self.assertEqual((code, read), (None, ["fixture.epub"]))
+        # What the second pass added after the torn line is still usable.
+        code, report, read, _err = self._pass("baseline", "--update", "--resume")
+        self.assertEqual((code, len(read)), (0, 1))
+        self.assertEqual(report["progress"]["files_reused"], 2)
+        manifest = json.loads(next(self.cache.glob("integrity-*.json")).read_text())
+        self.assertEqual(
+            manifest["entries"]["1:EPUB"]["sha256"],
+            hashlib.sha256(b"first, edited").hexdigest(),
+        )
+
+    def test_a_resumed_scan_keeps_earlier_defects(self):
+        code, whole, _read, _err = self._pass("scan")
+        self.assertEqual(code, 1)
+        self._pass("scan", stop_after=2)
+        code, report, read, _err = self._pass("scan", "--resume")
+        self.assertEqual((code, len(read)), (1, 1))
+        self.assertEqual(report["defects"], whole["defects"])
+        self._pass("scan", stop_after=2)
+        code, _report, read, err = self._pass("scan", "--resume", "--deep")
+        self.assertEqual((code, read), (2, []))
+        self.assertIn("used other options", err)
+
+    def test_without_resume_every_file_is_read_again(self):
+        self._pass("baseline", stop_after=2)
+        self.assertEqual(len(self._pass("baseline")[2]), 3)
+        _code, _report, read, err = self._pass("baseline", "--resume")
+        self.assertEqual(len(read), 3)
+        self.assertIn("Nothing to resume", err)
+
+    def test_an_unreadable_file_does_not_stop_the_pass(self):
+        self._pass("baseline", "--update")
+        checkpoint = sys.modules[plugin.Checkpoint.__module__]
+        real = checkpoint.sha256_file
+
+        def flaky(path):
+            if path == self.files[0]:
+                raise PermissionError(path)
+            return real(path)
+
+        out = io.StringIO()
+        with (
+            self.make_context(capabilities=("read",)) as context,
+            mock.patch.object(checkpoint, "sha256_file", flaky),
+            contextlib.redirect_stdout(out),
+        ):
+            code = plugin.register(context)["baseline"](
+                context, ["--update", "--format", "json"]
+            )
+        report = json.loads(out.getvalue())
+        self.assertEqual((code, report["counts"]["unreadable"]), (1, 1))
+        manifest = json.loads(next(self.cache.glob("integrity-*.json")).read_text())
+        self.assertEqual(
+            manifest["entries"]["1:EPUB"]["sha256"],
+            hashlib.sha256(b"first").hexdigest(),
+        )
+
+
+class RestorationRequestTests(PluginTestCase):
+    """Reviewed restoration requests: explicit, guarded, never acted on."""
+
+    PLUGIN_NAME = PLUGIN_DIR_NAME
+
+    def setUp(self):
+        super().setUp()
+        self.live = _install_format(self.scratch, 1, "EPUB", b"trusted bytes")
+        self.other = _install_format(self.scratch, 2, "EPUB", b"second book")
+        self.run_verb(["baseline", "--update"], capabilities=("read",))
+        for label in "ab":
+            for path in (self.live, self.other):
+                copy = self._copy(label, path)
+                copy.parent.mkdir(parents=True)
+                copy.write_bytes(path.read_bytes())
+        self.request = self.tmp / "request.json"
+
+    def _copy(self, label, path):
+        return self.tmp / label / path.relative_to(self.scratch.parent)
+
+    def _reconcile(self, *argv, replicas="ab"):
+        copies = [v for r in replicas for v in ("--replica", f"{r}={self.tmp / r}")]
+        code, out, err = self.run_verb(
+            ["reconcile", *copies, "--format", "json", *argv], capabilities=("read",)
+        )
+        return code, json.loads(out) if out else {}, err
+
+    def _ask(self, *selections, replicas="ab"):
+        chosen = [v for s in selections for v in ("--restore", s)]
+        return self._reconcile(
+            *chosen, "--restore-request", str(self.request), replicas=replicas
+        )
+
+    def test_a_missing_file_can_be_requested(self):
+        trusted = hashlib.sha256(b"trusted bytes").hexdigest()
+        self.live.unlink()
+        code, report, err = self._ask("1:epub=b")
+        self.assertEqual(code, 1, err)
+        self.assertEqual(report["counts"]["missing_in_library"], 1)
+        self.assertTrue(report["restore_request"]["written"])
+        text = self.request.read_text(encoding="utf-8")
+        request = json.loads(text)
+        self.assertEqual(
+            (request["request_type"], request["schema_version"]),
+            ("verify_formats.restoration-request", 1),
+        )
+        (item,) = request["items"]
+        self.assertEqual(
+            [item[k] for k in ("book_id", "format", "library_state", "replica")],
+            [1, "EPUB", "missing", "b"],
+        )
+        self.assertEqual((item["restore_sha256"], item["restore_size"]), (trusted, 13))
+        self.assertTrue(item["book_uuid"])
+        self.assertNotIn(str(self.tmp), text)
+        self.assertFalse(self.live.exists())
+
+    def test_guards_refuse_and_write_nothing(self):
+        self.live.write_bytes(b"damaged bytes")
+        self._copy("a", self.live).write_bytes(b"also  damaged")
+        for selections, message in (
+            (["1:EPUB=a"], "no copy on replica 'a' matches the baseline"),
+            (["2:EPUB=a"], "the library file already matches the baseline"),
+            (["2:EPUB"], "name one replica, a or b"),
+            (["1:EPUB=b", "2:EPUB=a"], "already matches"),
+        ):
+            with self.subTest(selections=selections):
+                code, report, err = self._ask(*selections)
+                self.assertEqual(code, 1)
+                self.assertIn(message, err)
+                self.assertFalse(report["restore_request"]["written"])
+                self.assertFalse(self.request.exists())
+        code, report, err = self._ask("1:EPUB")
+        self.assertTrue(report["restore_request"]["written"], err)
+        self.assertEqual(self.live.read_bytes(), b"damaged bytes")
+
+    def test_unusable_requests_are_refused_before_the_pass(self):
+        existing = self.tmp / "existing.json"
+        existing.write_text("keep", encoding="utf-8")
+        ask = ["--restore", "1:EPUB", "--restore-request"]
+        for argv, message in (
+            (["--restore", "1:EPUB"], "go together"),
+            (["--restore-request", str(self.request)], "go together"),
+            (["--restore", "EPUB", *ask[2:], str(self.request)], "BOOKID:FORMAT"),
+            (["--restore", "1:PDF", *ask[2:], str(self.request)], "not in the base"),
+            (["--restore", "1:EPUB=z", *ask[2:], str(self.request)], "undeclared"),
+            ([*ask, str(existing)], "new file"),
+            ([*ask, str(self.scratch.parent / "r.json")], "inside the library"),
+            ([*ask, str(self.tmp / "a" / "r.json")], "inside a replica"),
+        ):
+            with self.subTest(argv=argv):
+                code, report, err = self._reconcile(*argv)
+                self.assertEqual((code, report), (2, {}))
+                self.assertIn(message, err)
+        self.assertEqual(existing.read_text(encoding="utf-8"), "keep")
+
+    def test_a_scoped_pass_leaves_other_books_alone(self):
+        _code, report, _err = self._reconcile("--ids", "1")
+        self.assertEqual(report["counts"]["unverified_new"], 0)
+        self.assertEqual(report["counts"]["confirmed"], 2)
+
+    def test_the_library_is_not_its_own_replica(self):
+        code, out, err = self.run_verb(
+            ["reconcile", "--replica", f"x={self.scratch.parent}"],
+            capabilities=("read",),
+        )
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("is the library itself", err)
+        copy = self._copy("a", self.live)
+        copy.unlink()
+        copy.symlink_to(self.live)
+        _code, report, _err = self._reconcile("--ids", "1", replicas="a")
+        self.assertEqual(report["counts"]["confirmed"], 0)
+        self.assertEqual(report["counts"]["unknown"], 1)
+
+
 class ReconcileReceiptTests(ReconcileTests):
     """The #304 receipt-linked EXPECTED-CHANGE slice: a replica whose
     changed bytes a receipt records (measured provenance, predecessor
@@ -626,6 +928,26 @@ class ReconcileReceiptTests(ReconcileTests):
         self.assertEqual(row["baseline_sha256"], baseline_digest)
         self.assertIsNotNone(payload["receipts"])
         self.assertEqual(payload["receipts"]["receipts_read"], 2)
+
+    def test_a_receipted_library_change_is_not_undone(self):
+        root = self._replica_root("a")
+        baseline_digest = _sha_of(self.live_path)
+        self.live_path.write_bytes(b"reviewed new bytes")
+        ledger = self._ledger(baseline_digest, _sha_of(self.live_path))
+        request = self.tmp / "request.json"
+        argv = ["--replica", f"a={root}", "--restore", "1:EPUB"]
+        argv += ["--restore-request", str(request)]
+        code, payload = self._reconcile(*argv, "--receipts", str(ledger))
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "a receipt records the library's change",
+            payload["restore_request"]["refused"][0],
+        )
+        self.assertFalse(request.exists())
+        # Without the ledger the request says that receipts were not checked.
+        self._reconcile(*argv)
+        written = json.loads(request.read_text(encoding="utf-8"))
+        self.assertFalse(written["receipts_checked"])
 
     def test_without_the_flag_every_change_stays_unexpected(self):
         root, _digest = self._changed_replica()

@@ -1,5 +1,34 @@
 # Patchnotes
 
+## v0.38.0 (2026-12-28): Resume interrupted scans and write reviewed restoration requests
+
+`verify_formats` 0.4.0 (#132):
+
+- `--resume` continues an interrupted `scan`, `baseline`, or `reconcile`.
+  Files that have not changed since are not read again. An unfinished pass
+  never changes the baseline.
+- `reconcile --restore BOOKID:FORMAT --restore-request FILE` writes a request
+  naming the replica copy that would repair each file you list. Every copy is
+  read again first, and one refused file withholds the whole request. Nothing
+  is restored, and no tool applies the request yet.
+
+Fixes:
+
+- `baseline --update` no longer replaces the trusted hash of a file it reports
+  as `BITROT`, or drops the hash of a missing one. Those files keep being
+  reported until they are repaired. If you updated past such a report before,
+  the good hash is gone.
+- `reconcile` reports a file that is missing from the library. It used to say
+  nothing and could exit 0.
+- `reconcile --ids` no longer reads the whole replica and reports every other
+  book as new.
+- A replica that is the library itself is refused, and a link back to the
+  library's own file no longer counts as a good copy.
+- One unreadable file no longer stops `baseline` or `reconcile`, and a
+  password-protected archive no longer stops `scan`.
+- An unusable `--json` path is refused before the pass, and reports are
+  replaced whole.
+
 ## v0.37.0 (2026-12-28): Compare rendered pages and document structure before a PDF export
 
 `compress_pdf` 0.4.0 (#131).

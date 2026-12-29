@@ -1,7 +1,7 @@
 """verify_formats: whole-library structural format verification and an
 incremental SHA-256 bitrot baseline (#121, Option A).
 
-Two read-only verbs over one plugin:
+Three read-only verbs over one plugin:
 
 * ``scan`` walks every scoped catalogued file and reports what pattern
   sweeps miss: missing and zero-byte files, catalogued-size mismatches,
@@ -21,11 +21,18 @@ Two read-only verbs over one plugin:
   rehashes every scoped file, reports the diff (added/removed/changed
   counts), and rewrites the manifest -- the diff is the report, never
   silent, because a baseline that updates blindly blesses corruption
-  (#132's reconciliation builds on this manifest).
+  (#132's reconciliation builds on this manifest). A BITROT, MISSING or
+  unreadable file keeps its trusted digest.
 
-Read-only against metadata.db; the only write is the manifest (and an
-explicit --json report outside the library through the host's guarded
-output). Stdlib only; zero network.
+* ``reconcile`` compares declared replica copies with that manifest and,
+  for files the user names, writes a restoration request (#132).
+
+Each verb records its progress in the plugin cache, and --resume continues
+an interrupted pass from there.
+
+Read-only against the library. The only writes are the manifest and progress
+in the plugin cache, and the explicit --json and --restore-request files
+outside the library. Stdlib only; zero network.
 
 Exit codes: 0 clean, 1 when anomalies exist (scan: any defect;
 baseline: any BITROT or MISSING -- CHANGED and NEW are recorded
@@ -36,16 +43,19 @@ failure never stops the sweep.
 from __future__ import annotations
 
 import argparse
-import hashlib
+import contextlib
 import json
+import os
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+from .checkpoint import Checkpoint
+from .restore import build_items, parse_selections, write_request
+
 MANIFEST_SCHEMA_VERSION = 1
-_CHUNK = 1 << 20
 
 # The structural vocabulary per format family. Formats outside these
 # families get the existence/size checks only: their structure is
@@ -56,12 +66,22 @@ _PALM_FORMATS = {"MOBI", "AZW3", "AZW"}
 _DJVU_FORMATS = {"DJVU", "DJV"}
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(_CHUNK), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+@contextlib.contextmanager
+def _checkpoint(context, verb: str, args, **options):
+    """This pass's progress file: kept when the pass stops early."""
+    progress = Checkpoint(context, verb, resume=args.resume, options=options)
+    try:
+        yield progress
+    except BaseException as exc:
+        progress.close(finished=False)
+        if isinstance(exc, KeyboardInterrupt):
+            print(
+                "Stopped before the end. Add --resume to the same command to "
+                "continue from here.",
+                file=sys.stderr,
+            )
+        raise
+    progress.close(finished=True)
 
 
 def _scoped_books(context, ids=None, search=None):
@@ -121,7 +141,9 @@ def _check_zip(path: Path) -> str | None:
                     return "no META-INF/container.xml"
     except zipfile.BadZipFile, zlib.error:
         return "not a readable ZIP container"
-    except OSError as exc:
+    # zipfile raises RuntimeError for a password and NotImplementedError for
+    # an unknown compression method.
+    except (OSError, EOFError, RuntimeError) as exc:
         return f"unreadable ({type(exc).__name__})"
     return None
 
@@ -130,6 +152,7 @@ def _check_epub_structure(path: Path) -> str | None:
     """The container names the OPF; a container without a resolvable
     rootfile is a broken EPUB even when the CRC passes."""
     import zipfile
+    import zlib
     import xml.etree.ElementTree as ET
 
     try:
@@ -142,7 +165,15 @@ def _check_epub_structure(path: Path) -> str | None:
             names = set(archive.namelist())
             if opf_path not in names:
                 return f"the container's OPF is missing from the archive: {opf_path}"
-    except (zipfile.BadZipFile, KeyError, ET.ParseError) as exc:
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        KeyError,
+        ET.ParseError,
+        OSError,
+        EOFError,
+        RuntimeError,
+    ) as exc:
         return f"container unreadable ({type(exc).__name__})"
     return None
 
@@ -194,6 +225,32 @@ def _external_validator(command: list[str], label: str, path: Path):
     return None, None
 
 
+def _check_content(path: Path, fmt: str, args) -> dict:
+    """Every check that reads the file, as one result a pass can remember."""
+    defects: list[dict] = []
+    skipped: list[str] = []
+
+    def note(check, problem, skip=None):
+        if problem:
+            defects.append({"check": check, "detail": problem})
+        elif skip:
+            skipped.append(skip)
+
+    fmt = fmt.upper()
+    if fmt in _ZIP_FORMATS:
+        note("ZIP-CRC", _check_zip(path))
+        if fmt == "EPUB":
+            note("EPUB-CONTAINER", _check_epub_structure(path))
+            if args.epubcheck:
+                command = ["epubcheck", "-quiet"]
+                note("EPUBCHECK", *_external_validator(command, "epubcheck", path))
+    elif fmt in _PDF_FORMATS | _PALM_FORMATS | _DJVU_FORMATS:
+        note("MAGIC", _check_magic(path, fmt))
+        if args.deep and fmt in _PDF_FORMATS:
+            note("PDFINFO", *_external_validator(["pdfinfo"], "pdfinfo", path))
+    return {"defects": defects, "skipped": skipped}
+
+
 def scan(context, argv: list[str]) -> int:
     try:
         return _scan(context, argv)
@@ -217,11 +274,20 @@ def _scan(context, argv: list[str]) -> int:
     ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--json", default=None)
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument(
+        "--resume", action="store_true", help="continue an interrupted pass"
+    )
     args = ap.parse_args(argv)
+    _check_report_path(context, args.json)
     books, reason = _scoped_books(context, args.ids, args.search)
     if books is None:
         raise ValueError(reason)
+    options = {"deep": args.deep, "epubcheck": args.epubcheck}
+    with _checkpoint(context, "scan", args, **options) as progress:
+        return _scan_books(context, args, books, progress)
 
+
+def _scan_books(context, args, books, progress) -> int:
     defects: list[dict] = []
     skipped: list[str] = []
     scanned = 0
@@ -255,39 +321,9 @@ def _scan(context, argv: list[str]) -> int:
                         "detail": f"catalogued {stored} bytes, disk holds {size}",
                     }
                 )
-            fmt_upper = fmt.upper()
-            if fmt_upper in _ZIP_FORMATS:
-                problem = _check_zip(path)
-                if problem:
-                    defects.append(row_base | {"check": "ZIP-CRC", "detail": problem})
-                if fmt_upper == "EPUB":
-                    problem = _check_epub_structure(path)
-                    if problem:
-                        defects.append(
-                            row_base | {"check": "EPUB-CONTAINER", "detail": problem}
-                        )
-                    if args.epubcheck:
-                        problem, skip = _external_validator(
-                            ["epubcheck", "-quiet"], "epubcheck", path
-                        )
-                        if problem:
-                            defects.append(
-                                row_base | {"check": "EPUBCHECK", "detail": problem}
-                            )
-                        elif skip:
-                            skipped.append(skip)
-            elif fmt_upper in _PDF_FORMATS | _PALM_FORMATS | _DJVU_FORMATS:
-                problem = _check_magic(path, fmt_upper)
-                if problem:
-                    defects.append(row_base | {"check": "MAGIC", "detail": problem})
-                if args.deep and fmt_upper in _PDF_FORMATS:
-                    problem, skip = _external_validator(["pdfinfo"], "pdfinfo", path)
-                    if problem:
-                        defects.append(
-                            row_base | {"check": "PDFINFO", "detail": problem}
-                        )
-                    elif skip:
-                        skipped.append(skip)
+            found = progress.get(path, lambda p, f=fmt: _check_content(p, f, args))
+            defects += [row_base | defect for defect in found["defects"]]
+            skipped += found["skipped"]
 
     defect_books = {d["book_id"] for d in defects}
     # #121's contract: exit 1 when any defect exists, never a count
@@ -302,6 +338,7 @@ def _scan(context, argv: list[str]) -> int:
         "defect_books": len(defect_books),
         "defects": defects,
         "validators_skipped": skipped,
+        "progress": progress.report(),
         "notes": [
             "an unavailable external validator is recorded as skipped, never a defect",
             "structural checks cover ZIP/PDF/PalmDB/DjVu families; other formats "
@@ -350,11 +387,19 @@ def _baseline(context, argv: list[str]) -> int:
     ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--json", default=None)
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument(
+        "--resume", action="store_true", help="continue an interrupted pass"
+    )
     args = ap.parse_args(argv)
+    _check_report_path(context, args.json)
     books, reason = _scoped_books(context, args.ids, args.search)
     if books is None:
         raise ValueError(reason)
+    with _checkpoint(context, "baseline", args) as progress:
+        return _baseline_books(context, args, books, progress)
 
+
+def _baseline_books(context, args, books, progress) -> int:
     manifest_path = _manifest_path(context)
     manifest = _load_manifest(manifest_path)
     prior = manifest.get("entries") or {}
@@ -368,6 +413,7 @@ def _baseline(context, argv: list[str]) -> int:
         "changed": 0,
         "new": 0,
         "missing": 0,
+        "unreadable": 0,
     }
     now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
 
@@ -381,6 +427,8 @@ def _baseline(context, argv: list[str]) -> int:
             path = Path(path)
             key = f"{book_id}:{fmt.upper()}"
             if not path.is_file():
+                if key in prior:
+                    entries[key] = prior[key]
                 counts["missing"] += 1
                 rows.append(
                     {
@@ -402,10 +450,22 @@ def _baseline(context, argv: list[str]) -> int:
             rehash = (
                 args.update or args.verify_hashes or entry is None or not matches_stat
             )
-            if rehash:
-                digest = _sha256_file(path)
-            else:
-                digest = entry.get("sha256")
+            try:
+                digest = progress.sha256(path) if rehash else entry.get("sha256")
+            except OSError as exc:
+                # The trusted digest survives a file that cannot be read now.
+                if entry is not None:
+                    entries[key] = entry
+                counts["unreadable"] += 1
+                rows.append(
+                    {
+                        "book_id": book_id,
+                        "format": fmt,
+                        "status": "UNREADABLE",
+                        "detail": f"could not be read ({type(exc).__name__})",
+                    }
+                )
+                continue
             entries[key] = {
                 "size": size,
                 "mtime_ns": mtime_ns,
@@ -424,6 +484,8 @@ def _baseline(context, argv: list[str]) -> int:
                     }
                 )
             elif matches_stat and digest != entry.get("sha256"):
+                # Never bless damage: this is the only record of the good bytes.
+                entries[key] = entry
                 counts["bitrot"] += 1
                 rows.append(
                     {
@@ -474,7 +536,7 @@ def _baseline(context, argv: list[str]) -> int:
     counts["removed_from_scope"] = len(removed)
     counts["kept_out_of_scope"] = len(kept)
 
-    anomalies = counts["bitrot"] + counts["missing"]
+    anomalies = counts["bitrot"] + counts["missing"] + counts["unreadable"]
     if args.update:
         manifest = {
             "manifest_schema_version": MANIFEST_SCHEMA_VERSION,
@@ -498,6 +560,7 @@ def _baseline(context, argv: list[str]) -> int:
         "removed_from_scope": removed,
         "rows": rows,
         "updated_manifest": bool(args.update),
+        "progress": progress.report(),
         "notes": [
             "BITROT: same size, same mtime, different bytes -- the silent "
             "corruption signature; MISSING: the baseline's file is gone",
@@ -514,10 +577,22 @@ def _baseline(context, argv: list[str]) -> int:
 def _emit(context, payload: dict, args, exit_code: int) -> int:
     report = json.dumps(payload, sort_keys=True, indent=1)
     if args.json:
-        target = Path(args.json).expanduser()
-        resolved = _validate_report_path(context, target)
+        resolved = _validate_report_path(context, Path(args.json))
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        resolved.write_text(report + "\n", encoding="utf-8")
+        if resolved.exists() and not resolved.is_file():
+            resolved.write_text(report + "\n", encoding="utf-8")  # /dev/null
+            return _emit_stdout(payload, args, report, exit_code)
+        # Replace the old report whole, so a reader never sees half of one.
+        staged = resolved.with_name(f".{resolved.name}.{os.getpid()}.tmp")
+        try:
+            staged.write_text(report + "\n", encoding="utf-8")
+            staged.replace(resolved)
+        finally:
+            staged.unlink(missing_ok=True)
+    return _emit_stdout(payload, args, report, exit_code)
+
+
+def _emit_stdout(payload: dict, args, report: str, exit_code: int) -> int:
     if args.format == "json":
         print(report)
     elif not args.quiet:
@@ -548,6 +623,7 @@ def _print_text(payload: dict) -> None:
             f"{counts['expected_change']} receipted-expected, "
             f"{counts['unexpected_change']} unexpected, "
             f"{counts['missing_on_replica']} missing, "
+            f"{counts['missing_in_library']} missing in the library, "
             f"{counts['unknown']} unknown, {counts['unverified_new']} "
             f"unverified new across {payload['replica_count']} replica(s)"
         )
@@ -565,12 +641,18 @@ def _print_text(payload: dict) -> None:
             print(f"  FLAG {flag}")
         for line in payload["plan"]:
             print(f"  PLAN {line}")
+        if (request := payload["restore_request"]) and request["written"]:
+            print(
+                f"Restoration request for {request['items']} file(s) written to "
+                f"{request['path']}. Nothing was restored."
+            )
         return
     counts = payload["counts"]
     print(
         f"baseline: {counts['bitrot']} bitrot, {counts['missing']} missing, "
         f"{counts['changed']} changed, {counts['new']} new, "
         f"{counts['unchanged']} unchanged ({counts['not_rehashed']} not rehashed)"
+        + (f", {counts['unreadable']} unreadable" if counts["unreadable"] else "")
     )
     for row in payload["rows"]:
         if row["status"] in ("UNCHANGED",):
@@ -588,6 +670,12 @@ def _validate_report_path(context, path: Path) -> Path:
     if resolved.is_relative_to(library):
         raise ValueError(f"report destination is inside the library: {path}")
     return resolved
+
+
+def _check_report_path(context, target) -> None:
+    """Refuse an unusable report destination before a long pass, not after."""
+    if target is not None and _validate_report_path(context, Path(target)).is_dir():
+        raise ValueError(f"report destination is a directory: {target}")
 
 
 def reconcile(context, argv: list[str]) -> int:
@@ -725,12 +813,29 @@ def _reconcile(context, argv: list[str]) -> int:
         "defect; opt-in because the ledger location is the caller's "
         "configuration choice",
     )
+    ap.add_argument(
+        "--restore",
+        action="append",
+        default=None,
+        metavar="BOOKID:FORMAT[=LABEL]",
+        help="a reviewed file to put in the restoration request; repeatable",
+    )
+    ap.add_argument(
+        "--restore-request",
+        default=None,
+        metavar="FILE",
+        help="write the request for the --restore files here; nothing is restored",
+    )
     ap.add_argument("--ids", "--id", action="append", default=None)
     ap.add_argument("--formats", default=None)
     ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--json", default=None)
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument(
+        "--resume", action="store_true", help="continue an interrupted pass"
+    )
     args = ap.parse_args(argv)
+    _check_report_path(context, args.json)
     if not args.replica:
         raise ValueError(
             "reconcile needs at least one --replica LABEL=DIR (an explicit "
@@ -748,6 +853,8 @@ def _reconcile(context, argv: list[str]) -> int:
             raise ValueError(
                 f"replica {label!r} is not an accessible directory: {root}"
             )
+        if root.resolve() == context.library_dir.resolve():
+            raise ValueError(f"replica {label!r} is the library itself")
         replicas[label] = root
     domains: dict[str, str] = {}
     for spec in args.domain or []:
@@ -765,10 +872,53 @@ def _reconcile(context, argv: list[str]) -> int:
             "first (verify_formats baseline --update)"
         )
 
+    if bool(args.restore) != bool(args.restore_request):
+        raise ValueError("--restore and --restore-request go together")
+    selections = parse_selections(args.restore or [], prior, replicas)
+    request_path = None
+    if args.restore_request:
+        request_path = _validate_report_path(context, Path(args.restore_request))
+        if any(request_path.is_relative_to(r.resolve()) for r in replicas.values()):
+            raise ValueError("the restoration request may not be inside a replica")
+        if request_path.exists() or not request_path.parent.is_dir():
+            raise ValueError(
+                "--restore-request needs a new file in an existing directory: "
+                f"{request_path}"
+            )
+        if args.json and _validate_report_path(context, Path(args.json)) == (
+            request_path
+        ):
+            raise ValueError("--json and --restore-request need different files")
+
     books, reason = _scoped_books(context, args.ids, None)
     if books is None:
         raise ValueError(reason)
+    with _checkpoint(context, "reconcile", args) as progress:
+        return _reconcile_books(
+            context,
+            args,
+            books,
+            progress,
+            prior=prior,
+            replicas=replicas,
+            domains=domains,
+            selections=selections,
+            request_path=request_path,
+        )
 
+
+def _reconcile_books(
+    context,
+    args,
+    books,
+    progress,
+    *,
+    prior,
+    replicas,
+    domains,
+    selections,
+    request_path,
+) -> int:
     receipt_links, receipt_coverage = _load_receipt_links(args)
     # Receipts key on the record UUID; the scoped rows carry ids.
     uuid_by_id = {b["id"]: (b.get("uuid") or "") for b in books}
@@ -783,6 +933,7 @@ def _reconcile(context, argv: list[str]) -> int:
         "unknown": 0,
         "unverified_new": 0,
         "baseline_drift": 0,
+        "missing_in_library": 0,
     }
     flags: list[str] = []
     plan: list[str] = []
@@ -801,7 +952,8 @@ def _reconcile(context, argv: list[str]) -> int:
             )
     tracked_relative = {
         live.resolve().relative_to(library.resolve()).as_posix()
-        for _, _, _, live in scoped_keys
+        for key, _, _, live in scoped_keys
+        if key in prior
     }
 
     good_replicas: dict[str, list[str]] = {}
@@ -810,10 +962,20 @@ def _reconcile(context, argv: list[str]) -> int:
         if entry is None:
             continue  # not in the baseline: out of this verb's scope
         trusted = entry.get("sha256")
-        live_digest = None
-        if live.is_file():
-            live_digest = _sha256_file(live)
-            if live_digest != trusted:
+        in_library = {"replica": "(library)", "book_id": book_id, "format": fmt}
+        if not live.is_file():
+            counts["missing_in_library"] += 1
+            detail = "the library has no file for this baseline entry"
+            rows.append(in_library | {"status": "MISSING", "detail": detail})
+        else:
+            try:
+                live_digest = progress.sha256(live)
+            except OSError as exc:
+                live_digest = None
+                counts["unknown"] += 1
+                detail = f"unreadable ({type(exc).__name__})"
+                rows.append(in_library | {"status": "UNKNOWN", "detail": detail})
+            if live_digest is not None and live_digest != trusted:
                 counts["baseline_drift"] += 1
                 rows.append(
                     {
@@ -842,8 +1004,20 @@ def _reconcile(context, argv: list[str]) -> int:
                     }
                 )
                 continue
+            if live.is_file() and replica_file.samefile(live):
+                counts["unknown"] += 1
+                rows.append(
+                    {
+                        "replica": label,
+                        "book_id": book_id,
+                        "format": fmt,
+                        "status": "UNKNOWN",
+                        "detail": "this is the library's own file, not a copy",
+                    }
+                )
+                continue
             try:
-                digest = _sha256_file(replica_file)
+                digest = progress.sha256(replica_file)
             except OSError as exc:
                 counts["unknown"] += 1
                 rows.append(
@@ -915,15 +1089,23 @@ def _reconcile(context, argv: list[str]) -> int:
                     )
 
     # replica payloads the baseline never saw: recorded, never blessed
-    unverified = _unverified_replica_files(replicas, tracked_relative)
+    # A scoped pass looks only beside the selected books, because it cannot
+    # say anything about the rest of the replica.
+    folders = None
+    if args.ids is not None or args.formats:
+        folders = {live.relative_to(library).parent for _, _, _, live in scoped_keys}
+    unverified = _unverified_replica_files(
+        replicas, tracked_relative, folders, args.formats, progress
+    )
     counts["unverified_new"] = len(unverified)
     for item in unverified:
         rows.append(
             {
                 "replica": item["replica"],
                 "status": "UNVERIFIED-NEW",
-                "detail": f"{item['relative_path']} ({item['size']} bytes, "
-                "not in the baseline; recorded, never blessed)",
+                "detail": f"{item['relative_path']} ("
+                + (f"{item['size']} bytes" if item["sha256"] else "unreadable")
+                + ", not in the baseline; recorded, never blessed)",
                 "sha256": item["sha256"],
             }
         )
@@ -974,6 +1156,7 @@ def _reconcile(context, argv: list[str]) -> int:
         + counts["missing_on_replica"]
         + counts["unknown"]
         + counts["baseline_drift"]
+        + counts["missing_in_library"]
     )
     if receipt_coverage is not None:
         if receipt_coverage.torn_lines:
@@ -988,6 +1171,54 @@ def _reconcile(context, argv: list[str]) -> int:
                 "library line(s) in the ledger -- other libraries share "
                 "the file; they never link this library's changes"
             )
+    request = None
+    if request_path is not None:
+        files = {
+            key: {
+                "book_id": book_id,
+                "book_uuid": uuid_by_id.get(book_id, ""),
+                "format": fmt.upper(),
+                "live": live,
+                "relative_path": live.relative_to(library).as_posix(),
+                "trusted": prior[key].get("sha256"),
+            }
+            for key, book_id, fmt, live in scoped_keys
+            if key in prior
+        }
+
+        def is_receipted(found, digest) -> bool:
+            return receipt_links is not None and bool(
+                receipt_links.locate(
+                    found["book_uuid"], found["format"], found["trusted"], digest
+                )
+            )
+
+        items, refused = build_items(
+            selections,
+            {
+                "files": files,
+                "good_replicas": good_replicas,
+                "replicas": replicas,
+                "domains": domains,
+                "is_receipted": is_receipted,
+            },
+        )
+        if not refused:
+            write_request(
+                request_path,
+                context.library_key(),
+                items,
+                receipts_checked=receipt_links is not None,
+            )
+        request = {
+            "written": not refused,
+            "path": str(request_path),
+            "items": len(items),
+            "refused": refused,
+        }
+        for problem in refused:
+            print(f"Not requested: {problem}", file=sys.stderr)
+
     payload = {
         "tool": "cquarry-plugins",
         "plugin": "verify_formats",
@@ -998,6 +1229,8 @@ def _reconcile(context, argv: list[str]) -> int:
         "rows": rows,
         "flags": flags,
         "plan": plan,
+        "progress": progress.report(),
+        "restore_request": request,
         "receipts": (
             None
             if receipt_coverage is None
@@ -1020,30 +1253,45 @@ def _reconcile(context, argv: list[str]) -> int:
             "the flag every change is unexpected and defects",
         ],
     }
-    exit_code = 1 if anomalies else 0
+    exit_code = 1 if anomalies or (request and request["refused"]) else 0
     return _emit(context, payload, args, exit_code)
 
 
 def _unverified_replica_files(
-    replicas: dict[str, Path], tracked_relative: set[str]
+    replicas: dict[str, Path],
+    tracked_relative: set[str],
+    folders: set[Path] | None,
+    formats: str | None,
+    progress,
 ) -> list[dict]:
     """Replica files the baseline never saw, by mirrored relative path."""
     out = []
     for label, root in replicas.items():
-        for path in sorted(root.rglob("*")):
+        paths = (
+            root.rglob("*")
+            if folders is None
+            else (path for folder in folders for path in (root / folder).rglob("*"))
+        )
+        for path in sorted(paths):
             if not path.is_file():
+                continue
+            if not _scoped_formats({path.suffix[1:]: 0}, formats):
                 continue
             relative = path.relative_to(root).as_posix()
             if relative in tracked_relative:
                 continue
             if relative.endswith("metadata.db"):
                 continue
+            try:
+                size, digest = path.stat().st_size, progress.sha256(path)
+            except OSError:
+                size, digest = None, None
             out.append(
                 {
                     "replica": label,
                     "relative_path": relative,
-                    "size": path.stat().st_size,
-                    "sha256": _sha256_file(path),
+                    "size": size,
+                    "sha256": digest,
                 }
             )
     return out
