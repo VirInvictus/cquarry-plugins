@@ -235,6 +235,19 @@ class TestMatching(unittest.TestCase):
             with self.subTest(title=title, author=author):
                 self.assertEqual(self.match(matcher, title, author), expected)
 
+    def test_typographic_punctuation(self):
+        matcher = self.matcher(
+            ("Ender's Game", ["Orson Scott Card"], {}),
+            ("War, 1914-1918", ["Conan O'Brien"], {}),
+        )
+        for title, author, book_id in (
+            ("Ender\u2019s Game", "Orson Scott Card", 1),
+            ("\u201cEnder\u2019s Game\u201d", "Orson Scott Card", 1),
+            ("War, 1914\u20131918", "Conan O\u2019Brien", 2),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(self.match(matcher, title, author)[0], [book_id])
+
     def test_other_alphabets_do_not_collapse(self):
         matcher = self.matcher(
             ("Война и мир", ["Лев Толстой"], {}), ("Идиот", ["Фёдор Достоевский"], {})

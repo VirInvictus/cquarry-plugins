@@ -17,11 +17,15 @@ _LETTERS = str.maketrans(
     {"ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ø": "o", "Ø": "O"}
     | {"đ": "d", "Đ": "D", "ł": "l", "Ł": "L", "ð": "d", "Ð": "D", "þ": "th", "Þ": "Th"}
 )
+_LETTERS |= str.maketrans("‘’ʼ“”„«»‐‑‒–—−", '\'\'\'"""""------')
 _SUFFIXES = set("von van jr sr i ii iii second third md phd".split())
 
 
 def _plain(text):
-    """Remove accents. Other alphabets stay, so different titles stay different."""
+    """Remove accents and typographic punctuation.
+
+    Other alphabets stay, so different titles stay different.
+    """
     decomposed = unicodedata.normalize("NFKD", text.translate(_LETTERS))
     kept = (char for char in decomposed if not unicodedata.combining(char))
     return unicodedata.normalize("NFC", "".join(kept))
