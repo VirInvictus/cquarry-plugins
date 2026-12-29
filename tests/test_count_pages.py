@@ -79,6 +79,7 @@ class TestCountPages(PluginTestCase):
             )
         with (
             offline_network(),
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
             mock.patch(
                 "urllib.request.OpenerDirector.open",
                 side_effect=[
@@ -262,6 +263,7 @@ class TestCountPages(PluginTestCase):
             with (
                 self.subTest(flags=flags),
                 self.make_context() as context,
+                mock.patch("shutil.which", return_value="/mock/calibre-debug"),
                 mock.patch.object(
                     plugin,
                     "_local_statistics",
@@ -408,6 +410,7 @@ class TestCountPages(PluginTestCase):
             book = writer.add_book("Fixture", ["Example"], formats=[source])
         with (
             self.make_context(apply=True) as context,
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
             mock.patch.object(
                 plugin, "_local_statistics", return_value=[{"metrics": {"ease": 0.0}}]
             ),
@@ -449,6 +452,7 @@ class TestCountPages(PluginTestCase):
             with (
                 self.subTest(options=options),
                 self.make_context(apply=True) as context,
+                mock.patch("shutil.which", return_value="/mock/calibre-debug"),
                 mock.patch.object(
                     plugin,
                     "_local_statistics",
@@ -476,6 +480,7 @@ class TestCountPages(PluginTestCase):
             book = writer.add_book("Fixture", ["Example"], formats=[source])
         with (
             self.make_context(apply=True) as context,
+            mock.patch("shutil.which", return_value="/mock/calibre-debug"),
             mock.patch.object(
                 plugin,
                 "_local_statistics",
