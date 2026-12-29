@@ -1606,6 +1606,16 @@ class TestAuditedRemainders(PluginTestCase):
         self.assertEqual((rc, out), (2, ""))
         self.assertIn("directory", err)
 
+    def test_scan_to_a_device_still_scans(self):
+        # The preflight's device branch must not end the verb: a report to
+        # /dev/null still runs the fingerprinting pass (#220).
+        rc, out, err = self.run_verb(
+            ["scan", "--json", "/dev/null", "--id", "1"],
+            plugin_name="content_duplicates",
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertIn("No content duplicates", out)
+
     def test_compare_text_names_the_reason(self):
         # A failed extraction used to print a bare coverage label; the
         # reason explains it (#220).

@@ -339,12 +339,18 @@ def _custom_metadata(db, book_id):
         if datatype == "composite":
             continue
         label = f"#{column['label']}"
+        # A names column's UI separator is &, the writer's own rule.
+        separator = "&" if (column.get("display") or {}).get("is_names") else ","
         result = {
             "name": column["name"],
             "datatype": datatype,
             "display": column["display"],
             "is_multiple": (
-                {"cache_to_list": "|", "ui_to_list": ",", "list_to_ui": ", "}
+                {
+                    "cache_to_list": "|",
+                    "ui_to_list": separator,
+                    "list_to_ui": f"{separator} ",
+                }
                 if column["is_multiple"]
                 else {}
             ),
@@ -514,7 +520,9 @@ def _content_holds(
     unseen_markup = max(0, (markup.get("losses_total") or 0) - len(rows))
     before, after = metadata.get("source") or {}, metadata.get("candidate") or {}
     changed_fields = sorted(
-        field for field, value in before.items() if after.get(field) != value
+        field
+        for field in before.keys() | after.keys()
+        if before.get(field) != after.get(field)
     )
 
     payload = {

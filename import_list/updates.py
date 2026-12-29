@@ -216,10 +216,13 @@ class Updater:
         elif name == "authors":
             current = [author.replace("|", ",") for author in book["authors"]]
             # Case-duplicate names spell to one string; the writer refuses
-            # duplicates, so the plan dedups the same way (#213).
+            # duplicates, so the plan dedups the same way (#213). A cell
+            # that parses to nothing never clears the authors (#213).
             value = list(
                 dict.fromkeys(self._spell(name, author) for author in row.authors)
             )
+            if not value and current:
+                return None
             action = plan.plan_set_authors
         elif name == "publisher":
             current, value = book["publisher"], self._spell(name, text)
@@ -251,6 +254,11 @@ class Updater:
             )
             if any(not re.fullmatch("[a-z]{3}", code) for code in value):
                 raise ValueProblem(f"unknown language in {text!r}")
+            if not value and current:
+                # A cell of nothing but separators says nothing; it never
+                # clears what the book holds (#213, spec: an empty cell
+                # never clears one).
+                return None
             if _same_words(value, current):
                 return None
             action = plan.plan_set_languages

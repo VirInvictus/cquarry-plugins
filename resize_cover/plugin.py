@@ -95,8 +95,8 @@ def _resize_with_calibre(executable, jobs, quality, temp):
         },
     )
     if result.returncode or not response.is_file():
-        # The worker reports its error on stdout; Qt and font noise on
-        # stderr must not mask it (the count_pages #106 shape).
+        # The response JSON and stdout carry the real error; Qt and font
+        # noise on stderr must not mask it (the count_pages #106 shape).
         lines = (result.stdout or result.stderr or "").strip().splitlines()
         raise ValueError(lines[-1] if lines else "the Calibre worker failed")
     return json.loads(response.read_text(encoding="utf-8"))

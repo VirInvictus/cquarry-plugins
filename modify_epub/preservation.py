@@ -82,11 +82,11 @@ class _Page(HTMLParser):
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
-        self._skip -= tag in ("head", "script", "style")
+        self._skip -= tag.rpartition(":")[2] in ("head", "script", "style")
         self._in_style = False
 
     def handle_endtag(self, tag):
-        if tag in ("head", "script", "style"):
+        if tag.rpartition(":")[2] in ("head", "script", "style"):
             self._skip = max(0, self._skip - 1)
             self._in_style = False
 

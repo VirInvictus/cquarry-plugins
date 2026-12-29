@@ -47,10 +47,6 @@ def main():
         ):
             value = book.get(field)
             if value is not None:
-                # The catalogue stores twice the stars; the metadata
-                # writer wants stars (#214).
-                if field == "rating":
-                    value = value / 2
                 setattr(metadata, field, value)
         if book.get("pubdate"):
             metadata.pubdate = datetime.fromisoformat(book["pubdate"])
@@ -60,6 +56,10 @@ def main():
     for label, column in request["custom"].items():
         if column["datatype"] == "datetime" and column["#value#"]:
             column["#value#"] = datetime.fromisoformat(column["#value#"])
+        if column["datatype"] == "rating" and column["#value#"]:
+            # A custom rating column holds stars; set_user_metadata wants
+            # the catalogue's doubled scale (#214).
+            column["#value#"] = float(column["#value#"]) * 2
         metadata.set_user_metadata(label, column)
 
     overrides = request["conversion"]

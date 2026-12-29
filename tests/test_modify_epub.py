@@ -1702,10 +1702,6 @@ class TestHeldEdits(PluginTestCase):
         self.assertEqual(row["structure"]["lost"][0]["target"], "doc2.xhtml")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAuditedPreflightAndParsing(unittest.TestCase):
     """#214: namespaced serializations parse, and style comments and
     script bodies hold nothing."""
@@ -1782,3 +1778,7 @@ class TestAuditedReportPreflight(TestModifyEPUB):
             backup_dir=None,
         ) as context:
             return context.format_paths(book_id)["EPUB"]
+
+
+if __name__ == "__main__":
+    unittest.main()

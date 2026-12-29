@@ -277,13 +277,22 @@ def _array(body: bytes, key: bytes, objects) -> bytes:
         return b""
     depth = 0
     in_string = False
+    string_parens = 0
     # A literal string's brackets and parens are data, not structure: a
-    # /Contents (see ] note) must not truncate the array (#216).
+    # /Contents (see ] note) must not truncate the array (#216). Nested
+    # unescaped parens are legal inside a string (spec 7.3.4.3).
     for mark in re.finditer(rb"\\.|[()\[\]]", body[start:], re.S):
         token = mark[0]
         if in_string:
-            if not token.startswith(b"\\") and token == b")":
-                in_string = False
+            if token.startswith(b"\\"):
+                pass
+            elif token == b"(":
+                string_parens += 1
+            elif token == b")":
+                if string_parens:
+                    string_parens -= 1
+                else:
+                    in_string = False
             continue
         if token.startswith(b"\\"):
             continue
@@ -296,6 +305,53 @@ def _array(body: bytes, key: bytes, objects) -> bytes:
             if depth == 0:
                 return body[start + 1 : start + mark.start()]
     raise Unavailable("the PDF arrays could not be read")
+
+
+def _top_level(text: bytes) -> bytes:
+    """The array text with inline dictionary bodies and literal strings
+    blanked, so reference scans see only the top level."""
+    out = bytearray()
+    at = 0
+    dict_depth = 0
+    in_string = False
+    string_parens = 0
+    for mark in re.finditer(rb"\\.|[()<>\[\]]", text, re.S):
+        start, end = mark.span()
+        token = mark[0]
+        if dict_depth == 0 and not in_string:
+            out += text[at:start]
+        at = end
+        if in_string:
+            if not token.startswith(b"\\"):
+                if token == b"(":
+                    string_parens += 1
+                elif token == b")":
+                    if string_parens:
+                        string_parens -= 1
+                    else:
+                        in_string = False
+            out += token
+            continue
+        if token.startswith(b"\\"):
+            out += token
+        elif token == b"(":
+            in_string = True
+            out += token
+        elif token == b"<" and text[end : end + 1] == b"<":
+            dict_depth += 1
+            out += b"<<"
+            at = end + 1
+        elif token == b">" and text[end : end + 1] == b">":
+            dict_depth = max(0, dict_depth - 1)
+            out += b">>"
+            at = end + 1
+        elif dict_depth > 0:
+            out += b" "
+        else:
+            out += token
+    if dict_depth == 0 and not in_string:
+        out += text[at:]
+    return bytes(out)
 
 
 def _annotations_and_layers(path: Path, pages: int) -> tuple[Counter, int]:
@@ -325,9 +381,11 @@ def _annotations_and_layers(path: Path, pages: int) -> tuple[Counter, int]:
     for leaf in leaves:
         text = _array(leaf, rb"/Annots", objects)
         # A mixed array holds inline dictionaries and indirect refs; both
-        # count, and the inline dicts' own /Subtype is theirs alone (#216).
+        # count. The indirect refs are read at the array's top level only:
+        # a /Parent-style ref inside an inline dict is that dict's own
+        # structure, not another entry (#216).
         subtypes = re.findall(rb"/Subtype\s*/([A-Za-z0-9]+)", text)
-        for number in re.findall(rb"(\d+)\s+\d+\s+R", text):
+        for number in re.findall(rb"(\d+)\s+\d+\s+R", _top_level(text)):
             subtypes += re.findall(
                 rb"/Subtype\s*/([A-Za-z0-9]+)", objects.get(int(number), b"")
             )

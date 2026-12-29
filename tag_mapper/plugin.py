@@ -279,8 +279,6 @@ def _check_report_path(context, path, rules):
         raise ValueError("report destination is inside the library")
     if path.resolve() == rules.expanduser().resolve():
         raise ValueError("--json and --rules need different paths")
-    if path.resolve().is_dir():
-        raise ValueError(f"report destination is a directory: {path.resolve()}")
     resolved = path.resolve()
     if resolved.is_dir():
         raise ValueError(f"report destination is a directory: {resolved}")

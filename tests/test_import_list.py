@@ -356,6 +356,24 @@ class TestImportList(PluginTestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(report["counts"]["rows"], 1)
 
+    def test_a_separator_only_languages_cell_never_clears(self):
+        (dune,) = self.library(
+            {"title": "Dune", "authors": ["Frank Herbert"]},
+        )
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(str(self.scratch)) as db, db.batch():
+            db.add_book("Seed", ["Someone"])  # keep the writer warm
+            db.set_languages(dune, ["eng"])
+        text = "Title,Author,Languages\nDune,Frank Herbert & frank herbert,,\n"
+        rc, _report, err = self.run_list(
+            "sync", "--update", "authors,languages", text=text, apply=True
+        )
+        self.assertEqual(rc, 0, err)
+        book = self.books()["Dune"]
+        self.assertEqual(book["languages"], ["eng"])
+        self.assertEqual(book["authors"], ["Frank Herbert"])
+
     def test_a_blank_boolean_token_is_a_list_error(self):
         (dune,) = self.library(
             {"title": "Dune"},
@@ -645,10 +663,6 @@ class TestImportList(PluginTestCase):
         rc, _, err = self.run_verb(["match", "--input", str(self.tmp / "x.pdf")])
         self.assertEqual(rc, 2)
         self.assertIn("--input-format", err)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 if __name__ == "__main__":

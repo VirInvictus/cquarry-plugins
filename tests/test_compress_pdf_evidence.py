@@ -347,10 +347,6 @@ class TestCompressEvidence(PluginTestCase):
         self.assertEqual(report["render"]["result"], "unavailable (pdftoppm missing)")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAuditedObjectParsing(unittest.TestCase):
     """#216: string-safe array scanning, mixed annotation arrays, and
     zero-sized renders."""

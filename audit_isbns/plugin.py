@@ -520,8 +520,13 @@ def _located_units(path, fmt):
             windows.append((1, head_end))
         if total and total > head_end:
             # The verdict's pdf_text reads the last PDF_TAIL_PAGES pages,
-            # so the evidence units cover the same windows (#220).
-            windows.append((max(1, total - PDF_TAIL_PAGES + 1), total))
+            # so the evidence units cover the same windows (#220). A total
+            # just past the cap overlaps the windows; one window covers it.
+            first_tail = max(1, total - PDF_TAIL_PAGES + 1)
+            if first_tail <= head_end:
+                windows = [(1, total)]
+            else:
+                windows.append((first_tail, total))
         units = []
         page_perfect = []
         for first, last in windows:

@@ -403,10 +403,6 @@ class TestRealBackends(ResizeCase):
                 self.assertEqual(Path(job["output"]).read_bytes(), theirs.read_bytes())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAuditedBackendReporting(ResizeCase):
     """#215: worker diagnostics prefer stdout, a truncated JPEG fails, and
     a cover that vanishes mid-run is a clean refusal."""
@@ -457,3 +453,7 @@ class TestAuditedBackendReporting(ResizeCase):
         with self.assertRaises(ValueError) as caught:
             plugin._save_originals(context, [{"id": 7}])
         self.assertIn("disappeared", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

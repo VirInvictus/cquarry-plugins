@@ -18,10 +18,12 @@ and `--text-pattern` refuse; and `--json` destinations are preflighted.
 
 Modify EPUB 0.6.1 (#214): `--json` destinations are preflighted before the
 catalogued apply; preservation reads namespaced tags and attributes
-(`<xhtml:a>`, `<svg:image ns0:href=...>`) the same as their plain forms;
-style comments and script bodies no longer invent image holds; every EPUB
-member read is bounded; and the metadata writer receives stars, not the
-catalogue's doubled rating.
+(`<xhtml:a>`, `<svg:image ns0:href=...>`) the same as their plain forms,
+in style comments and script bodies no longer invent image holds, and every
+EPUB member read is bounded; a custom rating column is doubled into the
+catalogue's scale before the metadata writer sees it; changed-field
+comparisons notice metadata the candidate added; and a names custom column
+keeps its `&` separator.
 
 Resize Cover 0.1.2 (#215): ImageMagick treats a truncated JPEG as a failed
 resize (`-regard-warnings`) and reports its last error line; the Calibre

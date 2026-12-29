@@ -497,10 +497,6 @@ class TestTagMapper(PluginTestCase):
         return Path(create_library(self.tmp / f"random-{seed}"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAuditedRefusals(TestTagMapper):
     """#211: forbidden columns, the database's own case rule, and the
     report-destination preflight."""
@@ -541,3 +537,7 @@ class TestAuditedRefusals(TestTagMapper):
         self.assertEqual(names, ["Élan"])
         predicted = report["changes"][0]["after"]
         self.assertEqual(sorted(predicted), ["Élan"])
+
+
+if __name__ == "__main__":
+    unittest.main()
