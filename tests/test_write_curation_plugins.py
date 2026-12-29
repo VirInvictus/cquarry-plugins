@@ -903,15 +903,10 @@ class TestCompressPDF(PluginTestCase):
             if tool == "pdfdetach":
                 return CompletedProcess(argv, 0, stdout="0 embedded files\n", stderr="")
             if tool == "pdftotext":
-                source_name = Path(argv[-1]).name
-                text_body = (
-                    "sample body text"
-                    if source_name == "source.pdf"
-                    else "sample body text"
-                )
-                return CompletedProcess(
-                    argv, 0, stdout=text_body + "\f" + text_body, stderr=""
-                )
+                self.assertEqual(argv[-1], "-")
+                return CompletedProcess(argv, 0, stdout="sample body\f", stderr="")
+            if tool in ("pdftoppm", "pdfimages", "pdftohtml"):
+                return CompletedProcess(argv, 1, stdout="", stderr="")
             self.assertEqual(tool, "gs")
             destination = next(
                 arg.removeprefix("-sOutputFile=")
@@ -1020,7 +1015,8 @@ class TestCompressPDF(PluginTestCase):
             if tool == "pdfdetach":
                 return CompletedProcess(argv, 0, stdout="0 embedded files\n", stderr="")
             if tool == "pdftotext":
-                name = Path(argv[-1]).name
+                self.assertEqual(argv[-1], "-")
+                name = Path(argv[-2]).name
                 return CompletedProcess(argv, 0, stdout=pages[name], stderr="")
             if tool == "gs":
                 destination = next(
@@ -1030,6 +1026,8 @@ class TestCompressPDF(PluginTestCase):
                 )
                 Path(destination).write_bytes(b"%PDF-1.4\n" + b"c" * 100)
                 return CompletedProcess(argv, 0)
+            if tool in ("pdftoppm", "pdfimages", "pdftohtml"):
+                return CompletedProcess(argv, 1, stdout="", stderr="")
             raise AssertionError(f"unexpected tool {tool}")
 
         with (
@@ -1038,7 +1036,7 @@ class TestCompressPDF(PluginTestCase):
         ):
             rc, out, err = self.run_verb(export_args, apply=True)
         self.assertEqual(rc, 1, out + err)
-        self.assertIn("lost text on page(s) [2]", json.loads(out)["reason"])
+        self.assertIn("lost or changed text on page(s) [2]", json.loads(out)["reason"])
         self.assertFalse((export_dir / "scan.pdf").exists())
 
         # Image-only scan: the ORIGINAL is textless too (a born-image

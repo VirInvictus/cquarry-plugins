@@ -15,6 +15,8 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from vir_tui import core as ui
 
+from . import evidence
+
 # Ghostscript pdfwrite quality presets:
 #   screen   72 dpi  smallest, low quality (web preview)
 #   ebook    150 dpi sweet spot for screen reading
@@ -38,12 +40,12 @@ def fmt_size(n: int) -> str:
     return f"{n / 1024:.1f} KB"
 
 
-def _probe_pdf(tool, path, *options):
+def _probe_pdf(tool, path, *options, output=()):
     if not (executable := shutil.which(tool)):
         return None
     try:
         return subprocess.run(
-            [executable, *options, str(path)],
+            [executable, *options, str(path), *output],
             capture_output=True,
             text=True,
             errors="replace",
@@ -58,26 +60,15 @@ def _probe_pdf(tool, path, *options):
 def _page_texts(path: Path) -> list[str] | None:
     """Ordered per-page text via pdftotext (form-feed separated); None
     when the tool is missing or fails. Never raises."""
-    probe = _probe_pdf("pdftotext", path, "-enc", "UTF-8")
+    # Without "-", pdftotext writes a file and leaves stdout empty.
+    probe = _probe_pdf("pdftotext", path, "-enc", "UTF-8", output=("-",))
     if probe is None or probe.returncode:
         return None
     pages = probe.stdout.split("\f")
-    if pages and not pages[-1].strip():
+    # Every page ends with a form feed, so what follows the last one is empty.
+    if not pages[-1].strip():
         pages.pop()
     return pages
-
-
-def _lost_text_pages(original: list[str], candidate: list[str]) -> list[int]:
-    """Pages where the candidate lost substantial text the original had
-    (#131): normalized length halved, or text gone entirely. Positional,
-    so reordered pages surface as loss on the pages that moved."""
-    lost = []
-    for index, (before, after) in enumerate(zip(original, candidate), 1):
-        before_norm = " ".join(before.split())
-        after_norm = " ".join(after.split())
-        if before_norm and (not after_norm or len(after_norm) * 2 < len(before_norm)):
-            lost.append(index)
-    return lost
 
 
 def _reading_copy_preflight(path):
@@ -125,6 +116,62 @@ def _hold(report, reason):
     report.update(status="held", reason=reason)
     print(f"Held: {reason}", file=sys.stderr)
     return 1
+
+
+def _render_problems(report, args, original, candidate, pages) -> list[str]:
+    """Compare page shapes, renders and image resolution. Returns the reasons
+    to hold, and records in the report what could not be compared."""
+    render = report["render"] = {"result": "compared"}
+    problems = []
+    try:
+        before = evidence.page_shapes(_probe_pdf, original, pages)
+        after = evidence.page_shapes(_probe_pdf, candidate, pages)
+        reshaped = [
+            number
+            for number, (old, new) in enumerate(zip(before, after), 1)
+            if any(abs(a - b) > 1 for a, b in zip(old, new))
+        ]
+        if reshaped:
+            problems.append(f"changed the size or rotation of page(s) {reshaped}")
+        differences, moved = evidence.compare_renders(
+            shutil.which("pdftoppm"), original, candidate, pages, PROBE_TIMEOUT
+        )
+    except evidence.Unavailable as exc:
+        render["result"] = f"unavailable ({exc})"
+    else:
+        worst = max(differences, key=differences.get)
+        render.update(
+            largest_difference_percent=round(differences[worst], 2),
+            largest_difference_page=worst,
+            limit_percent=args.max_page_difference,
+        )
+        if moved:
+            problems.append(f"shows another page's content on page(s) {moved}")
+        changed = [n for n, d in differences.items() if d > args.max_page_difference]
+        if changed:
+            problems.append(f"looks different on page(s) {changed}")
+    try:
+        before = evidence.lowest_image_ppi(_probe_pdf, original)
+        after = evidence.lowest_image_ppi(_probe_pdf, candidate)
+    except evidence.Unavailable as exc:
+        if args.min_image_ppi:
+            problems.append(f"has no measurable image resolution ({exc})")
+        return problems
+    if before and after:
+        render["lowest_image_ppi"] = {
+            "original": min(before.values()),
+            "candidate": min(after.values()),
+        }
+    coarse = [
+        page
+        for page, ppi in after.items()
+        if ppi < args.min_image_ppi and ppi < before.get(page, ppi + 1)
+    ]
+    if coarse:
+        problems.append(
+            f"has images reduced below {args.min_image_ppi} ppi on page(s) {coarse}"
+        )
+    return problems
 
 
 def _pdfinfo_fields(path: Path) -> list[tuple[str, str]]:
@@ -528,12 +575,36 @@ def compress(context, argv: list[str]) -> int:
     parser.add_argument(
         "--out-dir", type=Path, help="export a derived reading copy outside the library"
     )
+    parser.add_argument(
+        "--max-page-difference",
+        type=float,
+        default=evidence.DIFFERENCE_LIMIT,
+        metavar="PERCENT",
+        help="hold a copy whose pages look more different than this",
+    )
+    parser.add_argument(
+        "--min-image-ppi",
+        type=int,
+        default=0,
+        metavar="PPI",
+        help="hold a copy whose images were reduced below this resolution",
+    )
+    parser.add_argument(
+        "--allow-reviewed-loss",
+        action="store_true",
+        help="export although bookmarks, links, annotations or layers were lost",
+    )
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument(
         "--json", type=Path, metavar="FILE", help="also write the JSON report"
     )
     parser.add_argument("--quiet", action="store_true", help="suppress detailed output")
     args = parser.parse_args(argv)
+    if not 0 <= args.max_page_difference <= 100 or args.min_image_ppi < 0:
+        parser.error(
+            "--max-page-difference takes 0 to 100 and --min-image-ppi a "
+            "nonnegative number"
+        )
     original = args.path.expanduser().resolve()
     result = {"path": str(original), "status": "error"}
     machine = args.format == "json"
@@ -651,6 +722,8 @@ def _compress(context, args, report, original, export) -> int:
                 "-sDEVICE=pdfwrite",
                 "-dCompatibilityLevel=1.4",
                 f"-dPDFSETTINGS=/{args.preset}",
+                # The presets turn pages whose text runs sideways.
+                "-dAutoRotatePages=/None",
                 "-dSAFER",
                 "-dNOPAUSE",
                 "-dQUIET",
@@ -677,8 +750,8 @@ def _compress(context, args, report, original, export) -> int:
             return _hold(report, "the candidate page count is missing or differs")
 
         # Independent per-page text verification (#131): Ghostscript
-        # pdfwrite preserves text, so a candidate that loses substantial
-        # page text is held, never installed or exported as verified.
+        # pdfwrite preserves text, so a candidate whose page text is mostly
+        # gone or different is held, never exported as verified.
         with updated.open("rb") as stream:
             report["candidate_sha256"] = hashlib.file_digest(
                 stream, "sha256"
@@ -687,15 +760,19 @@ def _compress(context, args, report, original, export) -> int:
         candidate_texts = _page_texts(updated)
         if original_texts is None or candidate_texts is None:
             report["verification"] = "unavailable (pdftotext missing or failed)"
+        elif len(original_texts) != original_pages:
+            report["verification"] = "unavailable (pdftotext did not list every page)"
         elif len(candidate_texts) != len(original_texts):
             return _hold(
                 report,
                 "the candidate page texts do not match the original page count",
             )
         else:
-            lost = _lost_text_pages(original_texts, candidate_texts)
+            lost = evidence.changed_text_pages(original_texts, candidate_texts)
             if lost:
-                return _hold(report, f"the candidate lost text on page(s) {lost}")
+                return _hold(
+                    report, f"the candidate lost or changed text on page(s) {lost}"
+                )
             texty = sum(1 for page in original_texts if page.strip())
             report["verification"] = (
                 "page_text_preserved"
@@ -707,6 +784,20 @@ def _compress(context, args, report, original, export) -> int:
             report["status"] = "no_reduction"
             print("No size reduction. Original preserved.")
             return 1
+
+        problems = _render_problems(report, args, staged, updated, original_pages)
+        structure = evidence.compare_structure(
+            _probe_pdf, staged, updated, original_pages
+        )
+        report["structure"] = structure
+        if structure["lost"]:
+            losses = f"lost {', '.join(structure['lost'])}"
+            if args.allow_reviewed_loss:
+                print(f"Accepted: the candidate {losses}", file=sys.stderr)
+            else:
+                problems.append(f"{losses} (--allow-reviewed-loss accepts this)")
+        if problems:
+            return _hold(report, f"the candidate {'; '.join(problems)}")
 
         report.update(
             output=str(export),

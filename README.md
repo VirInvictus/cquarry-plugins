@@ -26,7 +26,7 @@ supported engine and host versions.
 | [`audit_isbns`](audit_isbns/) | 0.4.2 | >=2.19.2 | >=5.13.0 | Audit printed ISBN and copyright evidence |
 | [`audit_truncation`](audit_truncation/) | 0.2.6 | >=2.19.2 | >=5.13.0 | Compare recorded page counts and PDF pages |
 | [`comments_census`](comments_census/) | 0.3.4 | >=1.32.0 | >=5.13.0 | Find mechanical description defects and exact duplicate bodies |
-| [`compress_pdf`](compress_pdf/) | 0.3.7 | >=2.1.5 | >=5.13.0 | Inspect PDFs and export derived reading copies |
+| [`compress_pdf`](compress_pdf/) | 0.4.0 | >=2.1.5 | >=5.13.0 | Inspect PDFs and export derived reading copies |
 | [`content_duplicates`](content_duplicates/) | 0.3.2 | >=1.32.0 | >=5.13.0 | Find near-duplicates and compare explicit book formats and omnibus segments |
 | [`conversion_overrides`](conversion_overrides/) | 0.3.3 | >=2.19.2 | >=5.13.0 | List books with manual conversion recipes |
 | [`count_pages`](count_pages/) | 0.2.8 | >=2.19.2 | >=5.13.0 | Estimate or download page counts and report text metrics |

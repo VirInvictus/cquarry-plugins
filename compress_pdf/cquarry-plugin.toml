@@ -1,6 +1,6 @@
 schema = 1
 name = "compress_pdf"
-version = "0.3.7"
+version = "0.4.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -75,6 +75,24 @@ default = "ebook"
 [verbs.compress.input.properties.out-dir]
 type = "string"
 description = "Export the derived copy outside the library"
+
+[verbs.compress.input.properties.max-page-difference]
+type = "number"
+minimum = 0
+maximum = 100
+default = 10
+description = "Hold a copy whose pages look more different than this percentage"
+
+[verbs.compress.input.properties.min-image-ppi]
+type = "integer"
+minimum = 0
+default = 0
+description = "Hold a copy whose images were reduced below this resolution"
+
+[verbs.compress.input.properties.allow-reviewed-loss]
+type = "boolean"
+default = false
+description = "Export although bookmarks, links, annotations or layers were lost"
 
 [verbs.compress.input.properties.quiet]
 type = "boolean"

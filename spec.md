@@ -130,8 +130,15 @@ Holds catalogued replacement pending independent preservation verification.
 Preview and apply of a derived reading copy require an explicit new
 destination outside the library, a successful Poppler preflight for
 encryption, forms, JavaScript, tagged structure, signatures, and attachments,
-and an unchanged page count. These checks establish eligibility for
-reading-copy export. The inspection report cannot replace a scoped PDF even
+and an unchanged page count.
+
+The candidate is compared with the source in preview and apply. Text that is
+mostly missing or different, a page of another size or rotation, a render past
+`--max-page-difference`, a page that matches another source page, or an image
+reduced below `--min-image-ppi` holds the copy. So does losing bookmarks, web
+links, annotations, or layers, unless `--allow-reviewed-loss` accepts it. A
+comparison that could not run is reported and never counted as passed. These
+checks establish eligibility for reading-copy export. The inspection report cannot replace a scoped PDF even
 when it was filtered by size.
 
 An export creates a new file when hard links are unavailable and refuses a

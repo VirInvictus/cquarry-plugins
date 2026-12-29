@@ -1,5 +1,30 @@
 # Patchnotes
 
+## v0.37.0 (2026-12-28): Compare rendered pages and document structure before a PDF export
+
+`compress_pdf` 0.4.0 (#131).
+
+**The text check now runs.** Since v0.27.8 the plugin called `pdftotext`
+without asking for output, compared two empty results, and labelled every
+export `page_text_preserved`. That label on copies made before this release
+means nothing. Export them again if you rely on them.
+
+- Text is compared by content instead of length, so swapped pages are caught.
+- Each page is rendered small and compared with its source. A missing picture,
+  a moved page, or a changed page size or rotation holds the copy.
+  `--max-page-difference` sets the limit (default 10 percent).
+- Lost bookmarks, web links, annotations, or layers hold the copy.
+  Ghostscript always drops layers, so PDFs with layers are now held.
+  `--allow-reviewed-loss` exports anyway and lists what was lost.
+- `--min-image-ppi` holds a copy whose images were reduced below a resolution
+  you choose. It is off by default.
+- Ghostscript no longer rotates pages whose text runs sideways.
+- The report gains `render` and `structure` sections, which also name any check
+  that could not run.
+
+The page checks use `pdftoppm`, `pdfimages`, and `pdftohtml` from Poppler.
+Without them a copy still exports, and the report says what was not checked.
+
 ## v0.36.1 (2026-12-28): Keep the full baseline on scoped updates and reconcile the plugin docs
 
 `verify_formats` 0.3.1 fixes two ways it could lose track of files:

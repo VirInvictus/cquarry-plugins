@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.36.1. The plugin system is Phase 21 of the
+Updated as of v0.37.0. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -10,8 +10,6 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
       plugin contract needs more shared behavior.
 - [ ] Consider an engine EPUB helper once callers agree on container, OPF,
       and spine fallback rules (#34).
-
-- [ ] Complete independent PDF preservation verification (#131).
 
 ## Shipped
 
@@ -45,3 +43,9 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.24.0 | 2026-12-27 | Adopt clean tag-hierarchy search for nine plugins and reconcile CLI guidance. |
 | v0.25.0 | 2026-12-27 | Report ISBN, date, and classification evidence with source identity and review outcomes. |
 | v0.26.0 | 2026-12-27 | Compare explicit loose and held editions and show directional omnibus segment coverage. |
+| v0.27.0–v0.27.9 | 2026-12-27 to 2026-12-28 | Fix the contract defects the plugin audit found, and add page checks to Compress PDF exports. |
+| v0.28.0–v0.30.0 | 2026-12-28 | Verify changed EPUBs through Bindery, declare every verb in the manifests, and add reviewed loss. |
+| v0.31.0–v0.33.0 | 2026-12-28 | Ship Verify Formats with its scan, baseline, replica reconciliation, and receipt links. |
+| v0.34.0–v0.35.1 | 2026-12-28 | Bind installs to verified bytes, hold EPUB candidates that lose structure, and bound EPUB reads. |
+| v0.36.0–v0.36.1 | 2026-12-28 | Scope renames, trash removed formats, protect scoped baselines, and regroup the spec by plugin. |
+| v0.37.0 | 2026-12-28 | Compare text, rendered pages, and structure before a Compress PDF export. |
