@@ -1,5 +1,20 @@
 # Patchnotes
 
+## v0.40.0 (2026-12-28): Rewrite tags and names from a rule file
+
+New plugin `tag_mapper` 0.1.0 (#120):
+
+- `apply --rules FILE` applies ordered rules to tags, publishers, series,
+  authors, and editable text columns. A rule matches exactly, by prefix, or by
+  regular expression, and replaces, splits, drops, or adds a value.
+- The preview lists every change by book, with the rules behind it. `--apply`
+  writes them in one transaction. `--ids`, `--search`, and `--field` limit a
+  run.
+- `validate` checks a rule file, and `example` prints a commented one.
+- A file is refused when a second run would change its results again.
+- Books that join an existing series keep their series numbers, and a run that
+  would leave a book without an author is refused.
+
 ## v0.39.0 (2026-12-28): Resize covers in bulk and keep the originals
 
 New plugin `resize_cover` 0.1.0, a port of kiwidude68's Resize Cover 1.3.0

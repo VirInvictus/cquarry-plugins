@@ -26,6 +26,7 @@ CURATION_PLUGINS = (
     "library_codes",
     "compress_pdf",
     "verify_formats",
+    "tag_mapper",
 )
 PLUGIN_DIRS = sorted(
     {
@@ -44,6 +45,7 @@ ENTRY_RE = re.compile(
 )
 UPSTREAM_SOURCE = "https://github.com/kiwidude68/calibre_plugins"
 HOST_SOURCE = "https://github.com/VirInvictus/CalibreQuarry"
+OWN_SOURCE = "https://github.com/VirInvictus/cquarry-plugins"
 
 
 def _load_manifest(plugin_dir: str) -> dict:
@@ -131,6 +133,7 @@ class TestManifestContract(unittest.TestCase):
             "audit_cover_aspect",
             "quality_check",
             "resize_cover",
+            "tag_mapper",
         ):
             with self.subTest(plugin=name):
                 floor = _load_manifest(name)["requires"]["cquarry"]
@@ -185,7 +188,12 @@ class TestManifestContract(unittest.TestCase):
                 upstream = manifest["upstream"]
                 self.assertRegex(upstream["version"], VERSION_RE)
                 self.assertIn(upstream["derivation"], DERIVATIONS)
-                if upstream["derivation"] == "original":
+                if upstream["source"] == OWN_SOURCE:
+                    # Written here, with no script or port behind it.
+                    self.assertEqual(upstream["derivation"], "original")
+                    self.assertEqual(upstream["plugin"], plugin_dir)
+                    self.assertEqual(upstream["license"], "GPL-3.0-only")
+                elif upstream["derivation"] == "original":
                     self.assertEqual(upstream["source"], HOST_SOURCE)
                     self.assertRegex(upstream["plugin"], r"^scripts/\w+\.py$")
                     self.assertEqual(upstream["license"], "MIT")

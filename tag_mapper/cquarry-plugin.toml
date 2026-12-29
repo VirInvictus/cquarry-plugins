@@ -1,0 +1,88 @@
+schema = 1
+name = "tag_mapper"
+version = "0.1.0"
+api_version = 4
+license = "GPL-3.0-only"
+capabilities = ["read", "write"]
+entry = "plugin:register"
+description = "Rewrite tags, publishers, series, authors, and text columns from a TOML rule file."
+
+[requires]
+cquarry = ">=2.19.2" # clean tag-hierarchy search
+calibrequarry = ">=5.13.0"
+
+[upstream]
+source = "https://github.com/VirInvictus/cquarry-plugins"
+plugin = "tag_mapper"
+version = "0.1.0"
+license = "GPL-3.0-only"
+derivation = "original"
+
+[verify]
+probes = ["example"]
+
+[verbs.apply]
+summary = "Preview or write the changes a rule file makes."
+effects = ["library_read", "library_write", "file_write"]
+scope = "optional"
+version = 1
+
+[verbs.apply.output]
+type = "object"
+required = ["applied", "counts", "changes", "notes"]
+
+[verbs.apply.input]
+required = ["rules"]
+
+[verbs.apply.input.properties.rules]
+type = "string"
+description = "The TOML rule file"
+
+[verbs.apply.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.apply.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.apply.input.properties.field]
+type = "array"
+items = { type = "string" }
+separator = ","
+description = "Use only the rules for these fields"
+
+[verbs.apply.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.apply.input.properties.json]
+type = "string"
+description = "Also write the JSON report to this file"
+
+[verbs.apply.input.properties.quiet]
+type = "boolean"
+default = false
+
+[verbs.validate]
+summary = "Check a rule file against this library's columns."
+effects = ["library_read"]
+scope = "none"
+version = 1
+
+[verbs.validate.input]
+required = ["rules"]
+
+[verbs.validate.input.properties.rules]
+type = "string"
+description = "The TOML rule file"
+
+[verbs.example]
+summary = "Print a commented rule file to start from."
+effects = ["library_read"]
+scope = "none"
+version = 1

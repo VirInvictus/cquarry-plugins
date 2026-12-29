@@ -13,7 +13,7 @@ CLI twins. The CalibreQuarry host is MIT and lives in a separate repository; the
 host API; the host never imports from this repository), so the MIT license of
 the host and the GPL-3 license of these plugins coexist cleanly. Original
 curation plugins adapt author-owned CalibreQuarry scripts and use the same
-manifest and host gates.
+manifest and host gates. Tag Mapper was written here and has no script behind it.
 
 ## Semantics
 
@@ -32,7 +32,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `entry` | `module:function` registration hook the host imports and calls from the plugin directory. |
 | `description` | A single, nonempty line summarizing the plugin's supported work. |
 | `[requires]` | Minimum host and engine versions. Plugins that depend on catalogue, cover, or guarded format fixes declare the engine floor described below. |
-| `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. |
+| `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. A plugin written here names this repository, its own directory, and the version it first shipped with. |
 | `[verify]` | Optional `probes` list of plugin verb and argument strings. The host runs each as a dry run against a fresh scratch library, never against the live library. Modify EPUB uses an empty selection so the probe can run without Calibre. |
 
 ### The version floors (fail-closed)
@@ -53,7 +53,7 @@ honestly and re-pinned when the releases they name actually cut; the lint
 suite validates manifest structure and that the API 4 host floor is compatible.
 
 The [plugin table](README.md#plugins) mirrors the current manifest versions
-and floors. The ten search consumers on cquarry 2.19.2 use the clean
+and floors. The eleven search consumers on cquarry 2.19.2 use the clean
 tag-hierarchy rule. A tag containing an empty hierarchy component is an
 opaque root and is excluded from ancestor matches. Existing search results
 for well-formed hierarchies keep their engine semantics.
@@ -313,6 +313,21 @@ opened. The ledger must be a separate file outside the library when importing
 verdicts. Review output includes one import command per chunk with the selected
 library, ledger, and IDs path. Import requires one verdict per emitted book ID
 and preserves tabs in ledger notes.
+
+#### Tag Mapper
+
+Applies an ordered TOML rule file to one field value at a time. A rule never
+depends on a book's other values, so a value gives the same result in every
+book. A rule file is refused when a second run would change its results again.
+Literal patterns are checked without a library, and every value in the
+selection is checked before any write.
+
+A value replaced by one other value is planned as an entity rename, restricted
+to the selected books when there is a selection. Other changes are planned per
+book. The preview predicts the stored spelling and order: an existing spelling
+wins over a rule's, a case-only change needs every book that shares the value,
+and books that join an existing series keep their index. A plan that would
+leave a book without an author is refused.
 
 #### Verify Formats
 

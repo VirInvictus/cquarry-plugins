@@ -1,0 +1,39 @@
+# Rules run from top to bottom, and each one sees the result of those above it.
+# Matching ignores case.
+#
+# field:   tags, publishers, series, authors, or a text column such as "#genre"
+# match:   exact (the default), prefix, or regex
+# action:  replace, split, drop, or add
+# value:   the new text for replace and add, the separator for split
+
+[[rule]]
+field = "publishers"
+pattern = "Tor Books"
+action = "replace"
+value = "Tor"
+
+[[rule]]
+field = "tags"
+match = "regex"
+pattern = "^(sci-fi|science fiction)$"
+action = "replace"
+value = "Fiction.SciFi"
+
+[[rule]]
+field = "tags"
+match = "prefix"
+pattern = "Hist."
+action = "replace"
+value = "History."
+
+[[rule]]
+field = "tags"
+match = "regex"
+pattern = "/"
+action = "split"
+value = "/"
+
+[[rule]]
+field = "tags"
+pattern = "General"
+action = "drop"

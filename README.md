@@ -11,7 +11,8 @@ port of the same-named plugin from
 CalibreQuarry (the host) is MIT and never imports a byte of this repository.
 The plugins are GPL-3, with upstream attribution carried in each plugin’s
 README. The original curation tools are adapted from author-owned MIT scripts
-and include their source license notices. The import boundary is one-way:
+and include their source license notices, except Tag Mapper, which was written
+here. The import boundary is one-way:
 plugins depend on the host's plugin API; the host depends on nothing here.
 
 ## Plugins
@@ -38,6 +39,7 @@ supported engine and host versions.
 | [`quality_check`](quality_check/) | 0.12.11 | >=2.19.2 | >=5.13.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
 | [`resize_cover`](resize_cover/) | 0.1.0 | >=2.19.2 | >=5.13.0 | Resize covers in bulk and keep the originals |
 | [`spot_check`](spot_check/) | 0.3.4 | >=1.32.0 | >=3.101.0 | Build sampled review bundles and import verdicts |
+| [`tag_mapper`](tag_mapper/) | 0.1.0 | >=2.19.2 | >=5.13.0 | Rewrite tags, publishers, series, and authors from a rule file |
 | [`verify_formats`](verify_formats/) | 0.4.0 | >=1.32.0 | >=5.13.0 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |
 
 ## Install and use
@@ -98,7 +100,8 @@ the lock) before running plugins or `--against` cross-library scans.
 - Read-only curation: `content_duplicates/`, `audit_isbns/`,
   `audit_cover_aspect/`, `audit_truncation/`, `conversion_overrides/`,
   `comments_census/`, `spot_check/`, and `verify_formats/`.
-- Write-capable curation: `library_codes/` and `compress_pdf/`.
+- Write-capable curation: `library_codes/`, `compress_pdf/`, and
+  `tag_mapper/`.
 - `tests/`: manifest contract, host integration, and plugin behavior tests.
 - `docs/crosswalk.md`: the parity ledger; every upstream check, matcher,
   option, and fix mapped to its CLI twin.

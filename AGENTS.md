@@ -6,8 +6,9 @@ Per-project guidance. Overrides the global file where they conflict.
 
 The GPL-3 plugins monorepo for the CalibreQuarry plugin system. It ports
 kiwidude68's Quality Check, Extract ISBN, Find Duplicates, Count Pages, Modify
-EPUB, Manage Series, and Resize Cover, and includes original curation plugins adapted from
-the host's MIT scripts. The MIT host lives in `~/.gitrepos/CalibreQuarry`.
+EPUB, Manage Series, and Resize Cover, and includes original curation plugins
+adapted from the host's MIT scripts, plus `tag_mapper`, which was written here.
+The MIT host lives in `~/.gitrepos/CalibreQuarry`.
 Its roadmap and this repository's `spec.md` record the licensing and lane rules. **The import boundary is one-way: this repo's code may import the
 host's public APIs at runtime through the host; the MIT repositories never
 import from here. No GPL bytes enter the MIT repos.**
