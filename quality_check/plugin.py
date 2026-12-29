@@ -309,6 +309,10 @@ def check(context, argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return 2
+    if args.family in ("all", "covers") and cover_mode == "aspect":
+        if args.cover_aspect is not None and args.cover_aspect <= 0:
+            print("ERROR: --cover-aspect needs a positive value", file=sys.stderr)
+            return 2
     db = context.db
     try:
         selected = _scope(args, db)

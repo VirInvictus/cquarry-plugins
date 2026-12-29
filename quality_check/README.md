@@ -48,6 +48,8 @@ Verbs:
   `lt`, `gt`, `eq`, or `neq` for dimensions and aspect ratio. The aspect
   ratio defaults to 0.66.
   `--cover-tolerance PERCENT` sets the aspect ratio tolerance (default 10).
+  Use positive, finite values for size and aspect ratio. The tolerance
+  must be finite and non-negative. Use zero for an exact match.
   Damaged EPUB members produce an archive-corruption finding. Both
   replaceable-cover checks skip protected EPUBs.
 - `fix --key KEY [--ids ID,... | --search QUERY] [--initials-mode A.B.] [--format text|json]`:

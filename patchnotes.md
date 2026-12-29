@@ -1,5 +1,17 @@
 # Patchnotes
 
+## v0.42.1 (2026-12-29): Reject zero cover aspect ratios
+
+Quality Check 0.13.1 (#232): an explicitly supplied aspect ratio must be
+positive when the aspect check is active, including when `--cover-aspect`
+selects that mode implicitly. Zero previously slipped through as a
+successful empty report. This retains the non-finite threshold refusal
+from #222, documents the valid ranges, and adds regression tests for
+both aspect-selection paths, all non-finite values, and exact matches
+with zero tolerance. Invalid values refuse before emitting a report.
+Thanks to @Pybsama for finding the remaining case and contributing the
+fix and tests.
+
 ## v0.42.0 (2026-12-29): Unify report preflight on the host check, and extend the CLI contract tests
 
 The report-destination preflight is now one contract backed by the host
