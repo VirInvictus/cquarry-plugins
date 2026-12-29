@@ -167,7 +167,7 @@ class ScanTests(PluginTestCase):
                 ["scan", "--json", str(self.tmp)], capabilities=("read",)
             )
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("is a directory", err)
+        self.assertIn("got directory", err)
         read.assert_not_called()
 
     def test_selectors_narrow_the_scan(self):
@@ -277,7 +277,7 @@ class ScanTests(PluginTestCase):
             capabilities=("read",),
         )
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("non-directory", err)
+        self.assertIn("not a directory", err)
 
     def test_a_symlink_in_the_library_refuses_the_report(self):
         planted = self.scratch.parent / "planted-report.json"
@@ -1322,3 +1322,105 @@ def _sha_of(path: Path) -> str:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAuditedScanEfficiency(PluginTestCase):
+    """#224: one open per EPUB, skip dedup, and the stat race."""
+
+    PLUGIN_NAME = PLUGIN_DIR_NAME
+
+    def test_an_epub_is_opened_once_per_scan(self):
+        opens = []
+        real_open = zipfile.ZipFile
+
+        class CountingZipFile(real_open):
+            def __init__(self, *args, **kwargs):
+                opens.append(args)
+                super().__init__(*args, **kwargs)
+
+        _install_format(
+            self.scratch,
+            1,
+            "EPUB",
+            writer=lambda p: write_epub_fixture(p, "healthy"),
+        )
+        with mock.patch("zipfile.ZipFile", CountingZipFile):
+            code, out, err = self.run_verb(["scan"], capabilities=("read",))
+        self.assertEqual(code, 0, err or out)
+        self.assertEqual(len(opens), 1, f"the EPUB was opened {len(opens)} times")
+
+    def test_a_missing_validator_is_reported_once(self):
+        _install_format(self.scratch, 1, "PDF", _healthy_pdf_bytes())
+        _install_format(self.scratch, 2, "PDF", _healthy_pdf_bytes())
+        # pdfinfo is present on some machines; hide every validator so the
+        # skip is deterministic, then count.
+        with mock.patch("shutil.which", return_value=None):
+            code, out, err = self.run_verb(
+                ["scan", "--deep", "--format", "json"], capabilities=("read",)
+            )
+        self.assertEqual(code, 0, err or out)
+        skipped = json.loads(out)["validators_skipped"]
+        self.assertEqual(skipped, ["pdfinfo not on PATH"])
+
+    def test_a_file_unlinked_mid_scan_is_missing_not_fatal(self):
+        # A file unlinked between is_file() and the size read is a MISSING
+        # defect, not a whole-sweep exit 2 (#224).
+        epub = _install_format(
+            self.scratch,
+            1,
+            "EPUB",
+            writer=lambda p: write_epub_fixture(p, "healthy"),
+        )
+        pdf = _install_format(self.scratch, 2, "PDF", _healthy_pdf_bytes())
+        real_stat = Path.stat
+        stats = {"count": 0}
+
+        def racing_stat(self, *args, **kwargs):
+            result = real_stat(self, *args, **kwargs)
+            if self == epub:
+                # The sweep stats twice (is_file caches the first); the
+                # file vanishes before the size read.
+                stats["count"] += 1
+                if stats["count"] >= 2:
+                    epub.unlink()
+            return result
+
+        with mock.patch.object(Path, "stat", racing_stat):
+            code, out, err = self.run_verb(
+                ["scan", "--format", "json"], capabilities=("read",)
+            )
+        payload = json.loads(out)
+        self.assertEqual(code, 1)
+        self.assertIn(
+            ("MISSING", "no file on disk"),
+            [(d["check"], d["detail"]) for d in payload["defects"]],
+        )
+        self.assertTrue(pdf.is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestAuditedMagicCoverage(PluginTestCase):
+    """#223: DjVu magic and quiet mode."""
+
+    PLUGIN_NAME = PLUGIN_DIR_NAME
+
+    def test_a_djvu_file_gets_its_magic_check(self):
+        _install_format(self.scratch, 1, "DJVU", b"AT&TFORM\x00\x00\x00\x30DJVM")
+        _install_format(self.scratch, 2, "DJVU", b"not a djvu at all, just text")
+        code, out, err = self.run_verb(
+            ["scan", "--format", "json"], capabilities=("read",)
+        )
+        payload = json.loads(out)
+        self.assertEqual(code, 1)
+        checks = {(d["book_id"], d["check"]) for d in payload["defects"]}
+        self.assertNotIn((1, "MAGIC"), checks)
+        self.assertIn((2, "MAGIC"), checks)
+
+    def test_quiet_scan_suppresses_detail_but_keeps_the_exit_code(self):
+        _install_format(self.scratch, 1, "PDF", b"not a pdf at all, just text")
+        code, out, err = self.run_verb(["scan", "--quiet"], capabilities=("read",))
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")

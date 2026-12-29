@@ -151,6 +151,11 @@ def scan(context, argv: list[str]) -> int:
                 for target in (path.resolve(), path.parent.resolve() / path.name)
             ):
                 raise ValueError("report destination is inside the library")
+            # The host's usability check: directory targets, the nearest existing
+            # ancestor, writability, /dev/null (#227).
+            from cquarry_cli.output import validate_output_file
+
+            validate_output_file(str(path), context.db_path, create_parent=False)
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2

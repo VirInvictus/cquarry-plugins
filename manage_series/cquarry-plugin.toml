@@ -1,6 +1,6 @@
 schema = 1
 name = "manage_series"
-version = "0.2.7"
+version = "0.3.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -9,7 +9,7 @@ description = "Plan and apply standard and custom series renumbering."
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=5.13.0" # PlanGate.plan_set_series_index
+calibrequarry = ">=5.13.2" # PlanGate.plan_set_series_index
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"

@@ -1,6 +1,6 @@
 schema = 1
 name = "spot_check"
-version = "0.3.4"
+version = "0.4.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -9,7 +9,7 @@ description = "Sample catalogued books for metadata and file-integrity defects."
 
 [requires]
 cquarry = ">=1.32.0"
-calibrequarry = ">=3.101.0"
+calibrequarry = ">=5.13.2"
 
 [upstream]
 source = "https://github.com/VirInvictus/CalibreQuarry"

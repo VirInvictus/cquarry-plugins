@@ -1,6 +1,6 @@
 schema = 1
 name = "audit_truncation"
-version = "0.2.7"
+version = "0.3.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -9,7 +9,7 @@ description = "Compare recorded page counts with the actual PDFs."
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=5.13.0"
+calibrequarry = ">=5.13.2"
 
 [upstream]
 source = "https://github.com/VirInvictus/CalibreQuarry"

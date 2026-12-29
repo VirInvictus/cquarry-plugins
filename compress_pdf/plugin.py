@@ -1,6 +1,7 @@
 """Inspect or compress PDF formats with Ghostscript."""
 
 import argparse
+import math
 import contextlib
 import errno
 import hashlib
@@ -189,22 +190,13 @@ def _render_problems(report, args, original, candidate, pages) -> list[str]:
 
 
 def _pdfinfo_fields(path: Path) -> list[tuple[str, str]]:
-    executable = shutil.which("pdfinfo")
-    if not executable:
-        return []
-    try:
-        out = subprocess.check_output(
-            [executable, str(path)],
-            stderr=subprocess.DEVNULL,
-            text=True,
-            errors="replace",
-            timeout=PROBE_TIMEOUT,
-            env={**os.environ, "LC_ALL": "C"},
-        )
-    except OSError, subprocess.SubprocessError:
+    # One probe wrapper for every pdfinfo call (#227): _probe_pdf owns the
+    # which, timeout, and locale pinning.
+    proc = _probe_pdf("pdfinfo", path)
+    if proc is None or proc.returncode:
         return []
     fields = []
-    for line in out.splitlines():
+    for line in proc.stdout.splitlines():
         name, separator, value = line.partition(":")
         if separator:
             fields.append((name, value.strip()))
@@ -484,15 +476,12 @@ def _check_json_path(context, report, *protected):
     if report is None:
         return
     path = report.expanduser()
-    # The usability checks run BEFORE any inspection (#159's contract,
-    # mirrored here): a directory or an unwritable destination must fail
-    # before the report is emitted, never after the whole tree ran.
-    if path.is_dir():
-        raise ValueError("--json needs a report file path, not a directory")
-    if not path.parent.exists() or not path.parent.is_dir():
-        raise ValueError("--json's parent directory is missing or not a directory")
-    if not os.access(path.parent, os.W_OK):
-        raise ValueError("--json's directory is not writable")
+    # The usability checks run BEFORE any inspection (#159's contract):
+    # the host's own check covers directory targets, the nearest existing
+    # ancestor, writability, and /dev/null (#227).
+    from cquarry_cli.output import validate_output_file
+
+    validate_output_file(str(path), context.db_path, create_parent=False)
     library = context.library_dir.resolve()
     targets = (path.resolve(), path.parent.resolve() / path.name)
     if any(target.is_relative_to(library) for target in targets):
@@ -624,11 +613,22 @@ def compress(context, argv: list[str]) -> int:
     )
     parser.add_argument("--quiet", action="store_true", help="suppress detailed output")
     args = parser.parse_args(argv)
-    if not 0 <= args.max_page_difference <= 100 or args.min_image_ppi < 0:
-        parser.error(
-            "--max-page-difference takes 0 to 100 and --min-image-ppi a "
-            "nonnegative number"
+    if (
+        not (
+            isinstance(args.max_page_difference, (int, float))
+            and math.isfinite(args.max_page_difference)
+            and 0 <= args.max_page_difference <= 100
         )
+        or args.min_image_ppi < 0
+    ):
+        # A usage error returns 2 like every other verb's (#223): nan and
+        # out-of-range bounds never reach the pipeline.
+        print(
+            "ERROR: --max-page-difference takes a finite 0 to 100 and "
+            "--min-image-ppi a nonnegative number",
+            file=sys.stderr,
+        )
+        return 2
     original = args.path.expanduser().resolve()
     result = {"path": str(original), "status": "error"}
     machine = args.format == "json"
@@ -701,38 +701,18 @@ def _compress_setup_refusal(context, args, original, export) -> str | None:
 
 
 def _compress(context, args, report, original, export) -> int:
-    if not original.is_file() or original.suffix.lower() != ".pdf":
-        print(f"ERROR: expected a readable PDF: {original}", file=sys.stderr)
-        return 2
-    if export is None:
-        book_id = context.db.find_book_by_path(str(original))
-        try:
-            catalogued = (
-                context.format_paths(book_id).get("PDF")
-                if book_id is not None
-                else None
-            )
-        except ValueError:
-            # A malformed row reads as uncatalogued (#160): both refusal
-            # messages below already cover that state.
-            catalogued = None
-        if (
-            catalogued is None
-            or catalogued.parent.resolve() / catalogued.name != original
-        ):
-            print("ERROR: use --out-dir for an uncatalogued PDF.", file=sys.stderr)
-            return 2
+    # The input, catalog, and Ghostscript refusals ran in
+    # _compress_setup_refusal before the report output opened (#156).
+    # The catalogued-replacement hold lives here: it is a reviewed-loss
+    # decision (exit 1 with a report), not a setup refusal.
+    if export is None and context.db.find_book_by_path(str(original)):
         return _hold(
             report,
             "catalogued replacement requires independent preservation verification; "
             "use --out-dir for a derived reading copy",
         )
-
+    # Ghostscript's presence ran in _compress_setup_refusal (#156).
     gs = shutil.which("gs")
-    if not gs:
-        print("ERROR: Ghostscript (gs) is required on PATH.", file=sys.stderr)
-        return 2
-
     with TemporaryDirectory(prefix="cquarry-compress-") as tmp:
         staged = Path(tmp) / "source.pdf"
         shutil.copyfile(original, staged)

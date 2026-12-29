@@ -1065,22 +1065,10 @@ def modify(context, argv):
                 raise ValueError(
                     "the JSON report needs a separate path from inputs and other outputs"
                 )
-            if resolved.is_dir():
-                raise ValueError(f"report destination is a directory: {resolved}")
-            if resolved.exists() and not resolved.is_file():
-                pass  # a device is written through directly
-            else:
-                ancestor = resolved.parent
-                while not ancestor.exists():
-                    ancestor = ancestor.parent
-                if not ancestor.is_dir():
-                    raise ValueError(
-                        f"the report destination sits under a non-directory: {ancestor}"
-                    )
-                if not os.access(ancestor, os.W_OK):
-                    raise ValueError(
-                        f"the report destination's directory is not writable: {ancestor}"
-                    )
+            # The rest is the host's own usability check (#227).
+            from cquarry_cli.output import validate_output_file
+
+            validate_output_file(str(path), context.db_path, create_parent=False)
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

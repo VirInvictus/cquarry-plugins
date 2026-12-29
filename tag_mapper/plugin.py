@@ -3,7 +3,6 @@
 import argparse
 import contextlib
 import json
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -279,22 +278,11 @@ def _check_report_path(context, path, rules):
         raise ValueError("report destination is inside the library")
     if path.resolve() == rules.expanduser().resolve():
         raise ValueError("--json and --rules need different paths")
-    resolved = path.resolve()
-    if resolved.is_dir():
-        raise ValueError(f"report destination is a directory: {resolved}")
-    if resolved.exists() and not resolved.is_file():
-        return  # a device is written through directly
-    ancestor = resolved.parent
-    while not ancestor.exists():
-        ancestor = ancestor.parent
-    if not ancestor.is_dir():
-        raise ValueError(
-            f"the report destination sits under a non-directory: {ancestor}"
-        )
-    if not os.access(ancestor, os.W_OK):
-        raise ValueError(
-            f"the report destination's directory is not writable: {ancestor}"
-        )
+    # The rest is the host's own usability check: directory targets, the
+    # nearest existing ancestor, writability, /dev/null (#227).
+    from cquarry_cli.output import validate_output_file
+
+    validate_output_file(str(path), context.db_path, create_parent=False)
 
 
 def _error(exc):

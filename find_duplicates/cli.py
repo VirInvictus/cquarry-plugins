@@ -21,6 +21,13 @@ def _parse_args(context, parser: argparse.ArgumentParser, argv: list[str]):
     except SystemExit as exc:
         code = int(exc.code) if isinstance(exc.code, int) else 2
         return None, code
+    if getattr(args, "dry_run", False):
+        # The legacy --dry-run shadow is deprecated (#228); the host's own
+        # dry-run rail (no --apply) is the supported spelling.
+        print(
+            "WARNING: --dry-run is deprecated; omit --apply for a dry run",
+            file=sys.stderr,
+        )
     if getattr(args, "ids", None) is not None:
         args.ids = ",".join(args.ids)
     if args.json:
@@ -32,10 +39,11 @@ def _parse_args(context, parser: argparse.ArgumentParser, argv: list[str]):
                 path.parent.resolve() / path.name
             ).is_relative_to(library):
                 raise ValueError("report destination is inside the library")
-            if resolved.is_dir() or any(
-                parent.exists() and not parent.is_dir() for parent in path.parents
-            ):
-                raise ValueError("--json needs a report file path")
+            # The host's usability check: directory targets, the nearest
+            # existing ancestor, writability, /dev/null (#227).
+            from cquarry_cli.output import validate_output_file
+
+            validate_output_file(str(path), context.db_path, create_parent=False)
             output = getattr(args, "output", None)
             if output and Path(output).expanduser().resolve() == resolved:
                 raise ValueError("--json and --output need different paths")

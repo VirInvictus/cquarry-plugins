@@ -443,6 +443,59 @@ class TestAuditedBackendReporting(ResizeCase):
             results[0].get("error"), "a truncated JPEG must not resize cleanly"
         )
 
+    def test_a_cmyk_cover_lands_as_srgb(self):
+        # The Qt backend converts to RGB; the ImageMagick backend must
+        # match, so a CMYK source produces a 3-component sRGB JPEG (#225).
+        if not MAGICK:
+            self.skipTest("magick is not installed")
+        import subprocess as sp
+
+        source = self.tmp / "cmyk.jpg"
+        sp.run(
+            [
+                "magick",
+                "-size",
+                "120x180",
+                "xc:red",
+                "-colorspace",
+                "cmyk",
+                "-quality",
+                "90",
+                str(source),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        jobs = [
+            {
+                "source": str(source),
+                "output": str(self.tmp / "out.jpg"),
+                "width": 60,
+                "height": 90,
+            }
+        ]
+        results = plugin._resize_with_imagemagick("magick", jobs, 90, None)
+        self.assertEqual(results, [{}])
+        colorspace = sp.run(
+            [
+                "magick",
+                str(self.tmp / "out.jpg"),
+                "-format",
+                "%[colorspace]",
+                "info:",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertEqual(colorspace.strip(), "sRGB")
+        data = (self.tmp / "out.jpg").read_bytes()
+        at = data.find(b"\xff\xc0")
+        if at < 0:
+            at = data.find(b"\xff\xc2")
+        self.assertGreaterEqual(at, 0, "no SOF marker in the resized JPEG")
+        self.assertEqual(data[at + 9], 3, "the JPEG is not a 3-component image")
+
     def test_a_cover_that_disappears_is_a_clean_refusal(self):
         # A cover removed between the measurement and the copy is a clean
         # ValueError from the verb's own handler, not a TypeError (#215).

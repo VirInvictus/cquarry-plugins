@@ -485,15 +485,21 @@ def scan(context, argv: list[str]) -> int:
         action="store_true",
         help="display text report through the host pager when interactive",
     )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="report planned writes without applying them",
-    )
+    # The legacy --dry-run shadow of the host's own dry-run rail is
+    # deprecated (#228): hidden from help, a warning on use, still honored
+    # until a removal release.
+    parser.add_argument("--dry-run", action="store_true", help=argparse.SUPPRESS)
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
+    if getattr(args, "dry_run", False):
+        # The legacy --dry-run shadow is deprecated (#228); the host's own
+        # dry-run rail (no --apply) is the supported spelling.
+        print(
+            "WARNING: --dry-run is deprecated; omit --apply for a dry run",
+            file=sys.stderr,
+        )
     try:
         if args.json:
             path = args.json.expanduser()
@@ -503,12 +509,11 @@ def scan(context, argv: list[str]) -> int:
                 for target in (path.resolve(), path.parent.resolve() / path.name)
             ):
                 raise ValueError("report destination is inside the library")
-            resolved = path.resolve()
-            if resolved.is_dir():
-                raise ValueError(f"report destination is a directory: {resolved}")
-            parent = path.parent.resolve()
-            if parent.exists() and not parent.is_dir():
-                raise ValueError(f"report parent is not a directory: {parent}")
+            # The host's usability check: directory targets, the nearest existing
+            # ancestor, writability, /dev/null (#227).
+            from cquarry_cli.output import validate_output_file
+
+            validate_output_file(str(path), context.db_path, create_parent=False)
         if (
             args.json
             and args.output

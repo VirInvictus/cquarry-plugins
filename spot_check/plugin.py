@@ -613,6 +613,10 @@ def _validate_report_path(context, path: Path) -> Path:
         raise ValueError(f"report destination is inside the library: {path}")
     if path.is_symlink() and not path.exists():
         raise ValueError(f"report destination is a broken symlink: {path}")
+    # The host's usability check rides the same probe (#227).
+    from cquarry_cli.output import validate_output_file
+
+    validate_output_file(str(path), context.db_path, create_parent=False)
     return resolved
 
 

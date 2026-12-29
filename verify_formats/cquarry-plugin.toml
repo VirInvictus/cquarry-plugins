@@ -4,7 +4,7 @@
 
 schema = 1
 name = "verify_formats"
-version = "0.4.3"
+version = "0.5.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -13,7 +13,7 @@ description = "Whole-library structural format verification and an incremental S
 
 [requires]
 cquarry = ">=3.4.0"  # cquarry.preservation (receipts) landed in v3.4.0
-calibrequarry = ">=5.13.0"  # stable verb JSON envelopes carry version+output schemas
+calibrequarry = ">=5.13.2"  # stable verb JSON envelopes carry version+output schemas
 
 [upstream]
 source = "https://github.com/VirInvictus/CalibreQuarry"

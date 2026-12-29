@@ -108,11 +108,21 @@ def fix(context, argv: list[str]) -> int:
     parser.add_argument(
         "--initials-mode", default="A.B.", choices=("A.B.", "A. B.", "A B", "AB")
     )
-    parser.add_argument("--dry-run", action="store_true")
+    # The legacy --dry-run shadow of the host's own dry-run rail is
+    # deprecated (#228): hidden from help, a warning on use, still honored
+    # until a removal release.
+    parser.add_argument("--dry-run", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
+    if getattr(args, "dry_run", False):
+        # The legacy --dry-run shadow is deprecated (#228); the host's own
+        # dry-run rail (no --apply) is the supported spelling.
+        print(
+            "WARNING: --dry-run is deprecated; omit --apply for a dry run",
+            file=sys.stderr,
+        )
 
     db = context.db
     if args.key in SELECTION_ONLY_FIXES and not args.ids and args.search is None:

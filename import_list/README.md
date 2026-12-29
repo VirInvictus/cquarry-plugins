@@ -87,11 +87,12 @@ They count the header, but not line breaks inside a cell.
   Calibre cannot store. Other ratings are rounded to half stars.
 - `--add-tag TAG` tags every matched book. Tags are added to the ones a book
   has. `--replace-tags` with `--update tags` replaces them.
-- `--create-missing` adds an empty book for each missing row that has a title
-  and a series. The host cannot yet add an empty book without a series
-  ([CalibreQuarry #510](https://github.com/VirInvictus/CalibreQuarry/issues/510)),
-  so other missing rows are reported and skipped. A new book gets its title,
-  authors, series, and publication date. Run the same `sync` again to add tags
+- `--create-missing` adds an empty book for each missing row that has a
+  title. A row with a series creates into that series; a series-less row
+  creates a plain book (host 5.26.0's create action), which also carries
+  the row's ISBN when the list names one. A new book gets its title,
+  authors, series, identifiers, and publication date. Run the same `sync`
+  again to add tags
   and the other fields, because it then matches.
 - `--series-column LABEL` stores the series in that custom column.
 

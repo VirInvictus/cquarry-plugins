@@ -48,7 +48,6 @@ import argparse
 import hashlib
 import html
 import json
-import os
 import posixpath
 import re
 import subprocess
@@ -343,23 +342,10 @@ def scan(context, argv: list[str]) -> int:
                 for target in (resolved, path.parent.resolve() / path.name)
             ):
                 raise ValueError("report destination is inside the library")
-            if resolved.is_dir():
-                raise ValueError(f"report destination is a directory: {resolved}")
-            if resolved.exists() and not resolved.is_file():
-                pass  # a device is written through directly
-            else:
-                ancestor = resolved.parent
-                while not ancestor.exists():
-                    ancestor = ancestor.parent
-                if not ancestor.is_dir():
-                    raise ValueError(
-                        f"the report destination sits under a non-directory: {ancestor}"
-                    )
-                if not os.access(ancestor, os.W_OK):
-                    raise ValueError(
-                        f"the report destination's directory is not writable: {ancestor}"
-                    )
+            # The rest is the host's own usability check (#227).
+            from cquarry_cli.output import validate_output_file
 
+            validate_output_file(str(path), context.db_path, create_parent=False)
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2

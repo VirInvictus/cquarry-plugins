@@ -47,7 +47,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -111,18 +110,14 @@ def search(context, argv: list[str]) -> int:
         # written (#157), the same contract quality_check's check verb
         # carries since #159.
         out_target = Path(args.output).expanduser()
-        if out_target.is_dir():
-            print(
-                "ERROR: --output needs a report file path, not a directory",
-                file=sys.stderr,
-            )
-            return 2
-        out_parent = out_target.resolve().parent
-        if not out_parent.is_dir() or not os.access(out_parent, os.W_OK):
-            print(
-                "ERROR: --output's directory is missing or unwritable",
-                file=sys.stderr,
-            )
+        try:
+            # The host's usability check covers directory targets and
+            # parent writability (#227).
+            from cquarry_cli.output import validate_output_file
+
+            validate_output_file(str(out_target), context.db_path, create_parent=False)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
             return 2
     db = context.db
     _config, lib_cfg = _library_config(context)

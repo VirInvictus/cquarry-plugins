@@ -923,6 +923,11 @@ def scan(context, argv: list[str]) -> int:
                 path.parent.resolve() / path.name
             ).is_relative_to(library):
                 raise ValueError("report destination is inside the library")
+
+            # The host's usability check rides the same probe (#227).
+            from cquarry_cli.output import validate_output_file
+
+            validate_output_file(str(path), context.db_path, create_parent=False)
             # Usability rides the same probe (#153): a directory or an
             # unwritable destination must fail before any book runs, or
             # the whole report leaks to stdout on a write failure.

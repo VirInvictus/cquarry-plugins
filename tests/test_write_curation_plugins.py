@@ -5,6 +5,7 @@ import errno
 import io
 import json
 import unittest
+from subprocess import CompletedProcess
 from unittest import mock
 
 from tests._harness import (
@@ -811,13 +812,16 @@ class TestCompressPDF(PluginTestCase):
         pdf.write_bytes(b"%PDF-1.4")
         with (
             mock.patch("shutil.which", return_value="/mock/probe"),
-            mock.patch("subprocess.check_output", return_value="Pages: unknown\n"),
+            mock.patch(
+                "subprocess.run",
+                return_value=CompletedProcess([], 0, stdout="Pages: unknown\n"),
+            ),
         ):
             self.assertIsNone(plugin.page_count(pdf))
             self.assertIsNone(plugin.pdf_features(pdf)["pages"])
         with (
             mock.patch("shutil.which", return_value="/mock/probe"),
-            mock.patch("subprocess.check_output", side_effect=FileNotFoundError),
+            mock.patch("subprocess.run", side_effect=FileNotFoundError),
         ):
             self.assertIsNone(plugin.page_count(pdf))
             self.assertIsNone(plugin.pdf_features(pdf)["pages"])
@@ -832,8 +836,12 @@ class TestCompressPDF(PluginTestCase):
                 side_effect=lambda tool: "/mock/pdfinfo" if tool == "pdfinfo" else None,
             ),
             mock.patch(
-                "subprocess.check_output",
-                return_value="Pages: 9\nForm: AcroForm\nOptimized: yes\nTagged: no\n",
+                "subprocess.run",
+                return_value=CompletedProcess(
+                    [],
+                    0,
+                    stdout="Pages: 9\nForm: AcroForm\nOptimized: yes\nTagged: no\n",
+                ),
             ) as probe,
         ):
             self.assertEqual(plugin.page_count(pdf), 9)

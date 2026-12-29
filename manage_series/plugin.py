@@ -262,14 +262,13 @@ def renumber(context, argv):
                 for target in (path.resolve(), path.parent.resolve() / path.name)
             ):
                 raise ValueError("report destination is inside the library")
+            # The host's usability check: directory targets, the nearest existing
+            # ancestor, writability, /dev/null (#227).
+            from cquarry_cli.output import validate_output_file
+
+            validate_output_file(str(path), context.db_path, create_parent=False)
             if args.plan and path.resolve() == args.plan.expanduser().resolve():
                 raise ValueError("--json and --plan need different paths")
-            resolved = path.resolve()
-            if resolved.is_dir():
-                raise ValueError(f"report destination is a directory: {resolved}")
-            parent = path.parent.resolve()
-            if parent.exists() and not parent.is_dir():
-                raise ValueError(f"report parent is not a directory: {parent}")
         rows, label = _prepare(context, args)
         series = (
             args.series if args.series is not None else rows[0]["original_series"] or ""
