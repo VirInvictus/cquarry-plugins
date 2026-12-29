@@ -367,7 +367,7 @@ def epub_text(path: str, full: bool = False) -> str | None:
             size = 0
             for name in dict.fromkeys(chosen):
                 raw = z.read(name)
-                chunk = TAG_RE.sub(" ", raw.decode("utf-8", "replace"))
+                chunk = html.unescape(TAG_RE.sub(" ", raw.decode("utf-8", "replace")))
                 out.append(chunk)
                 size += len(chunk)
                 if size > MAX_TEXT_BYTES:
@@ -514,18 +514,36 @@ def _located_units(path, fmt):
             return units, len(names), complete and len(units) == len(names)
     if fmt == "pdf":
         total = pdf_page_count(str(path))
-        numbers = min(total or _MAX_EVIDENCE_UNITS, _MAX_EVIDENCE_UNITS)
-        text = _run(["pdftotext", "-f", "1", "-l", str(numbers), str(path), "-"])
-        if not text:
+        head_end = min(total or _MAX_EVIDENCE_UNITS, _MAX_EVIDENCE_UNITS)
+        windows = []
+        if head_end:
+            windows.append((1, head_end))
+        if total and total > head_end:
+            # The verdict's pdf_text reads the last PDF_TAIL_PAGES pages,
+            # so the evidence units cover the same windows (#220). A total
+            # just past the cap overlaps the windows; one window covers it.
+            first_tail = max(1, total - PDF_TAIL_PAGES + 1)
+            if first_tail <= head_end:
+                windows = [(1, total)]
+            else:
+                windows.append((first_tail, total))
+        units = []
+        page_perfect = []
+        for first, last in windows:
+            chunk = _run(
+                ["pdftotext", "-f", str(first), "-l", str(last), str(path), "-"]
+            )
+            if not chunk:
+                continue
+            page_perfect.append(chunk.endswith("\f"))
+            pages = chunk.split("\f")
+            if pages and pages[-1] == "":
+                pages.pop()
+            for n, page in enumerate(pages, first):
+                units.append(({"page": n}, page))
+        if not units:
             return [], total, False
-        parts = text.split("\f")
-        if parts[-1] == "":
-            parts.pop()
-        units = [
-            ({"page": n if "\f" in text or total == 1 else None}, page)
-            for n, page in enumerate(parts, 1)
-        ]
-        complete = total is not None and len(units) == total and text.endswith("\f")
+        complete = total is not None and len(units) == total and all(page_perfect)
         return units, total, complete
     units = []
     budget = MAX_TEXT_BYTES

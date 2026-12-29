@@ -56,6 +56,10 @@ def main():
     for label, column in request["custom"].items():
         if column["datatype"] == "datetime" and column["#value#"]:
             column["#value#"] = datetime.fromisoformat(column["#value#"])
+        if column["datatype"] == "rating" and column["#value#"]:
+            # A custom rating column holds stars; set_user_metadata wants
+            # the catalogue's doubled scale (#214).
+            column["#value#"] = float(column["#value#"]) * 2
         metadata.set_user_metadata(label, column)
 
     overrides = request["conversion"]

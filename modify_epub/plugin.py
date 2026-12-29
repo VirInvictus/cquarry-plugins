@@ -21,7 +21,7 @@ import tempfile
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 
-from .preservation import IMAGE_OPERATIONS, compare_structure
+from .preservation import IMAGE_OPERATIONS, compare_structure, read_member
 
 #: Loss rows a report lists; the totals always count every loss.
 _MAX_LOSS_ROWS = 50
@@ -125,7 +125,7 @@ def _resource_path(uri, base=""):
 
 def _font_protection(archive, member, files):
     try:
-        root = ET.fromstring(archive.read(member))
+        root = ET.fromstring(read_member(archive, member))
     except ET.ParseError as exc:
         raise ValueError("the EPUB encryption descriptor is malformed") from exc
     methods = list(root.iterfind(".//{*}EncryptionMethod"))
@@ -143,14 +143,14 @@ def _font_protection(archive, member, files):
         return {}
 
     try:
-        container = ET.fromstring(archive.read("META-INF/container.xml"))
+        container = ET.fromstring(read_member(archive, "META-INF/container.xml"))
         packages = container.findall("./{*}rootfiles/{*}rootfile")
         if not packages:
             raise ValueError("the EPUB protection profile has no package")
         declarations = {}
         for package in packages:
             opf_path = _resource_path(package.get("full-path", ""))
-            opf = ET.fromstring(archive.read(opf_path))
+            opf = ET.fromstring(read_member(archive, opf_path))
             identifier = opf.get("unique-identifier")
             values = [
                 (node.text or "").strip()
@@ -339,12 +339,18 @@ def _custom_metadata(db, book_id):
         if datatype == "composite":
             continue
         label = f"#{column['label']}"
+        # A names column's UI separator is &, the writer's own rule.
+        separator = "&" if (column.get("display") or {}).get("is_names") else ","
         result = {
             "name": column["name"],
             "datatype": datatype,
             "display": column["display"],
             "is_multiple": (
-                {"cache_to_list": "|", "ui_to_list": ",", "list_to_ui": ", "}
+                {
+                    "cache_to_list": "|",
+                    "ui_to_list": separator,
+                    "list_to_ui": f"{separator} ",
+                }
                 if column["is_multiple"]
                 else {}
             ),
@@ -514,7 +520,9 @@ def _content_holds(
     unseen_markup = max(0, (markup.get("losses_total") or 0) - len(rows))
     before, after = metadata.get("source") or {}, metadata.get("candidate") or {}
     changed_fields = sorted(
-        field for field, value in before.items() if after.get(field) != value
+        field
+        for field in before.keys() | after.keys()
+        if before.get(field) != after.get(field)
     )
 
     payload = {
@@ -1057,6 +1065,22 @@ def modify(context, argv):
                 raise ValueError(
                     "the JSON report needs a separate path from inputs and other outputs"
                 )
+            if resolved.is_dir():
+                raise ValueError(f"report destination is a directory: {resolved}")
+            if resolved.exists() and not resolved.is_file():
+                pass  # a device is written through directly
+            else:
+                ancestor = resolved.parent
+                while not ancestor.exists():
+                    ancestor = ancestor.parent
+                if not ancestor.is_dir():
+                    raise ValueError(
+                        f"the report destination sits under a non-directory: {ancestor}"
+                    )
+                if not os.access(ancestor, os.W_OK):
+                    raise ValueError(
+                        f"the report destination's directory is not writable: {ancestor}"
+                    )
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

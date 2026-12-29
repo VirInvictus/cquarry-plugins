@@ -295,15 +295,17 @@ def pdf_features(path: Path) -> dict:
             dpis: list[int] = []
             for line in out.splitlines()[2:]:  # skip 2 header lines
                 cols = line.split()
-                if len(cols) < 14:
+                # Only real images count; masks and smasks are not page
+                # images, and inline images carry their ppi in the same
+                # trailing columns (the evidence parser's shape, #216).
+                if len(cols) < 14 or cols[2] != "image":
                     continue
-                # x-ppi at column 12 (0-indexed) in poppler-utils
                 try:
-                    x_ppi = int(cols[12])
-                    if x_ppi > 0:
-                        dpis.append(x_ppi)
+                    ppi = min(int(cols[-4]), int(cols[-3]))
                 except ValueError, IndexError:
                     continue
+                if ppi > 0:
+                    dpis.append(ppi)
             f["image_count"] = len(dpis)
             if dpis:
                 f["avg_dpi"] = sum(dpis) // len(dpis)
@@ -497,6 +499,14 @@ def _check_json_path(context, report, *protected):
         raise ValueError("report destination is inside the library")
     if targets[0] in protected:
         raise ValueError("the report and the PDF input and export need different paths")
+    for item in protected:
+        if item is None:
+            continue
+        item_path = item if isinstance(item, Path) else Path(item)
+        if item_path.exists() and path.exists() and path.samefile(item_path):
+            raise ValueError(
+                "the report and the PDF input and export need different paths"
+            )
 
 
 def inspect(context, argv: list[str]) -> int:
@@ -646,7 +656,9 @@ def compress(context, argv: list[str]) -> int:
             with output:
                 try:
                     code = _compress(context, args, result, original, export)
-                except OSError as exc:
+                except (OSError, ValueError) as exc:
+                    # _export_file raises ValueError for a destination that
+                    # moved after planning; the report still lands (#216).
                     print(f"ERROR: {exc}", file=sys.stderr)
                     result["error"] = str(exc)
                     code = 1

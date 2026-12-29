@@ -403,5 +403,57 @@ class TestRealBackends(ResizeCase):
                 self.assertEqual(Path(job["output"]).read_bytes(), theirs.read_bytes())
 
 
+class TestAuditedBackendReporting(ResizeCase):
+    """#215: worker diagnostics prefer stdout, a truncated JPEG fails, and
+    a cover that vanishes mid-run is a clean refusal."""
+
+    SIZE = ("--width", "300", "--height", "450")
+
+    def test_worker_stderr_noise_does_not_mask_the_stdout_error(self):
+        result = mock.Mock(
+            returncode=1,
+            stdout=b"resize failed: bad jpeg\n",
+            stderr=b"Qt: xcb warning noise\n",
+        )
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch("subprocess.run", return_value=result),
+        ):
+            with self.assertRaises(ValueError) as caught:
+                plugin._resize_with_calibre("x", [], 90, Path(td))
+        self.assertIn("bad jpeg", str(caught.exception))
+
+    def test_a_truncated_jpeg_fails_the_imagemagick_backend(self):
+        if not MAGICK:
+            self.skipTest("magick is not installed")
+        plugin_module = plugin
+        truncated = b"\xff\xd8\xff\xe0" + b"truncated" * 40
+        source = self.tmp / "t.jpg"
+        source.write_bytes(truncated)
+        jobs = [
+            {
+                "source": str(source),
+                "output": str(self.tmp / "o.jpg"),
+                "width": 300,
+                "height": 450,
+            }
+        ]
+        results = plugin_module._resize_with_imagemagick("magick", jobs, 90, None)
+        self.assertTrue(
+            results[0].get("error"), "a truncated JPEG must not resize cleanly"
+        )
+
+    def test_a_cover_that_disappears_is_a_clean_refusal(self):
+        # A cover removed between the measurement and the copy is a clean
+        # ValueError from the verb's own handler, not a TypeError (#215).
+        context = mock.Mock()
+        context.db_path = str(self.scratch)
+        context.backup_dir = str(self.backup_dir)
+        context.db.get_cover_path.return_value = None
+        with self.assertRaises(ValueError) as caught:
+            plugin._save_originals(context, [{"id": 7}])
+        self.assertIn("disappeared", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1305,6 +1305,25 @@ class TestFindDuplicatesCorrectnessWave(PluginTestCase):
         self.assertEqual(code, 0)
         self.assertIn("MISSING BOOK, skipped", out)
 
+    def test_delete_apply_reports_real_actions_and_shows_skips(self) -> None:
+        # A nonexistent id never takes a backup or a write transaction, the
+        # removal count is the plan's size, and the skip lines still show
+        # (#219).
+        with mock.patch(
+            "cquarry_cli.plugins.gates.WriteGate.apply", return_value=0
+        ) as apply_gate:
+            code, out = self._run(["delete", "--ids", "2,999999"], apply=True)
+        self.assertEqual(code, 0)
+        self.assertIn("MISSING BOOK, skipped", out)
+        self.assertIn("removed 1 book(s)", out)
+        self.assertEqual(apply_gate.call_count, 1)
+        self.assertEqual(len(apply_gate.call_args.args[1]), 1)
+
+        code, out = self._run(["delete", "--ids", "999999"], apply=True)
+        self.assertEqual(code, 0)
+        self.assertIn("MISSING BOOK, skipped", out)
+        self.assertNotIn("removed", out)
+
     def test_search_output_preflight_gates_the_json(self) -> None:
         outdir = self.scratch.parent / "outdir"
         outdir.mkdir(parents=True, exist_ok=True)

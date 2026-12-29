@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.41.4. The plugin system is Phase 21 of the
+Updated as of v0.41.5. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -56,3 +56,4 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.41.2 | 2026-12-29 | Keep Verify Formats sweeps running through damaged catalogue rows, and make its reconciliation alerts and receipts honest. |
 | v0.41.3 | 2026-12-29 | Refuse blank ID selectors across every verb, and decode encoded EPUB container paths in four readers. |
 | v0.41.4 | 2026-12-29 | Fix Count Pages reports, correct the manifest schemas and search floors, and reconcile the plugin docs. |
+| v0.41.5 | 2026-12-29 | Fix the audit wave's remaining per-plugin defects across ten plugins. |

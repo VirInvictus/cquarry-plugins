@@ -319,6 +319,83 @@ class TestImportList(PluginTestCase):
         report, _, _ = verify(self.plugin_dir(), scratch_root=self.tmp / "verify")
         self.assertTrue(report.ok, report.text("Import List verify"))
 
+    def test_case_duplicate_authors_deduplicate_in_dry_run_and_apply(self):
+        (dune,) = self.library({"title": "Dune", "authors": ["Frank Herbert"]})
+        text = "Title,Author\nDune,Frank Herbert & frank herbert\n"
+        rc, report, err = self.run_list("sync", "--update", "authors", text=text)
+        self.assertEqual(rc, 0, err)
+        rc, report, err = self.run_list(
+            "sync", "--update", "authors", text=text, apply=True
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.books()["Dune"]["authors"], ["Frank Herbert"])
+
+    def test_mixed_case_json_keys_keep_every_row(self):
+        one, _two = self.library(
+            {"title": "Scratch One", "identifiers": {"isbn": "9780140445688"}},
+            {"title": "Scratch Two"},
+        )
+        text = (
+            '[{"ISBN": "9780140445688", "Title": "Scratch One"}, '
+            '{"isbn": "9780140445688", "title": "Scratch Two"}]'
+        )
+        rc, report, err = self.run_list("match", "--input-format", "json", text=text)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(report["counts"]["rows"], 2)
+
+    def test_an_isbn_group_in_a_text_pattern_is_accepted(self):
+        text = "9780140445688 Scratch One\n"
+        rc, report, err = self.run_list(
+            "match",
+            "--input-format",
+            "text",
+            "--text-pattern",
+            "(?P<isbn>\\d+) (?P<title>.*)",
+            text=text,
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(report["counts"]["rows"], 1)
+
+    def test_a_separator_only_languages_cell_never_clears(self):
+        (dune,) = self.library(
+            {"title": "Dune", "authors": ["Frank Herbert"]},
+        )
+        from cquarry.write import WritableCalibreDB
+
+        with WritableCalibreDB(str(self.scratch)) as db, db.batch():
+            db.add_book("Seed", ["Someone"])  # keep the writer warm
+            db.set_languages(dune, ["eng"])
+        text = "Title,Author,Languages\nDune,Frank Herbert & frank herbert,,\n"
+        rc, _report, err = self.run_list(
+            "sync", "--update", "authors,languages", text=text, apply=True
+        )
+        self.assertEqual(rc, 0, err)
+        book = self.books()["Dune"]
+        self.assertEqual(book["languages"], ["eng"])
+        self.assertEqual(book["authors"], ["Frank Herbert"])
+
+    def test_a_blank_boolean_token_is_a_list_error(self):
+        (dune,) = self.library(
+            {"title": "Dune"},
+            columns=[("read", "bool", {})],
+        )
+        text = "Title,#read\nDune,maybe\n"
+        rc, report, err = self.run_list("sync", "--update", "#read", text=text)
+        # A row problem is reported per row, never a silent coercion.
+        self.assertEqual(rc, 1, err)
+        self.assertEqual(
+            report["problems"][0]["reason"], "#read 'maybe' is not a true/false value"
+        )
+
+    def test_a_delimiter_only_cell_never_clears_a_value(self):
+        (dune,) = self.library(
+            {"title": "Dune", "tags": ["sci-fi"]},
+        )
+        text = "Title,Tags\nDune,,\n"
+        rc, report, err = self.run_list("sync", "--update", "tags", text=text)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.books()["Dune"]["tags"], ["sci-fi"])
+
     def test_match_reports_every_row(self):
         one, two, three = self.library(
             {"title": "Emma", "authors": ["Jane Austen"]},

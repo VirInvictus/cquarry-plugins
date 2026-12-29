@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import json
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,13 +18,6 @@ from .rules import (
     load,
     settled,
 )
-
-_ASCII_LOWER = {code: code + 32 for code in range(ord("A"), ord("Z") + 1)}
-
-
-def _nocase(text):
-    """SQLite's NOCASE, which decides whether two spellings are one entry."""
-    return text.translate(_ASCII_LOWER)
 
 
 @dataclass
@@ -66,6 +60,10 @@ class _Field:
 def _field(context, name, rules):
     if name in FIELDS:
         return _Field(name, name not in SINGLE_VALUE_FIELDS, SEPARATORS.get(name))
+    from cquarry_cli.writeops import is_forbidden_column
+
+    if is_forbidden_column(name):
+        raise RuleError(f"{name} is a host-forbidden column; no rule may touch it")
     column = context.db.find_custom_column(name)
     if (
         column is None
@@ -104,7 +102,9 @@ class _FieldPlan:
                 self._holders.setdefault(value, set()).add(book_id)
         self._spellings = {}
         for value in sorted(self._holders):
-            self._spellings.setdefault(_nocase(value), value)
+            # The writer dedups values case-insensitively over Unicode,
+            # so planning folds the same way (#211).
+            self._spellings.setdefault(value.lower(), value)
         self._selected = {book["id"] for book in selected}
         self._targets = {}
         for book in selected:
@@ -114,7 +114,7 @@ class _FieldPlan:
         """The spelling the library will store for a rule's result."""
         if new == original or new in self._holders:
             return new
-        if _nocase(new) == _nocase(original):
+        if new.lower() == original.lower():
             if others := self._holders[original] - self._selected:
                 note = (
                     f"{self.field.name}: kept {original!r} instead of {new!r}, because "
@@ -124,7 +124,7 @@ class _FieldPlan:
                     self.notes.append(note)
                 return original
             return new
-        existing = self._spellings.get(_nocase(new))
+        existing = self._spellings.get(new.lower())
         if existing is None:
             return new
         result, _ = self._map(existing)
@@ -163,7 +163,7 @@ class _FieldPlan:
             numbers.extend(used)
             steps.append({"from": value, "to": spelled})
             for new in spelled:
-                other = self._targets.setdefault(_nocase(new), new)
+                other = self._targets.setdefault(new.lower(), new)
                 if other != new:
                     raise RuleError(
                         f"{self.field.name}: the rules spell one value two ways, "
@@ -198,7 +198,10 @@ class _FieldPlan:
         # Capitals first, so later renames merge into the corrected spelling.
         ordered = sorted(
             self.renames.items(),
-            key=lambda item: (_nocase(item[0][0]) != _nocase(item[0][1]), item[0]),
+            key=lambda item: (
+                item[0][0].lower() != item[0][1].lower(),
+                item[0],
+            ),
         )
         for (old, new), book_ids in ordered:
             yield context.plan.plan_rename_entity(
@@ -276,11 +279,22 @@ def _check_report_path(context, path, rules):
         raise ValueError("report destination is inside the library")
     if path.resolve() == rules.expanduser().resolve():
         raise ValueError("--json and --rules need different paths")
-    if path.resolve().is_dir():
-        raise ValueError(f"report destination is a directory: {path.resolve()}")
-    parent = path.parent.resolve()
-    if parent.exists() and not parent.is_dir():
-        raise ValueError(f"report parent is not a directory: {parent}")
+    resolved = path.resolve()
+    if resolved.is_dir():
+        raise ValueError(f"report destination is a directory: {resolved}")
+    if resolved.exists() and not resolved.is_file():
+        return  # a device is written through directly
+    ancestor = resolved.parent
+    while not ancestor.exists():
+        ancestor = ancestor.parent
+    if not ancestor.is_dir():
+        raise ValueError(
+            f"the report destination sits under a non-directory: {ancestor}"
+        )
+    if not os.access(ancestor, os.W_OK):
+        raise ValueError(
+            f"the report destination's directory is not writable: {ancestor}"
+        )
 
 
 def _error(exc):
@@ -350,17 +364,17 @@ def apply(context, argv):
             _FieldPlan(context, field, rules, books, selected)
             for field, rules in _load_rules(context, args.rules, fields)
         ]
+        indices = {book["id"]: book["series_index"] for book in selected}
+        actions = [
+            action
+            for plan in plans
+            for action in plan.actions(context, chosen is None, indices)
+        ]
     except (OSError, ValueError) as exc:
         return _error(exc)
 
-    indices = {book["id"]: book["series_index"] for book in selected}
     changes = [change for plan in plans for change in plan.changes]
     notes = [note for plan in plans for note in plan.notes]
-    actions = [
-        action
-        for plan in plans
-        for action in plan.actions(context, chosen is None, indices)
-    ]
     applied = False
     if actions and not context.dry_run:
         output = (

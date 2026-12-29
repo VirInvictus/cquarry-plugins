@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from collections import defaultdict
@@ -244,7 +245,14 @@ def check(context, argv: list[str]) -> int:
         ("--cover-tolerance", args.cover_tolerance),
         ("--max-tags", args.max_tags),
     ):
-        if value is not None and value < 0:
+        if value is None:
+            continue
+        if isinstance(value, float) and not math.isfinite(value):
+            # nan slips past every ordering comparison, and inf is a limit
+            # no cover has (#222).
+            print(f"ERROR: {flag} needs a finite value", file=sys.stderr)
+            return 2
+        if value < 0:
             print(f"ERROR: {flag} needs a non-negative value", file=sys.stderr)
             return 2
     if args.cover_width < 0 or args.cover_height < 0:

@@ -347,5 +347,117 @@ class TestCompressEvidence(PluginTestCase):
         self.assertEqual(report["render"]["result"], "unavailable (pdftoppm missing)")
 
 
+class TestAuditedObjectParsing(unittest.TestCase):
+    """#216: string-safe array scanning, mixed annotation arrays, and
+    zero-sized renders."""
+
+    @staticmethod
+    def _pdf_with_annots(entries: list[bytes], inline: bytes = b"") -> bytes:
+        """One page whose /Annots names objects 15 and 16, with `inline`
+        carried inside the array itself."""
+        annots = (
+            b"/Annots[" + inline + b"15 0 R 16 0 R]"
+            if inline
+            else b"/Annots[15 0 R 16 0 R]"
+        )
+        page = (
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]"
+            b"/Contents 4 0 R%b/Resources<<>>>>" % annots
+        )
+        objects = [
+            b"<</Type/Catalog/Pages 2 0 R>>",
+            b"<</Type/Pages/Count 1/Kids[7 0 R]>>",
+            b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            _stream(b"", b"BT ET "),
+            b"placeholder",
+            b"placeholder",
+            page,
+            b"placeholder",
+            b"placeholder",
+            b"placeholder",
+            b"placeholder",
+            b"placeholder",
+            b"placeholder",
+            b"placeholder",
+            entries[0],
+            entries[1],
+        ]
+        return _assemble(objects)
+
+    def _read(self, data: bytes, pages: int):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "file.pdf"
+            path.write_bytes(data)
+            return evidence._annotations_and_layers(path, pages)
+
+    def test_a_bracket_in_a_string_does_not_truncate_the_array(self):
+        # The second annotation's text holds a close bracket; the page's
+        # array must keep reading past it (#216).
+        data = self._pdf_with_annots(
+            [
+                b"<</Type/Annot/Subtype/FreeText/Rect[0 0 9 9]/Contents(see ] note)>>",
+                b"<</Type/Annot/Subtype/Square/Rect[1 1 8 8]>>",
+            ]
+        )
+        kinds, _layers = self._read(data, 1)
+        self.assertEqual(kinds.get("FreeText"), 1)
+        self.assertEqual(kinds.get("Square"), 1)
+
+    def test_mixed_inline_and_indirect_annots_both_count(self):
+        # The page array holds one inline dict and one indirect ref; the
+        # old either/or branch dropped the inline one (#216).
+        data = self._pdf_with_annots(
+            [
+                b"<</Type/Annot/Subtype/Square/Rect[1 1 8 8]>>",
+                b"<</Type/Annot/Subtype/Text/Rect[0 0 9 9]>>",
+            ],
+            inline=b"<</Type/Annot/Subtype/Highlight/Rect[2 2 7 7]>>",
+        )
+        kinds, _layers = self._read(data, 1)
+        self.assertEqual(kinds.get("Square"), 1)
+        self.assertEqual(kinds.get("Text"), 1)
+        self.assertEqual(kinds.get("Highlight"), 1)
+
+    def test_a_zero_sized_render_is_unavailable(self):
+        ppm = b"P6\n0\n5\n255\n" + b"\x00" * 15
+        result = mock.Mock(returncode=0, stdout=ppm, stderr=b"")
+        with mock.patch("subprocess.run", return_value=result):
+            with self.assertRaises(evidence.Unavailable):
+                evidence._render("pdftoppm", Path("/x.pdf"), 1, 1, 10)
+
+    def test_the_moved_page_search_finds_a_swap_beyond_the_prefilter(self):
+        import tempfile
+
+        compare_renders = evidence.compare_renders
+        width, height = 4, 4
+
+        def page(color):
+            return (width, height, bytes([color]) * (width * height * 3))
+
+        with tempfile.TemporaryDirectory() as folder:
+            original = Path(folder) / "a.pdf"
+            candidate = Path(folder) / "b.pdf"
+            original.write_bytes(b"%PDF-1.4\n")
+            candidate.write_bytes(b"%PDF-1.4\n")
+            renders = [
+                [page(10), page(60), page(120)],
+                [page(120), page(60), page(10)],
+            ]
+
+            def fake_render(_exe, _path, first, last, _timeout):
+                return renders[0] if _path == original else renders[1]
+
+            with (
+                mock.patch.object(evidence, "RENDER_BATCH", 4),
+                mock.patch.object(evidence, "_render", side_effect=fake_render),
+            ):
+                report = compare_renders("pdftoppm", original, candidate, 3, 10)
+        differences, moved = report
+        self.assertEqual(len(differences), 3)
+        self.assertIn(1, moved)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,60 @@
 # Patchnotes
 
+## v0.41.5 (2026-12-29): Fix the audit wave's remaining per-plugin defects
+
+Tag Mapper 0.1.1 (#211): a rule naming a host-forbidden column (`#status`,
+`#reading_status`, `#date_read`) refuses at validate and apply instead of
+crashing; the plan folds values the way the writer does (Unicode case, so a
+replacing value merges into an existing spelling instead of inventing a
+second entry); and `--json` destinations are preflighted before the apply.
+
+Import List 0.1.2 (#213): case-duplicate authors deduplicate in dry-run,
+apply, and create instead of rolling back the batch; a custom series row
+with no number plans cleanly; an enumeration column with no values and an
+unrecognized boolean token are row problems in dry-run; a cell of only
+separators never clears a held value; text patterns accept the `isbn`
+group; JSON keys match case-insensitively across rows; blank `--id-type`
+and `--text-pattern` refuse; and `--json` destinations are preflighted.
+
+Modify EPUB 0.6.1 (#214): `--json` destinations are preflighted before the
+catalogued apply; preservation reads namespaced tags and attributes
+(`<xhtml:a>`, `<svg:image ns0:href=...>`) the same as their plain forms,
+in style comments and script bodies no longer invent image holds, and every
+EPUB member read is bounded; a custom rating column is doubled into the
+catalogue's scale before the metadata writer sees it; changed-field
+comparisons notice metadata the candidate added; and a names custom column
+keeps its `&` separator.
+
+Resize Cover 0.1.2 (#215): ImageMagick treats a truncated JPEG as a failed
+resize (`-regard-warnings`) and reports its last error line; the Calibre
+worker's real error rides stdout past Qt's stderr noise; `--json`
+destinations are preflighted; and a cover that disappears mid-run is a
+clean refusal.
+
+Compress PDF 0.4.2 (#216): the structure parser skips PDF literal strings,
+so a `]` inside annotation text no longer truncates the page's arrays;
+mixed inline and indirect annotations both count; zero-sized renders are
+refused; the moved-page search is gated by a coarse mean so large PDFs
+stay fast while swaps still pair up; `pdfimages` counts only real images
+and reads the trailing ppi columns (inline images included); a failed
+export is exit 1 with the JSON report written; and the report refuses a
+hard-link alias of the input.
+
+Find Duplicates 0.11.4 (#219): `delete --apply` with only missing IDs
+takes no backup and no write transaction, reports the real removal count,
+and shows the skip lines.
+
+Audit ISBNs 0.4.4 and Content Duplicates 0.3.5 (#220): the ISBN audit
+decodes HTML entities in EPUB text and its evidence covers the same tail
+pages the verdict reads; Content Duplicates preflights `--json` in scan
+and compare and names a failed input's reason in text mode.
+
+Extract ISBN 0.6.8 (#221): a book with an invalid catalogued format path
+appears in the text report and the summary counts it.
+
+Quality Check 0.12.14 (#222): `--cover-size`, `--cover-aspect`, and
+`--cover-tolerance` refuse `nan` and `inf` as the usage errors they are.
+
 ## v0.41.4 (2026-12-29): Fix Count Pages reports, correct the manifest schemas, and reconcile the plugin docs
 
 Count Pages 0.2.9 (#207):
