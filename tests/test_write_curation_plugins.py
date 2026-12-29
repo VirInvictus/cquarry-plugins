@@ -812,13 +812,16 @@ class TestCompressPDF(PluginTestCase):
         pdf.write_bytes(b"%PDF-1.4")
         with (
             mock.patch("shutil.which", return_value="/mock/probe"),
-            mock.patch("subprocess.check_output", return_value="Pages: unknown\n"),
+            mock.patch(
+                "subprocess.run",
+                return_value=CompletedProcess([], 0, stdout="Pages: unknown\n"),
+            ),
         ):
             self.assertIsNone(plugin.page_count(pdf))
             self.assertIsNone(plugin.pdf_features(pdf)["pages"])
         with (
             mock.patch("shutil.which", return_value="/mock/probe"),
-            mock.patch("subprocess.check_output", side_effect=FileNotFoundError),
+            mock.patch("subprocess.run", side_effect=FileNotFoundError),
         ):
             self.assertIsNone(plugin.page_count(pdf))
             self.assertIsNone(plugin.pdf_features(pdf)["pages"])

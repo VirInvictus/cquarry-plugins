@@ -711,11 +711,8 @@ def _compress(context, args, report, original, export) -> int:
             "catalogued replacement requires independent preservation verification; "
             "use --out-dir for a derived reading copy",
         )
+    # Ghostscript's presence ran in _compress_setup_refusal (#156).
     gs = shutil.which("gs")
-    if not gs:
-        print("ERROR: Ghostscript (gs) is required on PATH.", file=sys.stderr)
-        return 2
-
     with TemporaryDirectory(prefix="cquarry-compress-") as tmp:
         staged = Path(tmp) / "source.pdf"
         shutil.copyfile(original, staged)

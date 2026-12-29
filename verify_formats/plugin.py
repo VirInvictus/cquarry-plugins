@@ -129,44 +129,60 @@ def _scoped_formats(detail: dict, fmt_filter: str | None) -> dict:
     return formats
 
 
-def _check_zip(path: Path) -> str | None:
+def _check_zip(path: Path) -> list[tuple[str, str]]:
     """The archive CRC sweep plus, for an EPUB, the container/OPF check
-    over the same single open (#224)."""
+    over the same single open (#224). Each defect keeps its report label:
+    ZIP-CRC for the members, EPUB-CONTAINER for the container."""
     import zlib
     import zipfile
     import xml.etree.ElementTree as ET
 
+    defects: list[tuple[str, str]] = []
     is_epub = path.suffix.upper() == ".EPUB" or path.name.lower().endswith(".epub")
     try:
         with zipfile.ZipFile(path) as archive:
             bad = archive.testzip()
             if bad is not None:
-                return f"corrupt archive member: {bad}"
+                defects.append(("ZIP-CRC", f"corrupt archive member: {bad}"))
             if not is_epub:
-                return None
+                return defects
             if "META-INF/container.xml" not in set(archive.namelist()):
-                return "no META-INF/container.xml"
+                defects.append(("EPUB-CONTAINER", "no META-INF/container.xml"))
+                return defects
             # The container names the OPF; a container without a resolvable
             # rootfile is a broken EPUB even when the CRC passes.
             info = archive.getinfo("META-INF/container.xml")
             if info.file_size > _CONTAINER_LIMIT:
-                return "the container declaration is implausibly large"
+                defects.append(
+                    ("EPUB-CONTAINER", "the container declaration is implausibly large")
+                )
+                return defects
             container = ET.fromstring(archive.read(info))
             rootfile = container.find(".//{*}rootfile")
             if rootfile is None or not rootfile.get("full-path"):
-                return "container names no rootfile OPF"
+                defects.append(("EPUB-CONTAINER", "container names no rootfile OPF"))
+                return defects
             # Percent escapes and dot segments are valid in the declaration;
             # the archive lookup wants the member name (#218).
             opf_path = posixpath.normpath(unquote(rootfile.get("full-path")))
             if opf_path not in set(archive.namelist()):
-                return f"the container's OPF is missing from the archive: {opf_path}"
+                defects.append(
+                    (
+                        "EPUB-CONTAINER",
+                        f"the container's OPF is missing from the archive: {opf_path}",
+                    )
+                )
+                return defects
     except zipfile.BadZipFile, zlib.error:
-        return "not a readable ZIP container"
+        defects.append(("ZIP-CRC", "not a readable ZIP container"))
+        return defects
     # zipfile raises RuntimeError for a password and NotImplementedError for
     # an unknown compression method.
     except (OSError, EOFError, RuntimeError, ET.ParseError, KeyError) as exc:
-        return f"unreadable ({type(exc).__name__})"
-    return None
+        check = "EPUB-CONTAINER" if is_epub else "ZIP-CRC"
+        defects.append((check, f"unreadable ({type(exc).__name__})"))
+        return defects
+    return defects
 
 
 def _check_magic(path: Path, fmt: str) -> str | None:
@@ -241,7 +257,8 @@ def _check_content(path: Path, fmt: str, args) -> dict:
 
     fmt = fmt.upper()
     if fmt in _ZIP_FORMATS:
-        note("ZIP-CRC", _check_zip(path))
+        for check, problem in _check_zip(path):
+            note(check, problem)
         if fmt == "EPUB":
             if args.epubcheck:
                 command = ["epubcheck", "-quiet"]

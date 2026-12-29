@@ -316,7 +316,7 @@ class TestCLIConventions(PluginTestCase):
             archive.writestr(
                 "OPS/doc1.xhtml", isbn_text + "<p>fixture body text</p>" * 1500
             )
-        self.assertIsNone(load_plugin("verify_formats")._check_zip(source))
+        self.assertEqual(load_plugin("verify_formats")._check_zip(source), [])
         self.assertEqual(
             load_plugin("quality_check").checks_epub.EpubBook(source).opf_name,
             "OPS/content one.opf",

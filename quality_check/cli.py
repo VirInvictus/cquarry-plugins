@@ -32,10 +32,11 @@ def _parse_args(context, parser: argparse.ArgumentParser, argv: list[str]):
                 path.parent.resolve() / path.name
             ).is_relative_to(library):
                 raise ValueError("report destination is inside the library")
-            if resolved.is_dir() or any(
-                parent.exists() and not parent.is_dir() for parent in path.parents
-            ):
-                raise ValueError("--json needs a report file path")
+            # The host's usability check: directory targets, the nearest
+            # existing ancestor, writability, /dev/null (#227).
+            from cquarry_cli.output import validate_output_file
+
+            validate_output_file(str(path), context.db_path, create_parent=False)
             output = getattr(args, "output", None)
             if output and Path(output).expanduser().resolve() == resolved:
                 raise ValueError("--json and --output need different paths")

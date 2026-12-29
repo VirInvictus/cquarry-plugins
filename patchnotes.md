@@ -23,13 +23,17 @@ Resize Cover 0.2.0 (#225): the ImageMagick backend converts CMYK covers to
 sRGB like the Calibre worker, so both backends produce standard 3-component
 JPEGs.
 
-Quality Check 0.13.0 (#222): `--cover-size`, `--cover-aspect`, and
-`--cover-tolerance` refuse `nan` and `inf` as usage errors.
-
 The legacy `--dry-run` shadow flag is deprecated (#228): hidden from
 `--help` in extract_isbn, find_duplicates, and quality_check, with a
 deprecation warning on use; the supported spelling for a dry run is
 omitting `--apply`.
+
+Verify Formats 0.5.0 (#224): the EPUB container and OPF check shares the
+CRC sweep's single archive open (container defects keep the
+`EPUB-CONTAINER` label), a missing external validator is reported once
+per run instead of once per book, a file unlinked mid-sweep is a MISSING
+defect instead of a crashed sweep, and an unavailable validator names
+the last line of either output stream.
 
 The cross-plugin CLI contract matrix now covers the newer plugins
 (#223): malformed-search, blank-search, JSON-parity, and library-symlink

@@ -357,6 +357,14 @@ class Updater:
             for name, value in row.values.items()
             if name.startswith("identifier:") and value
         }
+        if "isbn" in identifiers and isbn13(identifiers["isbn"]) is None:
+            raise ValueProblem(f"{identifiers['isbn']!r} is not a valid ISBN")
+        identifiers = {
+            name: isbn13(value) if name == "isbn" else value
+            for name, value in identifiers.items()
+        }
+        if identifiers:
+            after.update(identifiers)
         action = self.context.plan.plan_create_book(
             row.title,
             after["authors"],

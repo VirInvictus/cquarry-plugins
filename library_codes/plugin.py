@@ -1049,13 +1049,17 @@ def _scan(context, argv: list[str]) -> int:
     # implicit destinations only when there is work that can write them.
     if not args.no_cache and cache_path is None:
         cache_path = _external_destination(
-            context.cache_dir() / "responses.json", library, "cache"
+            context.cache_dir() / "responses.json",
+            library,
+            "cache",
+            db_path=context.db_path,
         )
     if misses_path is None:
         misses_path = _external_destination(
             context.cache_dir() / f"misses-{context.library_key()}.txt",
             library,
             "misses output",
+            db_path=context.db_path,
         )
     if not args.no_cache and cache_path == misses_path:
         raise ValueError("cache and misses output need separate destinations")
