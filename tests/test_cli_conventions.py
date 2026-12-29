@@ -433,6 +433,8 @@ class TestCLIConventions(PluginTestCase):
                     # The two runs may straddle a second boundary; per-run
                     # timestamps are not part of the parity contract.
                     for payload in (expected, found):
+                        if not isinstance(payload, dict):
+                            continue
                         progress = payload.get("progress")
                         if isinstance(progress, dict):
                             progress.pop("pass_started", None)
