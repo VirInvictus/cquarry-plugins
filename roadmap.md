@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.34.1. The plugin system is Phase 21 of the
+Updated as of v0.35.0. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -11,7 +11,7 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 - [ ] Consider an engine EPUB helper once callers agree on container, OPF,
       and spine fallback rules (#34).
 
-- [ ] Complete independent PDF and EPUB preservation verification (#130, #131).
+- [ ] Complete independent PDF preservation verification (#131).
 
 ## Shipped
 

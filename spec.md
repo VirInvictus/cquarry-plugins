@@ -202,8 +202,14 @@ Modify EPUB uses the same subprocess boundary. The candidate must pass
 archive checks before the format plan can reach the guarded write path.
 The plugin refuses signed or rights-managed archives and ambiguous protection.
 Known font obfuscation must identify existing, declared font resources, and
-the candidate must retain their declarations and bytes. A book failure
-cancels a catalogued batch. Replacing a jacket preserves its
+the candidate must retain their declarations and bytes. Every changed
+candidate is compared with its original in preview and apply. A lost document,
+internal link, anchor, or displayed image holds it unless an enabled operation
+removes that item by design or the original link was already broken. When
+Bindery is installed, its public `verify` command adds text, formatting, image,
+and metadata comparison. Without it the report says so, and a comparison that
+did not run is never reported as passed. `--epubcheck` also holds a candidate
+that adds validator errors. A held or failed book cancels a catalogued batch. Replacing a jacket preserves its
 spine position. New jackets go at the start or immediately after a declared
 first cover, with an option to append at the end. Preset output stays separate from the
 standalone EPUB paths, cover, and stylesheet. Standalone paths and options

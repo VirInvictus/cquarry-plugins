@@ -1,6 +1,6 @@
 schema = 1
 name = "modify_epub"
-version = "0.5.1"
+version = "0.6.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -222,6 +222,11 @@ default = false
 type = "boolean"
 default = false
 description = "Install a candidate held for net text loss when exactly one by-design removal is enabled"
+
+[verbs.modify.input.properties.epubcheck]
+type = "boolean"
+default = false
+description = "Validate both copies with epubcheck and hold an edit that introduces errors"
 
 [verbs.modify.input.properties.quiet]
 type = "boolean"

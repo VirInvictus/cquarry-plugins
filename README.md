@@ -34,7 +34,7 @@ supported engine and host versions.
 | [`find_duplicates`](find_duplicates/) | 0.10.8 | >=2.13.0 | >=5.13.0 | Group duplicates and plan guarded merge or removal actions |
 | [`library_codes`](library_codes/) | 0.4.2 | >=2.19.2 | >=5.13.0 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.2.7 | >=2.19.2 | >=5.13.0 | Plan ordered and fractional series indices |
-| [`modify_epub`](modify_epub/) | 0.5.1 | >=2.19.2 | >=5.13.0 | Preview, apply, or export EPUB transforms on scratch copies |
+| [`modify_epub`](modify_epub/) | 0.6.0 | >=2.19.2 | >=5.13.0 | Preview, apply, or export EPUB transforms on scratch copies |
 | [`quality_check`](quality_check/) | 0.12.10 | >=2.19.2 | >=5.13.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
 | [`spot_check`](spot_check/) | 0.3.4 | >=1.32.0 | >=3.101.0 | Build sampled review bundles and import verdicts |
 | [`verify_formats`](verify_formats/) | 0.3.0 | >=1.32.0 | >=5.13.0 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |

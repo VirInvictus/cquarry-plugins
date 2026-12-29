@@ -1,5 +1,33 @@
 # Patchnotes
 
+## v0.35.0 (2026-12-28): Hold EPUB candidates that lose links, navigation or markup
+
+`modify_epub` 0.6.0 holds edits that earlier versions installed. A copy that
+lost emphasis, a heading, an internal link, or a contents entry installed as
+long as its text did not shrink, and `--export-dir` exports were not checked
+at all. Every changed copy is now compared with its original on all three
+paths: catalogued books, single files, and batch exports (#130).
+
+- The plugin compares documents, internal links, anchors, and displayed
+  images itself, with or without `bindery`. A loss holds the edit unless an
+  enabled operation removes that item by design or the link was already
+  broken. The report lists both kinds, with the reason for each expected one.
+- With `bindery` installed, lost formatting, images dropped without an image
+  operation, and metadata changed without `--update-metadata` also hold.
+- `--epubcheck` validates both copies and holds an edit that introduces
+  errors.
+- Preview runs the same checks as apply, so it shows a hold before you apply.
+  Batch exports report `held` rows and exit 1.
+
+Three fixes to the existing text check:
+
+- `--add-replace-jacket` was held whenever the new jacket was shorter than the
+  old one. Jacket text no longer counts on either side, so a long new jacket
+  cannot hide a loss elsewhere.
+- `--allow-reviewed-loss` now recognizes an operation enabled by a preset.
+- An unused image removed by `--remove-unused-images` or
+  `--remove-unmanifested-files` no longer holds the edit.
+
 ## v0.34.1 (2026-12-28): Cover the untested CLI paths and remove a leaked debug line
 
 Refusing a `compress_pdf` export path printed a debug line to stderr that

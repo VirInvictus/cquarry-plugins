@@ -15,10 +15,16 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from collections import Counter
 from pathlib import Path, PurePosixPath
 import tempfile
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
+
+from .preservation import IMAGE_OPERATIONS, compare_structure
+
+#: Loss rows a report lists; the totals always count every loss.
+_MAX_LOSS_ROWS = 50
 
 OPERATIONS = (
     "remove_missing_files",
@@ -398,10 +404,10 @@ REVIEWED_LOSS_OPERATIONS = {
 }
 
 
-def _reviewed_loss_operation(args) -> str | None:
+def _reviewed_loss_operation(options: dict) -> str | None:
     """The one reviewed-loss operation enabled on this run, or None
     (none enabled, or several: attribution must be unambiguous)."""
-    enabled = [name for name in REVIEWED_LOSS_OPERATIONS if getattr(args, name, False)]
+    enabled = [name for name in REVIEWED_LOSS_OPERATIONS if options.get(name)]
     return enabled[0] if len(enabled) == 1 else None
 
 
@@ -431,21 +437,12 @@ def _stale_candidate(payload: dict, candidate: Path) -> str | None:
     return None
 
 
-def _bindery_verification(
-    original: Path,
-    candidate: Path,
-    *,
-    reviewed_operation: str | None = None,
-    allow_reviewed_loss: bool = False,
-) -> tuple[dict, bool]:
-    """Content proof for a changed candidate through `bindery verify`
-    (issue #130; the CLI JSON bridge decided 2026-12-28: consume the
-    public verb, never its code). Every absence degrades to an explicit
-    unavailable label, never a fake pass. Returns (payload, loss): a loss
-    verdict holds the install."""
+def _bindery_report(original: Path, candidate: Path) -> dict | str:
+    """`bindery verify`'s report for the pair, or why there is none. The
+    public verb is consumed as a command, never as code (issue #130)."""
     executable = shutil.which("bindery")
     if executable is None:
-        return {"verification": "unavailable (bindery not on PATH)"}, False
+        return "unavailable (bindery not on PATH)"
     handle, raw = tempfile.mkstemp(prefix="cquarry-verify-", suffix=".json")
     os.close(handle)
     out_path = Path(raw)
@@ -468,57 +465,193 @@ def _bindery_verification(
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            return {
-                "verification": f"unavailable (bindery verify failed: {exc})"
-            }, False
+            return f"unavailable (bindery verify failed: {exc})"
         if proc.returncode != 0 or not out_path.is_file():
             lines = proc.stderr.strip().splitlines()
-            detail = lines[-1] if lines else f"exit {proc.returncode}"
-            return {"verification": f"unavailable ({detail})"}, False
+            return f"unavailable ({lines[-1] if lines else f'exit {proc.returncode}'})"
         try:
             report = json.loads(out_path.read_text(encoding="utf-8"))["report"]
         except OSError, ValueError, KeyError:
-            return {"verification": "unavailable (unreadable verify report)"}, False
-        text = report.get("text", {})
-        assets = report.get("assets", {})
-        verdict = report.get("verdict")
-        # The net-shrink gate (decided 2026-12-28): modify_epub legitimately
-        # inserts content (jackets, bookmarks), so a loss verdict holds the
-        # install only when the candidate genuinely shrank -- lost text with
-        # no counterpart addition -- or dropped a noncover image. A
-        # replacement that added as much as it removed installs with the
-        # verification label attached; the reviewed-exception vocabulary
-        # that would name such operations is a #130 remainder.
-        lost_chars = sum(len(row.get("text", "")) for row in text.get("lost") or [])
-        added_chars = sum(len(row.get("text", "")) for row in text.get("added") or [])
-        shrunk = lost_chars > added_chars
-        missing_images = assets.get("missing_total", 0) or 0
-        hold = (verdict == "loss") and (shrunk or missing_images > 0)
-        reviewed = None
-        if hold and allow_reviewed_loss and reviewed_operation:
-            reviewed = {
-                "operation": reviewed_operation,
-                "reason": REVIEWED_LOSS_OPERATIONS[reviewed_operation],
-            }
-            hold = False
-        payload = {
-            "verification": {
-                "tool": "bindery verify",
-                "verdict": verdict,
-                "lost_units": text.get("lost_total"),
-                "added_units": text.get("added_total"),
-                "restructured": text.get("restructured"),
-                "reordered": text.get("reordered"),
-                "missing_images": missing_images,
-                "net_shrink": shrunk,
-                "candidate_sha256": report.get("candidate", {}).get("sha256"),
-            }
-        }
-        if reviewed is not None:
-            payload["loss_review"] = reviewed
-        return payload, hold
+            report = None
+        if not isinstance(report, dict):
+            return "unavailable (unreadable verify report)"
+        return report
     finally:
         out_path.unlink(missing_ok=True)
+
+
+def _content_holds(
+    report: dict, structure: dict, options: dict, allow_reviewed_loss: bool
+) -> tuple[dict, list[str]]:
+    """Judge a verify report: the payload and every unexplained loss.
+
+    Bindery's own link and contents-list rows are not used. It matches
+    documents by their text, so an entry for an image-only page always reads
+    as lost; :func:`compare_structure` compares those by name instead."""
+    text = report.get("text") or {}
+    assets = report.get("assets") or {}
+    markup = report.get("markup") or {}
+    metadata = report.get("metadata") or {}
+    lost, added = text.get("lost") or [], text.get("added") or []
+    lost_total = text.get("lost_total") or 0
+    truncated = lost_total > len(lost)
+    jackets = structure["jackets"]
+    # Replacing a jacket rewrites its text by design. Neither side counts, so
+    # a long new jacket cannot hide a loss elsewhere either.
+    if options.get("add_replace_jacket"):
+        lost = [row for row in lost if row.get("doc") not in jackets]
+        added = [row for row in added if row.get("doc") not in jackets]
+    added_total = text.get("added_total") or 0
+    # Edits legitimately replace text (a jacket, smart quotes), so only a
+    # net shrink holds. Truncated rows cannot be weighed by length.
+    shrunk = sum(len(row.get("text", "")) for row in lost) > sum(
+        len(row.get("text", "")) for row in added
+    ) or (truncated and lost_total > added_total)
+    missing_images = assets.get("missing_total") or 0
+
+    rows = markup.get("losses") or []
+    markup_lost = [row for row in rows if row.get("doc") not in jackets]
+    unseen_markup = max(0, (markup.get("losses_total") or 0) - len(rows))
+    before, after = metadata.get("source") or {}, metadata.get("candidate") or {}
+    changed_fields = sorted(
+        field for field, value in before.items() if after.get(field) != value
+    )
+
+    payload = {
+        "verification": {
+            "tool": "bindery verify",
+            "verdict": report.get("verdict"),
+            "lost_units": text.get("lost_total"),
+            "added_units": text.get("added_total"),
+            "restructured": text.get("restructured"),
+            "reordered": text.get("reordered"),
+            "missing_images": missing_images,
+            "net_shrink": shrunk,
+            "markup_compared": "markup" in report,
+            "markup_losses": len(markup_lost) + unseen_markup,
+            "metadata_changed": changed_fields,
+            "candidate_sha256": (report.get("candidate") or {}).get("sha256"),
+        }
+    }
+    holds = []
+    if report.get("verdict") == "loss" and shrunk:
+        operation = _reviewed_loss_operation(options)
+        if allow_reviewed_loss and operation:
+            payload["loss_review"] = {
+                "operation": operation,
+                "reason": REVIEWED_LOSS_OPERATIONS[operation],
+            }
+        else:
+            holds.append("bindery verify reported content loss")
+    if missing_images and not any(options.get(name) for name in IMAGE_OPERATIONS):
+        holds.append(f"{missing_images} image(s) were removed")
+    if markup_lost or unseen_markup:
+        kinds = sorted({kind for row in markup_lost for kind in row.get("kinds", ())})
+        holds.append(
+            f"formatting was lost in {len(markup_lost) + unseen_markup} passage(s)"
+            + (f" ({', '.join(kinds)})" if kinds else "")
+        )
+    if changed_fields and not options.get("update_metadata"):
+        holds.append(f"package metadata changed ({', '.join(changed_fields)})")
+    return payload, holds
+
+
+def _epubcheck_errors(executable: str, path: Path) -> Counter:
+    with TemporaryDirectory(prefix="cquarry-epubcheck-") as tmp:
+        output = Path(tmp) / "report.json"
+        subprocess.run(
+            [executable, "--json", str(output), str(path)],
+            capture_output=True,
+            timeout=600,
+            check=False,
+        )
+        messages = json.loads(output.read_text(encoding="utf-8"))["messages"]
+    return Counter(
+        (message["severity"], message["ID"])
+        for message in messages
+        if message["severity"] in ("ERROR", "FATAL")
+    )
+
+
+def _epubcheck_delta(original: Path, candidate: Path) -> tuple[dict, list[str]]:
+    """Validator findings the edit introduced (issue #130)."""
+    executable = shutil.which("epubcheck")
+    if executable is None:
+        return {"status": "unavailable (epubcheck not on PATH)"}, []
+    try:
+        before = _epubcheck_errors(executable, original)
+        after = _epubcheck_errors(executable, candidate)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        return {"status": f"unavailable (epubcheck failed: {type(e).__name__})"}, []
+
+    def codes(counts):
+        return {code: count for (_, code), count in sorted(counts.items())}
+
+    new = after - before
+    report = {"status": "compared", "new": codes(new), "fixed": codes(before - after)}
+    # A fatal error stops validation, so the original's other findings are
+    # unknown and a "new" error may only have been hidden before.
+    if any(severity == "FATAL" for severity, _ in before) and not any(
+        severity == "FATAL" for severity, _ in new
+    ):
+        report["status"] = "inconclusive (the original has a fatal error)"
+        return report, []
+    if new:
+        found = ", ".join(f"{code} x{count}" for code, count in codes(new).items())
+        return report, [f"epubcheck found new errors ({found})"]
+    return report, []
+
+
+def _verify_candidate(original, candidate, args, options) -> tuple[dict, str | None]:
+    """Everything known about a changed candidate, and why it is held."""
+    structure = compare_structure(original, candidate, options)
+    unexplained = [row for row in structure["losses"] if row["expected"] is None]
+    payload = {
+        "structure": {
+            "documents": structure["documents"],
+            "links": structure["links"],
+            "lost": unexplained[:_MAX_LOSS_ROWS],
+            "lost_total": len(unexplained),
+            "expected": [row for row in structure["losses"] if row["expected"]][
+                :_MAX_LOSS_ROWS
+            ],
+            "expected_total": len(structure["losses"]) - len(unexplained),
+        }
+    }
+    holds = []
+    if unexplained:
+        first = unexplained[0]
+        where = f"{first['source']} -> {first['target']}".removesuffix(" -> None")
+        kinds = Counter(row["kind"] for row in unexplained)
+        holds.append(
+            "the edit removed "
+            + ", ".join(f"{count} {kind}(s)" for kind, count in sorted(kinds.items()))
+            + f" (first: {where})"
+        )
+    report = _bindery_report(original, candidate)
+    if isinstance(report, str):
+        payload["verification"] = report
+    else:
+        content, content_holds = _content_holds(
+            report, structure, options, args.allow_reviewed_loss
+        )
+        payload.update(content)
+        holds = content_holds + holds
+        if stale := _stale_candidate(payload, candidate):
+            holds.append(stale)
+    if args.epubcheck:
+        payload["epubcheck"], new_errors = _epubcheck_delta(original, candidate)
+        holds += new_errors
+    if holds:
+        payload.pop("loss_review", None)
+    return payload, "; ".join(holds) or None
+
+
+def _verification_label(payload: dict) -> str:
+    verification = payload.get("verification")
+    if isinstance(verification, dict):
+        return f"bindery {verification['verdict']}"
+    return str(verification)
 
 
 @contextlib.contextmanager
@@ -634,33 +767,14 @@ def _standalone(context, args, paths, executable, options, conversion):
             }
             error_code = 2
             held = None
-            verification_label = None
             with _json_report(context, args) as encode:
-                if not context.dry_run and changed:
-                    # #130: a changed candidate carries content proof from
-                    # the bindery verify bridge; a loss verdict holds the
-                    # install and the report says so.
-                    verification, loss = _bindery_verification(
-                        original,
-                        candidate,
-                        reviewed_operation=_reviewed_loss_operation(args),
-                        allow_reviewed_loss=args.allow_reviewed_loss,
+                if changed:
+                    verification, held = _verify_candidate(
+                        original, candidate, args, options
                     )
                     payload.update(verification)
-                    label = verification.get("verification")
-                    verification_label = (
-                        label if isinstance(label, str) else "unavailable"
-                    )
-                    if loss:
-                        error_code = 1
-                        held = "bindery verify reported content loss"
+                    if held:
                         payload["held"] = held
-                    elif stale := _stale_candidate(verification, candidate):
-                        error_code = 1
-                        held = stale
-                        payload["held"] = held
-                    elif "loss_review" in verification:
-                        payload["loss_review"] = verification["loss_review"]
                 report_text = encode(payload)
                 if not context.dry_run and changed and held is None:
                     error_code = 1
@@ -672,10 +786,11 @@ def _standalone(context, args, paths, executable, options, conversion):
     if args.format == "json":
         print(report_text)
     elif held is not None:
-        print(f"{original}: HELD ({held}; verification: {verification_label})")
+        print(
+            f"{original}: HELD ({held}; verification: {_verification_label(payload)})"
+        )
     elif changed:
-        suffix = f" (verification: {verification_label})" if verification_label else ""
-        print(f"{original}: changed{suffix}")
+        print(f"{original}: changed (verification: {_verification_label(payload)})")
     else:
         print(f"{original}: unchanged")
     return 1 if held is not None else 0
@@ -752,8 +867,16 @@ def _batch_export(context, args, exports, executable, options, conversion):
                             options,
                             conversion,
                         )
+                        held = None
+                        if changed:
+                            verification, held = _verify_candidate(
+                                original, candidate, args, options
+                            )
+                            row.update(verification)
                         if not changed:
                             row["status"] = "skipped"
+                        elif held:
+                            row.update(status="held", held=held)
                         elif context.dry_run:
                             row["status"] = "planned"
                         else:
@@ -768,16 +891,17 @@ def _batch_export(context, args, exports, executable, options, conversion):
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    failures = sum(row["status"] == "failed" for row in results)
+    failures = sum(row["status"] in ("failed", "held") for row in results)
     if args.format == "json":
         print(report_text)
     else:
         for row in results:
-            if context.dry_run or not args.quiet or "error" in row:
-                detail = f" ({row['error']})" if "error" in row else ""
+            problem = row.get("error") or row.get("held")
+            if context.dry_run or not args.quiet or problem:
+                detail = f" ({problem})" if problem else ""
                 print(f"{row['path']} -> {row['output']}: {row['status']}{detail}")
         if args.quiet and not context.dry_run:
-            print(f"exports: {len(results)} file(s), {failures} failed")
+            print(f"exports: {len(results)} file(s), {failures} failed or held")
     return int(failures > 0)
 
 
@@ -827,6 +951,12 @@ def _modify_parser():
         "legacy-jackets, remove-all-jackets, smarten-punctuation, remove-"
         "page-map, remove-calibre-bookmarks); without this flag the hold "
         "stands exactly as before",
+    )
+    parser.add_argument(
+        "--epubcheck",
+        action="store_true",
+        help="validate the original and the edited copy with epubcheck, and "
+        "hold an edit that introduces errors",
     )
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument(
@@ -1043,24 +1173,15 @@ def _modify_catalogued(context, args, selected, executable, options, conversion)
                 )
                 outcome["changed"] = changed
                 if changed:
-                    verification, loss = _bindery_verification(
-                        original,
-                        candidate,
-                        reviewed_operation=_reviewed_loss_operation(args),
-                        allow_reviewed_loss=args.allow_reviewed_loss,
+                    # #130: a held copy is a failed book, and the abort gate
+                    # below cancels the whole plan.
+                    verification, held = _verify_candidate(
+                        original, candidate, args, options
                     )
-                    outcome["verification"] = verification.get("verification")
-                    if loss:
-                        # #130: a derived copy that lost reading content is
-                        # a failed book; the batch's abort gate cancels the
-                        # whole plan and nothing is applied.
-                        outcome["error"] = "held: bindery verify reported content loss"
+                    outcome.update(verification)
+                    if held:
+                        outcome["error"] = f"held: {held}"
                         continue
-                    if stale := _stale_candidate(verification, candidate):
-                        outcome["error"] = f"held: {stale}"
-                        continue
-                    if "loss_review" in verification:
-                        outcome["loss_review"] = verification["loss_review"]
                     actions.append(
                         context.plan.plan_replace_format(
                             book_id,

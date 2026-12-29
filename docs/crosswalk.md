@@ -236,6 +236,7 @@ spelling follows `dialogs.py` and the order follows `modify.py`.
 | Load/save selected options; inspect processing results | JSON `--preset` and `--save-preset` files; text and JSON results |
 | Upstream standalone `me.py` input, output, and cover | `modify --file INPUT [--output NEW_FILE] [--cover IMAGE]` outside libraries. Omit `--output` for in-place apply. Metadata and jacket updates require a catalogued book. |
 | Standalone batch export (CLI extension) | Repeat `--file` with `--export-dir` to preview the full mapping and export changed books as new files, with a result per input |
+| Content checks (CLI extension) | Every changed copy is compared with its original in preview and apply. An unexplained loss of documents, links, anchors, images, text, formatting, or metadata holds it. `--allow-reviewed-loss` accepts a by-design text loss, and `--epubcheck` also holds new validator errors. |
 | Confirmation, background processing, retain original format | Dry-run/apply, foreground transform, and first `ORIGINAL_EPUB` through the WriteGate |
 | Dialog layouts, buttons, shortcuts, help windows, toolbar, row marking | Declined: GUI-only controls; CLI arguments and reports provide their operations |
 

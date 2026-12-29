@@ -39,13 +39,48 @@ The candidate must preserve its declaration and bytes. A book error cancels the 
 Margin values must be finite. The install probe checks the CLI in a scratch
 library and uses an empty selection, so it does not need Calibre.
 
-When `bindery` is on PATH, a changed candidate is compared with its original
-before anything installs. A candidate that loses more text than it gains, or
-drops an image other than the cover, is held. If the only removal enabled is
-`--remove-legacy-jackets`, `--remove-all-jackets`, `--smarten-punctuation`,
-`--remove-page-map`, or `--remove-calibre-bookmarks`, use
-`--allow-reviewed-loss` to accept that loss and record the reason in the
-report. With two or more of them enabled the hold stands.
+## Content checks
+
+Preview and apply both compare every changed copy with its original. A held
+copy is never installed or exported, the command exits 1, and one held book
+cancels a catalogued batch.
+
+The plugin compares the archive itself. It holds an edit that removes a
+document, an internal link or contents entry, a link's target anchor, or an
+image a page shows, unless one of these explains the loss:
+
+- a jacket operation removed or rewrote that jacket page
+- a cover operation removed or rewrote a page with no text
+- `--remove-unmanifested-files` removed a document the package never listed
+- the link was already broken in the original
+
+The report's `structure` object lists unexplained losses under `lost` and
+the explained ones, with their reason, under `expected`.
+
+When `bindery` is on PATH, its `verify` command adds a content comparison.
+An edit is also held if it:
+
+- loses more text than it gains, outside a jacket being replaced
+- loses headings, emphasis, or other formatting outside a jacket page that an
+  enabled operation may change
+- drops an image without a cover, unused-image, or unmanifested-file operation
+- changes package metadata without `--update-metadata`
+
+Without `bindery` the report says that comparison was unavailable. A version
+too old to compare formatting reports `markup_compared` as false.
+
+If the only removal enabled is `--remove-legacy-jackets`,
+`--remove-all-jackets`, `--smarten-punctuation`, `--remove-page-map`, or
+`--remove-calibre-bookmarks`, use `--allow-reviewed-loss` to accept a text
+loss and record the reason in the report. With two or more of them enabled
+the hold stands. The flag does not excuse any other loss.
+
+Add `--epubcheck` to validate both copies with
+[EPUBCheck](https://www.w3.org/publishing/epubcheck/) and hold an edit that
+introduces errors. Problems the original already had do not hold it. The
+result is inconclusive when a fatal error stopped the original's validation.
+
+## Jackets and standalone files
 
 `--add-replace-jacket` keeps an existing jacket at its spine position. A new
 jacket goes at the start, or immediately after a cover declared as the
@@ -80,7 +115,8 @@ conflicting report or preset path is a usage error (exit 2). Use
 
 The report lists every input and destination in command order. Changed
 books are `planned` in preview and `completed` after export. Unchanged
-books are `skipped`. A `failed` row includes an error, and the other
-inputs are still processed. Any file failure gives exit 1. Preview
+books are `skipped`. A `held` row lost content and was not exported. A
+`failed` row includes an error. The other inputs are still processed, and
+any held or failed file gives exit 1. Preview
 writes no EPUBs, and apply preserves the input files and any destination
 that appears after the initial path checks.
