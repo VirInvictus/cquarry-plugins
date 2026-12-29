@@ -13,8 +13,8 @@ What every upstream surface item becomes in this repository. Row dispositions:
 
 Sources: `~/.gitrepos/calibre_plugins` at `e14a679` for extract_isbn 1.6.7,
 find_duplicates 1.10.11, quality_check 1.15.0, count_pages 1.15.3, and
-manage_series 1.5.5, and at `9bb4e541` for modify_epub 1.8.15. Path cites are
-upstream files. A check lands in code only after it has a row here.
+manage_series 1.5.5, at `9bb4e541` for modify_epub 1.8.15, and at `a627543`
+for resize_cover 1.3.0. Path cites are upstream files. A check lands in code only after it has a row here.
 
 ## Conventions carried across the ports
 
@@ -255,3 +255,24 @@ Shipped in v0.12.0.
 | Add an empty book inside the series sequence | A new-book row in the ordered plan, using the host's empty-book action |
 | Open Goodreads/Fantastic Fiction/other search shortcuts | Declined: GUI browser shortcuts leave the series plan untouched |
 | Approval, context menus, row icons, warnings, keyboard navigation | Dry-run/apply, explicit CLI plan data, and report diagnostics |
+
+## resize_cover 1.3.0 (upstream `resize_cover/`)
+
+Shipped in v0.39.0.
+
+| Upstream surface | CLI twin |
+|---|---|
+| Resize the covers of the selected books | `resize --ids` or `--search`, preview by default |
+| Size table with a default entry (450x680), one menu item per size | Declined: explicit `--width` and `--height` on each run; saved sizes are GUI configuration |
+| Keep aspect ratio, per size | `--keep-aspect-ratio`, with Qt's integer rounding |
+| Only shrink, per size: skip unless the target is smaller on at least one side | `--only-shrink`, same rule |
+| Only if width or height is smaller than a threshold | `--if-width-below`, `--if-height-below` |
+| Only if width or height is greater than a minimum | `--if-width-above`, `--if-height-above` |
+| Enabled conditions combine with "any" | Same rule |
+| `QPixmap` smooth scaling, JPEG at quality 90 | Substituted: `QImage` in a `calibre-debug` worker, byte-identical to upstream on a 96 DPI screen. Extension: `--quality` |
+| A cover already at the target size is encoded again | Deviation: skipped, so a repeated run does not lose quality |
+| Replace the cover through `db.set_cover` | `PlanGate.plan_set_cover_image` and `WriteGate.apply` |
+| No copy of the original | Extension: originals are saved to the backup folder before the write |
+| Calibre is always present | Extension: `--backend imagemagick`, and automatic fallback to it |
+| "No selected covers met the resize conditions" message | Per-book skip reasons and totals |
+| Menus, shortcuts, help, cover browser refresh | Declined: GUI-only controls |

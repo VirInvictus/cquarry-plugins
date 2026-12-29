@@ -43,6 +43,7 @@ class TestCLIConventions(PluginTestCase):
             ("count_pages", ["totals"]),
             ("manage_series", ["renumber", "--series", "Example"]),
             ("modify_epub", ["modify", "--remove-os-artifacts"]),
+            ("resize_cover", ["resize", "--width", "9", "--height", "9"]),
         )
         with offline_network(), mock.patch("shutil.which", return_value=None):
             for plugin, argv in cases:
@@ -66,6 +67,7 @@ class TestCLIConventions(PluginTestCase):
             ("count_pages", ["download"]),
             ("manage_series", ["renumber", "--series", "Example"]),
             ("modify_epub", ["modify", "--remove-os-artifacts"]),
+            ("resize_cover", ["resize", "--width", "9", "--height", "9"]),
         )
         with (
             offline_network(),

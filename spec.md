@@ -5,11 +5,11 @@ The contract. Read before changing semantics.
 ## Purpose
 
 This repository holds the GPL-3 plugins for the CalibreQuarry plugin system.
-Six plugins are 1:1 ports of the same-named plugins from
+Seven plugins are 1:1 ports of the same-named plugins from
 kiwidude68/calibre_plugins (Quality Check, Extract ISBN, Find Duplicates,
-Count Pages, Modify EPUB, and Manage Series): each reproduces its upstream plugin's functional contract exactly, with GUI
-idioms mapped to named CLI twins. The CalibreQuarry host is MIT and lives in a
-separate repository; the import boundary is one-way (plugins depend on the
+Count Pages, Modify EPUB, Manage Series, and Resize Cover): each reproduces its
+upstream plugin's functional contract exactly, with GUI idioms mapped to named
+CLI twins. The CalibreQuarry host is MIT and lives in a separate repository; the import boundary is one-way (plugins depend on the
 host API; the host never imports from this repository), so the MIT license of
 the host and the GPL-3 license of these plugins coexist cleanly. Original
 curation plugins adapt author-owned CalibreQuarry scripts and use the same
@@ -53,7 +53,7 @@ honestly and re-pinned when the releases they name actually cut; the lint
 suite validates manifest structure and that the API 4 host floor is compatible.
 
 The [plugin table](README.md#plugins) mirrors the current manifest versions
-and floors. The nine search consumers on cquarry 2.19.2 use the clean
+and floors. The ten search consumers on cquarry 2.19.2 use the clean
 tag-hierarchy rule. A tag containing an empty hierarchy component is an
 opaque root and is excluded from ancestor matches. Existing search results
 for well-formed hierarchies keep their engine semantics.
@@ -293,6 +293,18 @@ seam with their indices retained. Non-normalized text keeps the per-book gated
 write. `fix_normalize_notes` runs the whole-sidecar NFC pass through the
 host's notes gate. Selectors do not narrow it, and an absent or
 already-normalized sidecar is a no-op.
+
+#### Resize Cover
+
+Measures each selected cover, applies the size rules, and resizes the rest in
+a temporary folder, in preview and apply. Target sizes use Qt's integer
+arithmetic whichever backend runs, and a result that is not a JPEG of the
+planned size is an error. One unreadable or failed cover cancels the batch.
+
+The host backs up only `metadata.db`, so an apply first copies every cover it
+will replace into a new folder under the backup directory and resizes from
+those copies. It refuses to write if a live cover no longer matches its copy.
+The copies are removed when nothing was written and kept otherwise.
 
 #### Spot Check
 

@@ -36,6 +36,7 @@ supported engine and host versions.
 | [`manage_series`](manage_series/) | 0.2.7 | >=2.19.2 | >=5.13.0 | Plan ordered and fractional series indices |
 | [`modify_epub`](modify_epub/) | 0.6.0 | >=2.19.2 | >=5.13.0 | Preview, apply, or export EPUB transforms on scratch copies |
 | [`quality_check`](quality_check/) | 0.12.11 | >=2.19.2 | >=5.13.0 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
+| [`resize_cover`](resize_cover/) | 0.1.0 | >=2.19.2 | >=5.13.0 | Resize covers in bulk and keep the originals |
 | [`spot_check`](spot_check/) | 0.3.4 | >=1.32.0 | >=3.101.0 | Build sampled review bundles and import verdicts |
 | [`verify_formats`](verify_formats/) | 0.4.0 | >=1.32.0 | >=5.13.0 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |
 
@@ -93,7 +94,7 @@ the lock) before running plugins or `--against` cross-library scans.
 ## Layout
 
 - Upstream ports: `extract_isbn/`, `find_duplicates/`, `quality_check/`,
-  `count_pages/`, `modify_epub/`, and `manage_series/`.
+  `count_pages/`, `modify_epub/`, `manage_series/`, and `resize_cover/`.
 - Read-only curation: `content_duplicates/`, `audit_isbns/`,
   `audit_cover_aspect/`, `audit_truncation/`, `conversion_overrides/`,
   `comments_census/`, `spot_check/`, and `verify_formats/`.
@@ -107,7 +108,7 @@ the lock) before running plugins or `--against` cross-library scans.
 
 The required `test (published)` CI job installs the native Calibre package
 and checks that its executables run before exercising the real Count Pages,
-Modify EPUB, and Manage Series workers. To run the same suite locally, use
+Modify EPUB, Manage Series, and Resize Cover workers. To run the same suite locally, use
 Python 3.14 or newer with CalibreQuarry and Calibre installed, and close
 Calibre before running the scratch-library integration tests.
 

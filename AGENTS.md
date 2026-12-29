@@ -6,7 +6,7 @@ Per-project guidance. Overrides the global file where they conflict.
 
 The GPL-3 plugins monorepo for the CalibreQuarry plugin system. It ports
 kiwidude68's Quality Check, Extract ISBN, Find Duplicates, Count Pages, Modify
-EPUB, and Manage Series, and includes original curation plugins adapted from
+EPUB, Manage Series, and Resize Cover, and includes original curation plugins adapted from
 the host's MIT scripts. The MIT host lives in `~/.gitrepos/CalibreQuarry`.
 Its roadmap and this repository's `spec.md` record the licensing and lane rules. **The import boundary is one-way: this repo's code may import the
 host's public APIs at runtime through the host; the MIT repositories never
@@ -18,7 +18,8 @@ import from here. No GPL bytes enter the MIT repos.**
   HEAD e14a679 as of 2026-11-23). READ-ONLY by policy; never edit it, never
   run anything in it. Sync windows: `docs/upstream-sync.md`.
 - Pinned ports: extract_isbn 1.6.7, find_duplicates 1.10.11, quality_check
-  1.15.0, count_pages 1.15.3, modify_epub 1.8.15, and manage_series 1.5.5.
+  1.15.0, count_pages 1.15.3, modify_epub 1.8.15, manage_series 1.5.5, and
+  resize_cover 1.3.0.
 - chaley's `cbhaley/my_calibre_plugins` is NOT a source of truth: it holds
   only a returned "(old)" Quality Check fork slated for deletion upstream.
 
@@ -37,7 +38,8 @@ import from here. No GPL bytes enter the MIT repos.**
   structure and that the API 4 host floor is compatible.
 - Plugins use the Python standard library in the host and load without pip.
   Count Pages and Modify EPUB use the installed Calibre CLI for upstream
-  calculations and transforms. Manage Series uses it for ICU title sorting.
+  calculations and transforms. Manage Series uses it for ICU title sorting,
+  and Resize Cover for scaling, with ImageMagick as its fallback.
 
 ## Tooling
 

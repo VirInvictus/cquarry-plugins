@@ -1,5 +1,21 @@
 # Patchnotes
 
+## v0.39.0 (2026-12-28): Resize covers in bulk and keep the originals
+
+New plugin `resize_cover` 0.1.0, a port of kiwidude68's Resize Cover 1.3.0
+(#118):
+
+- `resize --width W --height H` resizes the covers of the selected books.
+  `--keep-aspect-ratio`, `--only-shrink`, and the four `--if-...` size
+  conditions follow upstream's rules.
+- The preview reports the exact dimensions and byte counts before and after.
+- `--apply` first copies every cover it will replace to a `covers-...` folder
+  in the backup directory, because the host backs up only `metadata.db`.
+- Calibre does the scaling and gives the same image as the upstream plugin.
+  ImageMagick is used when Calibre is missing.
+- Unlike upstream, a cover that is already the target size is skipped, so
+  repeating a run does not lower its quality.
+
 ## v0.38.0 (2026-12-28): Resume interrupted scans and write reviewed restoration requests
 
 `verify_formats` 0.4.0 (#132):

@@ -5,6 +5,12 @@ Dated windows. The reference clone lives at `~/.gitrepos/calibre_plugins`
 what the upstream window carried. Format follows the house's upstream-triage
 idiom (see Viaduct's sync notes).
 
+## 2026-12-28: Resize Cover window (a627543)
+
+- Added Resize Cover **1.3.0**. Its scaling runs in a Calibre worker and
+  matches upstream's output byte for byte on a 96 DPI screen.
+- The six earlier ports are unchanged upstream since `9bb4e541`.
+
 ## 2026-12-23: Jacket placement window (9bb4e541)
 
 - Ported Modify EPUB **1.8.15** jacket placement. Existing jackets keep

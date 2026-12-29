@@ -44,11 +44,12 @@ jobs:
         if: matrix.dependencies == 'published'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends calibre ghostscript poppler-utils
+          sudo apt-get install --yes --no-install-recommends calibre ghostscript imagemagick poppler-utils
           calibre-debug --version
           calibredb --version
           gs --version
           pdftoppm -v
+          magick -version || convert -version
       - name: Run the plugin suite
         env:
           CALIBRE_CONFIG_DIRECTORY: ${{ runner.temp }}/calibre-config

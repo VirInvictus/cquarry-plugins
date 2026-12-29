@@ -1,0 +1,104 @@
+schema = 1
+name = "resize_cover"
+version = "0.1.0"
+api_version = 4
+license = "GPL-3.0-only"
+capabilities = ["read", "write"]
+entry = "plugin:register"
+description = "Preview or apply bulk cover resizing with size conditions and saved originals."
+
+[requires]
+cquarry = ">=2.19.2" # clean tag-hierarchy search
+calibrequarry = ">=5.13.0"
+
+[upstream]
+source = "https://github.com/kiwidude68/calibre_plugins"
+plugin = "resize_cover"
+version = "1.3.0"
+license = "GPL-3.0"
+derivation = "port"
+
+[verify]
+probes = ["resize --search id:0 --width 450 --height 680 --format json"]
+
+[verbs.resize]
+summary = "Resize catalogued covers and keep the originals in the backup folder."
+effects = ["library_read", "library_write", "file_write"]
+scope = "required"
+version = 1
+
+[verbs.resize.output]
+type = "object"
+required = ["applied", "backend", "originals", "counts", "covers"]
+
+[verbs.resize.input]
+required = ["width", "height"]
+
+[verbs.resize.input.properties.ids]
+type = "array"
+items = { type = "integer" }
+separator = ","
+selects = "ids"
+flag = "--id"
+
+[verbs.resize.input.properties.search]
+type = "string"
+selects = "search"
+
+[verbs.resize.input.properties.width]
+type = "integer"
+minimum = 1
+
+[verbs.resize.input.properties.height]
+type = "integer"
+minimum = 1
+
+[verbs.resize.input.properties.keep-aspect-ratio]
+type = "boolean"
+default = false
+description = "Fit inside the target size instead of stretching to it"
+
+[verbs.resize.input.properties.only-shrink]
+type = "boolean"
+default = false
+description = "Skip covers that already fit inside the target size"
+
+[verbs.resize.input.properties.if-width-below]
+type = "integer"
+minimum = 1
+
+[verbs.resize.input.properties.if-height-below]
+type = "integer"
+minimum = 1
+
+[verbs.resize.input.properties.if-width-above]
+type = "integer"
+minimum = 1
+
+[verbs.resize.input.properties.if-height-above]
+type = "integer"
+minimum = 1
+
+[verbs.resize.input.properties.quality]
+type = "integer"
+minimum = 1
+default = 90
+description = "JPEG quality, 1 to 100"
+
+[verbs.resize.input.properties.backend]
+type = "string"
+enum = ["auto", "calibre", "imagemagick"]
+default = "auto"
+
+[verbs.resize.input.properties.format]
+type = "string"
+enum = ["text", "json"]
+default = "text"
+
+[verbs.resize.input.properties.json]
+type = "string"
+description = "Also write the JSON report to this file"
+
+[verbs.resize.input.properties.quiet]
+type = "boolean"
+default = false
