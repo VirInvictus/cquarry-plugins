@@ -1314,31 +1314,11 @@ if __name__ == "__main__":
     unittest.main()
 
 
-@unittest.skipUnless(HOST_AVAILABLE, "the calibrequarry host is not installed")
-class DiagnosticUuidProbe(ReconcileReceiptTests):
-    """TEMPORARY runner probe for the CI foreign-receipt failures. Do not land."""
+def _sha_of(path: Path) -> str:
+    import hashlib
 
-    def test_probe_library_uuids(self):
-        import sys
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
-        from cquarry.preservation import PreservationStore
 
-        root, new_digest = self._changed_replica()
-        baseline_digest = _sha_of(self.live_path)
-        x1 = self._library_uuid()
-        ledger = self._ledger(baseline_digest, new_digest)
-        round_trip = PreservationStore(str(ledger)).read(library_uuid=x1)
-        x2 = self._library_uuid()
-        code, payload = self._reconcile(
-            "--replica", f"a={root}", "--receipts", str(ledger)
-        )
-        x3 = self._library_uuid()
-        print(
-            f"PROBE x1={x1!r} x2={x2!r} x3={x3!r} "
-            f"roundtrip_receipts={len(round_trip.receipts)} "
-            f"roundtrip_foreign={len(round_trip.foreign_lines)} "
-            f"counts={payload['counts']} "
-            f"receipts_section={payload['receipts']}",
-            file=sys.stderr,
-            flush=True,
-        )
+if __name__ == "__main__":
+    unittest.main()
