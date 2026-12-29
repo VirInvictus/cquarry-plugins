@@ -20,6 +20,7 @@ from tests._harness import (
     PluginTestCase,
     db_connect,
     load_plugin,
+    run_plugin_verb,
     write_epub_fixture,
 )
 
@@ -218,6 +219,75 @@ class ScanTests(PluginTestCase):
         self.assertIn("defects", payload)
         self.assertIn("validators_skipped", payload)
 
+    def test_a_damaged_catalogue_row_never_stops_the_sweep(self):
+        _install_format(self.scratch, 1, "EPUB", b"placeholder")
+        _install_format(self.scratch, 2, "PDF", _healthy_pdf_bytes())
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET path = '../escape' WHERE id = 1")
+        code, out, err = self.run_verb(
+            ["scan", "--format", "json"], capabilities=("read",)
+        )
+        payload = json.loads(out)
+        self.assertEqual(code, 1, err or out)
+        catalogue = [d for d in payload["defects"] if d["check"] == "CATALOGUE"]
+        self.assertEqual([(d["book_id"], d["format"]) for d in catalogue], [(1, "")])
+        self.assertEqual([d for d in payload["defects"] if d["book_id"] == 2], [])
+
+    def test_a_tiny_file_gets_a_real_magic_verdict(self):
+        # A file smaller than the tail window still reports its magic, not
+        # a seek error (#212).
+        _install_format(self.scratch, 1, "PDF", b"not a pdf")
+        code, out, _err = self.run_verb(
+            ["scan", "--format", "json"], capabilities=("read",)
+        )
+        payload = json.loads(out)
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            [(d["check"], d["detail"]) for d in payload["defects"]],
+            [("MAGIC", "no %PDF- magic")],
+        )
+
+    def test_an_unwritable_report_parent_refuses_before_the_pass(self):
+        if os.geteuid() == 0:
+            self.skipTest("root writes anywhere; the refusal is untestable")
+        _install_format(
+            self.scratch,
+            1,
+            "EPUB",
+            writer=lambda p: write_epub_fixture(p, "healthy"),
+        )
+        locked = self.tmp / "locked"
+        locked.mkdir()
+        locked.chmod(0o500)
+        self.addCleanup(locked.chmod, 0o700)
+        with mock.patch("zipfile.ZipFile.testzip") as read:
+            code, out, err = self.run_verb(
+                ["scan", "--json", str(locked / "report.json")],
+                capabilities=("read",),
+            )
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("not writable", err)
+        read.assert_not_called()
+
+    def test_a_regular_file_ancestor_refuses_the_report(self):
+        blocker = self.tmp / "blocker.txt"
+        blocker.write_text("a file, not a directory")
+        code, out, err = self.run_verb(
+            ["scan", "--json", str(blocker / "report.json")],
+            capabilities=("read",),
+        )
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("non-directory", err)
+
+    def test_a_symlink_in_the_library_refuses_the_report(self):
+        planted = self.scratch.parent / "planted-report.json"
+        planted.symlink_to(self.tmp / "outside.json")
+        code, out, err = self.run_verb(
+            ["scan", "--json", str(planted)], capabilities=("read",)
+        )
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("inside the library", err)
+
 
 @unittest.skipUnless(HOST_AVAILABLE, "the calibrequarry host is not installed")
 class BaselineTests(PluginTestCase):
@@ -236,9 +306,7 @@ class BaselineTests(PluginTestCase):
         payload = json.loads(self.report.read_text(encoding="utf-8"))
         return code, payload
 
-    def _manifest(self) -> dict:
-        import json as _json
-
+    def _manifest_path(self) -> Path:
         from cquarry_cli.plugins.gates import PluginContext
 
         with PluginContext(
@@ -248,8 +316,12 @@ class BaselineTests(PluginTestCase):
             dry_run=True,
             backup_dir=None,
         ) as ctx:
-            path = ctx.cache_dir() / f"integrity-{ctx.library_key()}.json"
-            return _json.loads(path.read_text(encoding="utf-8"))
+            return ctx.cache_dir() / f"integrity-{ctx.library_key()}.json"
+
+    def _manifest(self) -> dict:
+        import json as _json
+
+        return _json.loads(self._manifest_path().read_text(encoding="utf-8"))
 
     def test_first_pass_records_new_and_update_writes_the_manifest(self):
         code, payload = self._baseline("--update")
@@ -395,6 +467,49 @@ class BaselineTests(PluginTestCase):
         code, payload = self._baseline("--update")
         self.assertEqual(code, 0)
         self.assertEqual(payload["counts"]["new"], 1)
+
+    def test_a_damaged_catalogue_row_is_unreadable_not_fatal(self):
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET path = '../escape' WHERE id = 1")
+        code, payload = self._baseline()
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["unreadable"], 1)
+        row = payload["rows"][0]
+        self.assertEqual((row["book_id"], row["status"]), (1, "UNREADABLE"))
+
+    def test_an_update_preserves_a_damaged_books_entries(self):
+        self._baseline("--update")
+        before = self._manifest()["entries"]
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET path = '../escape' WHERE id = 1")
+        code, payload = self._baseline("--update")
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["unreadable"], 1)
+        self.assertEqual(self._manifest()["entries"], before)
+
+    def test_a_corrupt_manifest_refuses_and_is_never_reset(self):
+        self._baseline("--update")
+        manifest = self._manifest_path()
+        manifest.write_text("{not json", encoding="utf-8")
+        code, _out, err = self.run_verb(["baseline"], capabilities=("read",))
+        self.assertEqual(code, 2)
+        self.assertIn("corrupt", err)
+        code, _out, err = self.run_verb(
+            ["baseline", "--update", "--format", "json", "--json", str(self.report)],
+            capabilities=("read",),
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(manifest.read_text(encoding="utf-8"), "{not json")
+
+    def test_a_non_mapping_entries_manifest_refuses(self):
+        self._baseline("--update")
+        self._manifest_path().write_text(
+            json.dumps({"manifest_schema_version": 1, "entries": ["1:EPUB"]}),
+            encoding="utf-8",
+        )
+        code, _out, err = self.run_verb(["baseline"], capabilities=("read",))
+        self.assertEqual(code, 2)
+        self.assertIn("entries", err)
 
 
 if __name__ == "__main__":
@@ -574,6 +689,106 @@ class ReconcileTests(PluginTestCase):
         )
         self.assertTrue(all("human decision" in line for line in payload["plan"]))
         self.assertEqual(payload["counts"]["unexpected_change"], 0)
+
+    def _reconcile_via(self, db_path: Path, *argv) -> tuple[int, dict, str]:
+        """One reconcile against a db path this harness does not own, so a
+        symlinked library root can be exercised end to end."""
+        from cquarry_cli.plugins.gates import PluginContext
+
+        out, err = io.StringIO(), io.StringIO()
+        report = self.tmp / f"reconcile-{db_path.parent.name}.json"
+        with (
+            PluginContext(
+                plugin_name=PLUGIN_DIR_NAME,
+                capabilities=("read",),
+                db_path=str(db_path),
+                dry_run=True,
+                backup_dir=None,
+            ) as _ctx,
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = run_plugin_verb(
+                self.manifest(),
+                _ctx,
+                ["reconcile", *argv, "--format", "json", "--json", str(report)],
+            )
+        payload = (
+            json.loads(report.read_text(encoding="utf-8")) if report.exists() else {}
+        )
+        return code, payload, err.getvalue()
+
+    def test_a_damaged_catalogue_row_never_stops_reconcile(self):
+        root = self._replica_root("a")
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET path = '../escape' WHERE id = 1")
+        code, payload = self._reconcile("--replica", f"a={root}")
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["unknown"], 1)
+        row = payload["rows"][0]
+        self.assertEqual((row["book_id"], row["status"]), (1, "UNKNOWN"))
+
+    def test_reconcile_survives_a_symlinked_library_path(self):
+        link = self.tmp / "symlib"
+        link.symlink_to(self.scratch.parent, target_is_directory=True)
+        root = self._replica_root("a")
+        code, payload, err = self._reconcile_via(
+            link / self.scratch.name, "--replica", f"a={root}", "--domain", "a=nas"
+        )
+        self.assertEqual(code, 0, err or json.dumps(payload.get("flags")))
+        self.assertEqual(payload["counts"]["confirmed"], 1)
+
+    def test_a_single_disagreeing_replica_is_not_match_corrupt(self):
+        root = self._replica_root("a", payload=b"corrupt identical bytes")
+        code, payload = self._reconcile("--replica", f"a={root}")
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["unexpected_change"], 1)
+        self.assertFalse([f for f in payload["flags"] if f.startswith("match-corrupt")])
+
+    def test_a_bad_receipts_path_spares_the_checkpoint(self):
+        # An interrupted reconcile leaves a resumable checkpoint; an invalid
+        # --receipts must not destroy it (#212).
+        root = self._replica_root("a")
+        checkpoint_mod = sys.modules[plugin.Checkpoint.__module__]
+        real_sha = checkpoint_mod.sha256_file
+        read = []
+
+        def counting(path):
+            read.append(path.name)
+            if len(read) > 1:
+                raise KeyboardInterrupt
+            return real_sha(path)
+
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            self.make_context(capabilities=("read",)) as context,
+            mock.patch.object(checkpoint_mod, "sha256_file", counting),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            self.cache = context.cache_dir()
+            with contextlib.suppress(KeyboardInterrupt):
+                plugin.register(context)["reconcile"](
+                    context, ["--replica", f"a={root}", "--format", "json"]
+                )
+        progress = next(self.cache.glob("progress-reconcile-*"))
+        lines_before = progress.read_text(encoding="utf-8").splitlines()
+        self.assertGreaterEqual(len(lines_before), 2)
+        code, _out, err = self.run_verb(
+            [
+                "reconcile",
+                "--replica",
+                f"a={root}",
+                "--receipts",
+                str(self.tmp / "absent.jsonl"),
+            ],
+            capabilities=("read",),
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--receipts", err)
+        self.assertEqual(
+            progress.read_text(encoding="utf-8").splitlines(), lines_before
+        )
 
 
 class ResumeTests(PluginTestCase):
@@ -798,6 +1013,21 @@ class RestorationRequestTests(PluginTestCase):
                 self.assertIn(message, err)
         self.assertEqual(existing.read_text(encoding="utf-8"), "keep")
 
+    def test_a_broken_symlink_request_refuses_before_the_pass(self):
+        # lexists, not exists: a dangling link is not a new file (#212).
+        dangling = self.tmp / "dangling-request.json"
+        dangling.symlink_to(self.tmp / "nowhere.json")
+        code, report, err = self._reconcile(
+            "--restore",
+            "1:EPUB",
+            "--restore-request",
+            str(dangling),
+        )
+        self.assertEqual((code, report), (2, {}))
+        self.assertIn("new file", err)
+        self.assertFalse(dangling.exists())
+        self.assertFalse((self.tmp / "nowhere.json").exists())
+
     def test_a_scoped_pass_leaves_other_books_alone(self):
         _code, report, _err = self._reconcile("--ids", "1")
         self.assertEqual(report["counts"]["unverified_new"], 0)
@@ -828,6 +1058,22 @@ class ReconcileReceiptTests(ReconcileTests):
         with db_connect(self.scratch) as conn:
             return conn.execute("SELECT uuid FROM books WHERE id = 1").fetchone()[0]
 
+    def _library_uuid(self) -> str:
+        """The scratch library's own UUID: receipts from any other library
+        are foreign lines, never links (#210)."""
+        from cquarry_cli.plugins.gates import PluginContext
+
+        with PluginContext(
+            plugin_name=PLUGIN_DIR_NAME,
+            capabilities=("read",),
+            db_path=str(self.scratch),
+            dry_run=True,
+            backup_dir=None,
+        ) as ctx:
+            uuid = ctx.db.get_library_uuid()
+        assert uuid
+        return uuid
+
     def _ledger(
         self,
         baseline_digest: str,
@@ -835,13 +1081,16 @@ class ReconcileReceiptTests(ReconcileTests):
         *,
         new_provenance: str = "derived",
         chain: bool = True,
+        outcome: str = "completed",
+        library_uuid: str | None = None,
     ) -> Path:
         from cquarry.preservation import EventObject, PreservationStore, make_receipt
 
         uuid = self._book_uuid()
+        owner = library_uuid if library_uuid is not None else self._library_uuid()
         store = PreservationStore(str(self.tmp / "receipts.jsonl"))
         first = make_receipt(
-            library_uuid="scratch-lib",
+            library_uuid=owner,
             record_uuid=uuid,
             action="format_created",
             outcome="completed",
@@ -856,10 +1105,10 @@ class ReconcileReceiptTests(ReconcileTests):
         )
         store.append(first)
         second = make_receipt(
-            library_uuid="scratch-lib",
+            library_uuid=owner,
             record_uuid=uuid,
             action="repair",
-            outcome="completed",
+            outcome=outcome,
             completed="2026-12-28T00:01:00+00:00",
             predecessors=(first.event_id,) if chain else (),
             objects=(
@@ -887,7 +1136,7 @@ class ReconcileReceiptTests(ReconcileTests):
         uuid = self._book_uuid()
         store = PreservationStore(str(self.tmp / "receipts.jsonl"))
         first = make_receipt(
-            library_uuid="scratch-lib",
+            library_uuid=self._library_uuid(),
             record_uuid=uuid,
             action="format_created",
             outcome="completed",
@@ -902,7 +1151,7 @@ class ReconcileReceiptTests(ReconcileTests):
         )
         store.append(first)
         second = make_receipt(
-            library_uuid="scratch-lib",
+            library_uuid=self._library_uuid(),
             record_uuid=uuid,
             action="repair",
             outcome="completed",
@@ -928,6 +1177,8 @@ class ReconcileReceiptTests(ReconcileTests):
         self.assertEqual(row["baseline_sha256"], baseline_digest)
         self.assertIsNotNone(payload["receipts"])
         self.assertEqual(payload["receipts"]["receipts_read"], 2)
+        self.assertEqual(payload["receipts"]["foreign_lines"], 0)
+        self.assertFalse([f for f in payload["flags"] if f.startswith("match-corrupt")])
 
     def test_a_receipted_library_change_is_not_undone(self):
         root = self._replica_root("a")
@@ -1003,6 +1254,55 @@ class ReconcileReceiptTests(ReconcileTests):
         self.assertEqual(code, 0, json.dumps(payload["flags"]))
         self.assertTrue(any("torn ledger line" in f for f in payload["flags"]))
 
+    def test_foreign_library_receipts_never_link(self):
+        root, new_digest = self._changed_replica()
+        ledger = self._ledger(
+            _sha_of(self.live_path), new_digest, library_uuid="another-library"
+        )
+        code, payload = self._reconcile(
+            "--replica", f"a={root}", "--receipts", str(ledger)
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["unexpected_change"], 1)
+        self.assertEqual(payload["counts"]["expected_change"], 0)
+        self.assertEqual(payload["receipts"]["foreign_lines"], 2)
+        self.assertTrue(any("foreign-library" in f for f in payload["flags"]))
+
+    def test_a_failed_receipt_never_links(self):
+        root, new_digest = self._changed_replica()
+        ledger = self._ledger(_sha_of(self.live_path), new_digest, outcome="failed")
+        code, payload = self._reconcile(
+            "--replica", f"a={root}", "--receipts", str(ledger)
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["unexpected_change"], 1)
+        self.assertEqual(payload["counts"]["expected_change"], 0)
+
+    def test_a_matching_corrupt_pair_still_flags_beside_a_receipt(self):
+        reviewed = b"reviewed new bytes"
+        root_r = self._replica_root("r", payload=reviewed)
+        corrupt = b"corrupt identical bytes"
+        root_a = self._replica_root("a", payload=corrupt)
+        root_b = self._replica_root("b", payload=corrupt)
+        ledger = self._ledger(
+            _sha_of(self.live_path), hashlib.sha256(reviewed).hexdigest()
+        )
+        code, payload = self._reconcile(
+            "--replica",
+            f"r={root_r}",
+            "--replica",
+            f"a={root_a}",
+            "--replica",
+            f"b={root_b}",
+            "--receipts",
+            str(ledger),
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["counts"]["expected_change"], 1)
+        self.assertEqual(payload["counts"]["unexpected_change"], 2)
+        flag = next(f for f in payload["flags"] if f.startswith("match-corrupt"))
+        self.assertIn("(a, b)", flag)
+
 
 def _sha_of(path: Path) -> str:
     import hashlib
@@ -1012,3 +1312,33 @@ def _sha_of(path: Path) -> str:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HOST_AVAILABLE, "the calibrequarry host is not installed")
+class DiagnosticUuidProbe(ReconcileReceiptTests):
+    """TEMPORARY runner probe for the CI foreign-receipt failures. Do not land."""
+
+    def test_probe_library_uuids(self):
+        import sys
+
+        from cquarry.preservation import PreservationStore
+
+        root, new_digest = self._changed_replica()
+        baseline_digest = _sha_of(self.live_path)
+        x1 = self._library_uuid()
+        ledger = self._ledger(baseline_digest, new_digest)
+        round_trip = PreservationStore(str(ledger)).read(library_uuid=x1)
+        x2 = self._library_uuid()
+        code, payload = self._reconcile(
+            "--replica", f"a={root}", "--receipts", str(ledger)
+        )
+        x3 = self._library_uuid()
+        print(
+            f"PROBE x1={x1!r} x2={x2!r} x3={x3!r} "
+            f"roundtrip_receipts={len(round_trip.receipts)} "
+            f"roundtrip_foreign={len(round_trip.foreign_lines)} "
+            f"counts={payload['counts']} "
+            f"receipts_section={payload['receipts']}",
+            file=sys.stderr,
+            flush=True,
+        )
