@@ -4,7 +4,7 @@
 
 schema = 1
 name = "verify_formats"
-version = "0.5.0"
+version = "0.5.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read"]
@@ -16,10 +16,10 @@ cquarry = ">=3.4.0"  # cquarry.preservation (receipts) landed in v3.4.0
 calibrequarry = ">=5.13.2"  # stable verb JSON envelopes carry version+output schemas
 
 [upstream]
-source = "https://github.com/VirInvictus/CalibreQuarry"
-plugin = "scripts/verify_formats.py"
-version = "3.102.0"
-license = "MIT"
+source = "https://github.com/VirInvictus/cquarry-plugins"
+plugin = "verify_formats"
+version = "0.1.0"
+license = "GPL-3.0-only"
 derivation = "original"
 
 [verify]

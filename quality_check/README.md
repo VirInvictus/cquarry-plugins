@@ -1,7 +1,8 @@
 # quality_check
 
 A 1:1 port of kiwidude68's **Quality Check** calibre plugin for the
-CalibreQuarry plugin system.
+CalibreQuarry plugin system. See the [plugin table](../README.md#plugins)
+for minimum host and engine versions.
 
 ## Upstream provenance (attribution)
 
@@ -20,79 +21,114 @@ structure and style, MOBI/AZW EXTH checks, and metadata quality, plus the
 saved-regex ePub content search and the fix actions (author formats, stored
 sizes, MOBI ASIN/cdetype). Upstream's GUI idioms map to CLI twins: the check
 results display becomes the audit report; the fixes become verbs behind the
-host's write gates. The save-to-disk orphan cleanup stays declined on
-upstream's own warning (never run against the calibre library itself).
+host's write gates. The parity ledger rows live in
+[`docs/crosswalk.md`](../docs/crosswalk.md).
 
-Use either `--ids` or `--search` to select books. The EPUB family flags
-damaged archives and reports unexpected check errors. EPUB search continues
-past unreadable members and searches both representations with
-`--scope html,plaintext`. A page, stylesheet, or package file that
-expands past 32 MiB is not loaded. A check that needs it is listed under
-check errors, not as a finding, and EPUB search names the skipped member.
+## Usage
 
-## Status
+```text
+cquarry plugin run --library METADATA_DB quality_check check --family metadata
+cquarry plugin run --library METADATA_DB quality_check fix --key fix_title_sort --ids 21,22
+cquarry plugin run --library METADATA_DB --apply --backup-dir BACKUPS quality_check fix --key fix_title_sort --ids 21,22
+cquarry plugin run --library METADATA_DB quality_check search-epub --pattern 'lorem ipsum'
+cquarry plugin run --library METADATA_DB quality_check exclude --check check_title_case --add 21
+```
 
-See the [plugin table](../README.md#plugins) for minimum host and engine
-versions.
-Cover dimension and aspect checks skip malformed JPEG frame headers.
+- `check`, `fix`, and `search-epub` select books with `--id` or `--ids`
+  (repeatable and comma-separated), or with `--search EXPR`. A blank selector
+  is refused.
+- All four verbs accept `--format text|json`, `--json FILE`, and `--quiet`.
+- `check` and `search-epub` also accept `--output PATH` to write the report to
+  a file, or `--page` for interactive text.
 
-Verbs:
+## check
 
-- `check [--family all|metadata|missing|covers|mobi|epub] [--ids ID,... | --search QUERY] [--max-tags N] [--initials-mode A.B.] [--cover-mode no-cover|size|dimensions|aspect] [--format text|json]`:
-  runs the full check battery (19 metadata checks including language-aware
-  `check_title_sort`, 11 missing-data saved searches, 4 cover modes, 4 MOBI/AZW
-  EXTH checks, and 41 EPUB structure/jacket/cover/conversion/style checks).
-  `--max-tags` defaults to 5. For cover checks, use `--cover-size KIB`, `--cover-width PX` and/or
-  `--cover-height PX`, or `--cover-aspect WIDTH_OVER_HEIGHT`. Select a
-  comparison with `--cover-op` (default `lt`): use `lt` or `gt` for size, and
-  `lt`, `gt`, `eq`, or `neq` for dimensions and aspect ratio. The aspect
-  ratio defaults to 0.66.
-  `--cover-tolerance PERCENT` sets the aspect ratio tolerance (default 10).
-  Use positive, finite values for size and aspect ratio. The tolerance
-  must be finite and non-negative. Use zero for an exact match.
-  Damaged EPUB members produce an archive-corruption finding. Both
-  replaceable-cover checks skip protected EPUBs.
-- `fix --key KEY [--ids ID,... | --search QUERY] [--initials-mode A.B.] [--format text|json]`:
-  dry-run by default; `--apply` executes behind the host's WriteGate and
-  mandatory out-of-tree backup rail. `fix_swap_author_names`,
-  `fix_reformat_initials`, `fix_ascii_authors`, their aliases, and
-  `fix_mobi_asin` require `--ids` or `--search` and exit 2 without one. The
-  other keys cover the whole library by default. Supported keys: `fix_swap_author_names`,
-  `fix_reformat_initials` (alias `fix_author_initials`), `fix_ascii_authors`
-  (alias `fix_author_ascii`), `fix_author_sort`, `fix_title_sort`,
-  `check_fix_book_size`, `fix_mobi_asin` (atomic stdlib EXTH 113/504/501
-  updater plus stored-size refresh), `fix_normalize_fields` (NFC
-  normalization across writable fields, including `title` and text
-  custom columns. With `--ids` or `--search`, built-in tag and series
-  renames affect only selected books; without a selector, normalization
-  covers the whole library. Editable custom series and normalized text
-  columns normalize through scoped entity renames that retain their
-  indices, non-normalized text keeps the per-book gated write, and
-  non-NFC values in read-only columns are reported as deferred), and
-  `check_fix_book_paths` (preview or apply folder and format-name repair
-  through WriteGate). MOBI EXTH repair stages a copy and applies it through
-  the same gate, which verifies the original and updates the stored size.
-  Preview and apply skip unsupported MOBI headers before planning a repair.
-  `fix_normalize_notes` plans the whole-sidecar NFC pass through the host's
-  notes gate and applies it behind the snapshot rail; selectors do not
-  narrow the whole-library pass, and an absent or already-normalized
-  sidecar is a no-op.
-  `cleanup_opf_files` stays declined per upstream's warning.
-  Fixes process each book once. ASCII author repair defers names without a
-  nonblank ASCII form. Initials formatting keeps honorifics, suffixes,
-  and punctuation.
-- `search-epub --pattern REGEX [--scope html,plaintext,css,opf,ncx,zip] [--case-sensitive] [--all-matches] [--exclude-matches] [--ids ID,... | --search QUERY] [--format text|json]`:
-  saved-regex content and archive-entry search with 25-character context.
-  Matching is case-insensitive by default.
-  `search-epub --history` lists up to ten distinct recent search patterns,
-  newest first.
-- `exclude --list [--check KEY] | --check KEY --add ID | --check KEY --remove ID [--format text|json]`:
-  per-library check exclusions. Supply a key from [Check keys](#check-keys)
-  and at most one action. Missing-data checks are non-excludable.
-  Exclusions follow the library UUID when available, with a fallback to
-  existing path-keyed settings.
+`--family` is `all` (default), `metadata`, `missing`, `covers`, `mobi`, or
+`epub`. The battery has 19 metadata checks, including a language-aware
+`check_title_sort`, 11 missing-data searches, 4 cover modes, 4 MOBI/AZW EXTH
+checks, and 41 EPUB checks.
 
-### Check keys
+- `--max-tags` sets the limit for `check_excess_tags` (default 5).
+- `--initials-mode` accepts `A.B.` (default), `A. B.`, `A B`, or `AB`.
+
+The EPUB checks flag damaged archives. An unexpected error in a check is listed
+under check errors, not as a finding. So is a page, stylesheet, or package file
+that expands past 32 MiB, which is not loaded. Both replaceable-cover checks
+skip protected EPUBs.
+
+### Covers
+
+`--family all` includes cover checks only when you give a cover mode or
+threshold. `--family covers` checks for missing covers unless you give one.
+
+| `--cover-mode` | Options | `--cover-op` |
+|---|---|---|
+| `no-cover` | none | none |
+| `size` | `--cover-size KIB` | `lt`, `gt` |
+| `dimensions` | `--cover-width PX`, `--cover-height PX`, or both | `lt`, `gt`, `eq`, `neq` |
+| `aspect` | `--cover-aspect WIDTH_OVER_HEIGHT` (default 0.66), `--cover-tolerance PERCENT` (default 10) | `lt`, `gt`, `eq`, `neq` |
+
+A threshold selects its mode by itself. `--cover-op` defaults to `lt`. Size and
+aspect ratio must be positive and finite. The tolerance must be finite and not
+negative; use zero for an exact match. Dimension and aspect checks skip
+malformed JPEG frame headers.
+
+## fix
+
+`fix --key KEY` is a dry run until you add the host's `--apply` and
+`--backup-dir`. The backup must be outside the library. The legacy `--dry-run`
+flag still works but is deprecated and will be removed; omit `--apply` instead.
+
+| Key | What it repairs |
+|---|---|
+| `fix_swap_author_names` | Swaps "First Last" and "Last, First". Needs a selection |
+| `fix_reformat_initials` (alias `fix_author_initials`) | Author initials, in the `--initials-mode` style. Keeps honorifics, suffixes, and punctuation. Needs a selection |
+| `fix_ascii_authors` (alias `fix_author_ascii`) | Author names to ASCII. Defers a name without a nonblank ASCII form. Needs a selection |
+| `fix_mobi_asin` | ASIN and type fields in MOBI/AZW files (EXTH 113, 504, and 501), and the stored size. Needs a selection |
+| `fix_author_sort`, `fix_title_sort` | Stored sort values |
+| `check_fix_book_size` | Stored format sizes |
+| `check_fix_book_paths` | Book folders and format file names |
+| `fix_normalize_fields` | Text fields to Unicode NFC |
+| `fix_normalize_notes` | Category notes to Unicode NFC |
+
+A key that needs a selection exits 2 without `--ids` or `--search`. The others
+cover the whole library by default. Each book is processed once.
+
+- **`fix_mobi_asin`** edits a copy and replaces the original through the host's
+  WriteGate, which verifies the original first. Files with unsupported headers
+  are skipped.
+- **`fix_normalize_fields`** covers writable fields, including `title` and text
+  custom columns. A selection limits tag, series, and custom column renames to
+  those books, and series keep their indices. Values in read-only columns are
+  reported as deferred.
+- **`fix_normalize_notes`** always covers every note, because selectors do not
+  narrow it. A missing or already normalized notes database is a no-op.
+- Upstream's `cleanup_opf_files` is declined on upstream's own warning never to
+  run it against the calibre library itself.
+
+## search-epub
+
+`search-epub --pattern REGEX` searches EPUB contents and shows 25 characters of
+context around a match.
+
+- `--scope` takes any of `html,plaintext,css,opf,ncx,zip` (default `html`).
+  With `html,plaintext`, both forms of the text are searched.
+- Matching ignores case unless you pass `--case-sensitive`.
+- `--all-matches` shows every match instead of the first.
+- `--exclude-matches` lists the books where nothing matched.
+- `--history` lists up to ten distinct recent patterns, newest first.
+
+Unreadable members are reported and the search continues. A member that expands
+past 32 MiB is named and skipped.
+
+## exclude
+
+`exclude --check KEY --add ID` stops one check from flagging one book, and
+`--remove ID` undoes that. `--list` shows the exclusions, for one check if you
+add `--check KEY`. Use one action per call. Exclusions are stored by library
+UUID when there is one, with a fallback to existing path-keyed settings.
+
+## Check keys
 
 These are the names `check` reports and `exclude --check` accepts. The
 `check_missing_...` keys cannot be excluded.
@@ -127,17 +163,5 @@ These are the names `check` reports and `exclude --check` accepts. The
   `check_epub_unmanifested_files`, `check_epub_unused_css`,
   `check_epub_unused_images`, `check_epub_xpgt_margins`
 
-`check` and `search-epub` support `--output PATH` for a guarded export or
-`--page` for interactive text. Both reject explicitly empty book selectors.
-
-## Locking note (`cquarry >= 1.29.9`)
-
-When Calibre holds a write lock past `cquarry`'s `SNAPSHOT_LEASH` (10 seconds),
-opening the library raises `sqlite3.OperationalError` rather than falling back
-to an unsafe raw file copy. Close Calibre before running `quality_check`.
-The parity ledger rows live in `docs/crosswalk.md` at the repository root.
-
-All four verbs accept `--json FILE` and `--quiet`. Select books with
-`--id` or `--ids` where a verb has a book selector. `check --family all`
-includes cover checks only when a cover mode or threshold is supplied.
-`--initials-mode` accepts `A.B.`, `A. B.`, `A B`, or `AB`.
+If Calibre is busy writing, see
+[Locking behavior](../README.md#locking-behavior).

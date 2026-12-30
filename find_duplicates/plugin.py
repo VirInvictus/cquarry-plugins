@@ -9,7 +9,7 @@
 # becomes a local accent strip that keeps other alphabets; the soundex implementation is
 # upstream's Jorgensen public-domain port; per-library exemption storage
 # moves from the library database's namespaced preferences to the plugin's
-# own config (keyed by the absolute library path), so the GUI plugin's and
+# own config (keyed by the library UUID), so the GUI plugin's and
 # this plugin's exemption sets are independent; the tags soundex length
 # quirk (upstream's tags matcher reading the publisher length) is the
 # recorded deliberate correction. Provenance: README.md and spec.md.
@@ -24,19 +24,20 @@ Verbs (dry-run by default; mutating verbs require --apply):
           [--author-match M]  [--identifier-type isbn]
           [--soundex-title N] [--soundex-author N]  [--include-languages]
           [--ids ID,...]  [--search QUERY]  [--sort title|count]
+          [--prefer CRITERIA,...]  [--output PATH | --page]
           [--format text|json]  [--against PATH]
   exempt  --books ID,ID... | --authors A[,A...] | --list
           | --remove INDEX [--kind book|author] | --clear
           [--format text|json]
-  merge   --keeper ID --ids ID,... [--fields F,...] [--dry-run]
+  merge   --keeper ID --ids ID,... [--fields F,...] [--trash]
           [--format text|json]
   remove-duplicate-formats (--ids ID,... | --search QUERY) [--format FMT]
-          [--dry-run] [--output-format text|json]
-  delete  (--ids ID,... | --search QUERY) [--dry-run] [--format text|json]
+          [--trash] [--output-format text|json]
+  delete  (--ids ID,... | --search QUERY) [--trash] [--format text|json]
   variations [--item authors|series|publishers|tags]
           [--match similar|soundex|fuzzy] [--format text|json]
   rename  --kind authors|series|publishers|tags --from OLD --to NEW
-          [--dry-run] [--format text|json]
+          [--ids ID,... | --search QUERY] [--format text|json]
 
 Group reports replace upstream's marked-book highlighting; exemptions
 persist in this plugin's config keyed per library, where upstream uses

@@ -2,7 +2,7 @@
 
 Match a book list from Goodreads, StoryGraph, LibraryThing, a spreadsheet, or
 a text file against the library. Update the books you have, and add empty
-entries for missing books in a series.
+entries for missing ones.
 
 ## Upstream provenance (attribution)
 
@@ -40,10 +40,9 @@ The fields are `title`, `authors`, `series`, `series_index`, `publisher`,
 `pubdate`, `rating`, `tags`, `languages`, `comments`, `identifier:TYPE`, and
 `#custom_column`. `author` and `isbn` are short for `authors` and
 `identifier:isbn`. For a custom series, `#name_index` holds the number.
-Separate several authors with `&`. `--update series_index` is rejected: the
-`series` field writes the index itself, so the list carries the series and
-the import derives the number. `--delimiter`, `--encoding`, `--no-quotes`,
-and `--no-header` describe unusual files.
+Separate several authors with `&`. `--delimiter`, `--encoding`, `--no-quotes`,
+and `--no-header` describe unusual files. `--reverse` reads the list from its
+end.
 
 **JSON.** An array of objects, or `{"books": [...]}`, with the same names.
 
@@ -84,16 +83,17 @@ They count the header, but not line breaks inside a cell.
 
 - `--update FIELD,...` copies those fields to matched books. An empty cell
   changes nothing, and neither does a rating of 0 or a year before 1, which
-  Calibre cannot store. Other ratings are rounded to half stars.
+  Calibre cannot store. Other ratings are rounded to half stars. `series` also
+  writes the number from the list's `series_index` column, so `series_index` is
+  not a field you can name here.
 - `--add-tag TAG` tags every matched book. Tags are added to the ones a book
   has. `--replace-tags` with `--update tags` replaces them.
 - `--create-missing` adds an empty book for each missing row that has a
-  title. A row with a series creates into that series; a series-less row
-  creates a plain book (host 5.26.0's create action), which also carries
-  the row's ISBN when the list names one. A new book gets its title,
-  authors, series, identifiers, and publication date. Run the same `sync`
-  again to add tags
-  and the other fields, because it then matches.
+  title. The new book gets its title, authors, and publication date. A row with
+  a series also sets the series and its number, but not the ISBN or other
+  identifiers. A row without a series sets the identifiers. Run the same `sync`
+  again to add the fields you name with `--update`, `isbn` included, because the
+  row then matches the new book by title.
 - `--series-column LABEL` stores the series in that custom column.
 
 A tag, series, author, or publisher the library already has keeps the

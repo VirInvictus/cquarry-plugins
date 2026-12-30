@@ -7,7 +7,6 @@ What every upstream surface item becomes in this repository. Row dispositions:
   equivalent the host provides; behavior unchanged.
 - **extension**: a CLI capability upstream delegates to the GUI; implemented
   here behind the host's gates.
-- **planned**: upstream surface mapped to its intended CLI behavior before implementation.
 - **declined**: with the recorded reason. A deviation without a twin is
   recorded, never silent.
 
@@ -52,7 +51,7 @@ accepts common OCR dash variants.
 | Non-PDF spine windows `EPUB_FILE_SCANS` `((15,10,-5),(10,6,-4),(6,4,-2),(3,2,-1),(2,1,-1),(1,1,0))`, front forward / rear reversed / middle forward, stop on first hit (`nonpdf.py:17-22, 63-78`) | ported | Table carried verbatim; spine iteration via stdlib zip + OPF parsing through the host's file resolver instead of calibre's `EbookIterator`. |
 | Markup skipping + scan regex (`scan.py:17-20`: style blocks deleted, tags to `!`, the 9-22 char window ending in digit/x) | ported | Verbatim (pure logic). |
 | Cleanup: `-10 `/`-13 ` 4-char prefix strip, non-`[0-9X]` strip, all-identical-digit rejection (`scan.py:65-90`) | ported | Verbatim. |
-| Validation: ISBN-10 checksum unrestricted; ISBN-13 prefix gate (default `977/978/979`, comma-extended) then checksum; first ISBN-13 else first ISBN-10 (`scan.py:32-37`, calibre `check_isbn`) | ported | Checksum delegates to `cquarry.helpers.isbn_check_digit_is_valid` (`cquarry >= 1.32.0`); `--prefixes` sets the comma-separated list; the port does not read a plugin setting for it. |
+| Validation: ISBN-10 checksum unrestricted; ISBN-13 prefix gate (default `977/978/979`, comma-extended) then checksum; first ISBN-13 else first ISBN-10 (`scan.py:32-37`, calibre `check_isbn`) | ported | Checksum delegates to `cquarry.helpers.isbn_check_digit_is_valid`; `--prefixes` sets the comma-separated list; the port does not read a plugin setting for it. |
 | Classification: extracted / same-isbn / failed / no-format (`jobs.py:83-92, 101-131`) | ported | The four classes and the detail-line format carried into the report. |
 | Write: bulk `set_field('identifiers', ...)`, key `isbn`, identical-skip (`action.py:160-177`) | ported | Through the host WriteGate (`set_identifier` seams); identical-skip policy carried. |
 | Staleness re-check before apply (`action.py:132-159`) | substituted | The host's read-back verify owns this class; the plan names the snapshot. |
@@ -297,7 +296,7 @@ Shipped in v0.41.0.
 | Match by one identifier type or UUID, exact value | `--match-mode identifier --id-type TYPE` |
 | ISBN-10 and ISBN-13 are different values | Extension: compared as ISBN-13, and tried before the title by default |
 | Resolve page: choose a book, search again, clear a match | `--choose ROW=BOOKID`, `--choose ROW=none` |
-| Resolve page: add an empty book for an unmatched row | `sync --create-missing`, for rows with a series. Others are reported until the host has a gate for them (CalibreQuarry #510) |
+| Resolve page: add an empty book for an unmatched row | `sync --create-missing`, for rows with a title. A row without a series creates a plain book with its identifiers. Deviation: a book created in a series does not get its identifiers |
 | Update title, authors, series, publisher, date, rating, tags, comments, languages, identifiers, custom columns | `sync --update FIELD,...` through the matching `PlanGate` action |
 | Append or replace tags | Append by default, `--replace-tags` |
 | Series without a number becomes number 0 | Same for a new book. Deviation: a matched book keeps its number in the same series, or gets 1 in another |

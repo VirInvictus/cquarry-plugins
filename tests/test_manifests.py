@@ -185,7 +185,8 @@ class TestManifestContract(unittest.TestCase):
             with self.subTest(plugin=plugin_dir):
                 self.assertEqual(manifest["api_version"], 4)
                 floor = manifest["requires"]["calibrequarry"].removeprefix(">=")
-                self.assertGreaterEqual(tuple(map(int, floor.split("."))), (3, 101, 0))
+                # The shared report preflight needs 5.13.2 (#227).
+                self.assertGreaterEqual(tuple(map(int, floor.split("."))), (5, 13, 2))
 
     def test_upstream_provenance(self) -> None:
         for plugin_dir in PLUGIN_DIRS:

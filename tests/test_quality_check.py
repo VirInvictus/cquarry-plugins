@@ -845,7 +845,7 @@ class TestQualityCheckUnits(unittest.TestCase):
 class TestCheckKeyDocs(unittest.TestCase):
     def test_readme_lists_every_excludable_check(self) -> None:
         text = (REPO / "quality_check" / "README.md").read_text(encoding="utf-8")
-        section = text.split("### Check keys")[1].split("`check` and `search")[0]
+        section = text.split("## Check keys")[1].split("If Calibre is busy")[0]
         self.assertEqual(
             sorted(re.findall(r"`(check_[a-z_]+)`", section)),
             sorted(plugin.EXCLUDABLE_CHECKS),

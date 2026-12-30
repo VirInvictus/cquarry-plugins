@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.42.1. The plugin system is Phase 21 of the
+Updated as of v0.42.2. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -9,7 +9,26 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 - [ ] Revisit host-owned output validation and selection helpers when the
       plugin contract needs more shared behavior.
 - [ ] Consider an engine EPUB helper once callers agree on container, OPF,
-      and spine fallback rules (#34).
+      and spine fallback rules.
+- [ ] Keep a new book's identifiers when Import List creates it in a series.
+
+## Proposed
+
+Each links to its issue. None is scheduled.
+
+- New plugins: [Reading List port](https://github.com/VirInvictus/cquarry-plugins/issues/124),
+  [cover generator](https://github.com/VirInvictus/cquarry-plugins/issues/123), and
+  [EpubMerge port](https://github.com/VirInvictus/cquarry-plugins/issues/122).
+- Library Codes: [title and author lookup for books without an ISBN](https://github.com/VirInvictus/cquarry-plugins/issues/237).
+- Evidence and review tools:
+  [passage extraction](https://github.com/VirInvictus/cquarry-plugins/issues/133),
+  [author authority](https://github.com/VirInvictus/cquarry-plugins/issues/134),
+  [citations](https://github.com/VirInvictus/cquarry-plugins/issues/135),
+  [collection discovery](https://github.com/VirInvictus/cquarry-plugins/issues/136),
+  [companion resources](https://github.com/VirInvictus/cquarry-plugins/issues/137),
+  [KOReader annotations](https://github.com/VirInvictus/cquarry-plugins/issues/138), and
+  [review worklists](https://github.com/VirInvictus/cquarry-plugins/issues/129).
+- [Typed read-only contracts for agents](https://github.com/VirInvictus/cquarry-plugins/issues/139).
 
 ## Shipped
 
@@ -59,3 +78,4 @@ See [patchnotes](patchnotes.md) for release detail and issue references.
 | v0.41.5 | 2026-12-29 | Fix the audit wave's remaining per-plugin defects across ten plugins. |
 | v0.42.0 | 2026-12-29 | Unify report preflights on the host check, deprecate the legacy --dry-run flag, add Import List series-less creation, and extend the CLI contract tests. |
 | v0.42.1 | 2026-12-29 | Reject zero aspect ratios and extend cover threshold regression tests. |
+| v0.42.2 | 2026-12-30 | Correct the docs against the code, and regroup three plugin READMEs around usage. |
