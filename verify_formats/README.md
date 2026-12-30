@@ -108,6 +108,10 @@ again first.
 - 1: a scan defect, or a baseline or replica anomaly
 - 2: a usage or setup error
 
-This GPL-3.0-only plugin was adapted from
-[CalibreQuarry 3.102.0's verify_formats.py](https://github.com/VirInvictus/CalibreQuarry/blob/v3.102.0/scripts/verify_formats.py).
-The source is MIT-licensed. See [LICENSE.source](LICENSE.source).
+## Provenance
+
+- Source repository: [VirInvictus/cquarry-plugins](https://github.com/VirInvictus/cquarry-plugins)
+- License: GPL-3.0-only
+- Derivation class: `original`. The idea of one whole-library integrity pass
+  comes from the [beets](https://github.com/beetbox/beets) `badfiles` plugin
+  and [ebook-tools](https://github.com/na--/ebook-tools).

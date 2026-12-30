@@ -272,7 +272,7 @@ def _fields(args, results):
             name = {"author": "authors", "isbn": "identifier:isbn"}.get(name, name)
             if not name:
                 # An explicitly blank --update refuses (#226); omitting the
-                # flag still means every field the list carries.
+                # flag copies no fields.
                 raise ValueError("--update may not be blank")
             if name in fields:
                 continue
@@ -373,7 +373,7 @@ def sync(context, argv):
     parser.add_argument(
         "--create-missing",
         action="store_true",
-        help="add an empty book for each missing row that names a series",
+        help="add an empty book for each missing row that has a title",
     )
     parser.add_argument(
         "--series-column",

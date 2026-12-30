@@ -48,6 +48,8 @@ value = "Fiction.SciFi"
 - `replace` changes the whole value for `exact`, only the prefix for `prefix`,
   and each match for `regex`, where `\\1` in a quoted string refers to a group.
 - `split` and `add` need a field that holds several values.
+- The host never writes `#status`, `#reading_status`, or `#date_read`, so a rule
+  for one of them is refused.
 - Rules run from top to bottom, and each one sees the result of those above it.
 
 A file is refused when running it twice would give a different result from

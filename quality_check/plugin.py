@@ -17,7 +17,7 @@ Verbs (all dry-run safe; fixes demand --apply):
         [--max-tags N] [--initials-mode A.B.] [--cover-mode ...]
         [--format text|json]
   fix --key KEY [--ids ID,... | --search QUERY] [--initials-mode A.B.]
-        [--dry-run] [--format text|json]
+        [--format text|json]
   search-epub --pattern P [--scope html,plaintext,css,opf,ncx,zip]
         [--case-sensitive] [--all-matches] [--exclude-matches]
         [--ids ID,... | --search QUERY] [--format text|json]

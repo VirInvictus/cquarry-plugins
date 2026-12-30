@@ -1,6 +1,6 @@
 schema = 1
 name = "import_list"
-version = "0.2.0"
+version = "0.2.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -207,7 +207,7 @@ default = false
 [verbs.sync.input.properties.create-missing]
 type = "boolean"
 default = false
-description = "Add an empty book for each missing row that names a series"
+description = "Add an empty book for each missing row that has a title"
 
 [verbs.sync.input.properties.series-column]
 type = "string"

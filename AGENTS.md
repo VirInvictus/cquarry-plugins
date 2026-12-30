@@ -7,7 +7,8 @@ Per-project guidance. Overrides the global file where they conflict.
 The GPL-3 plugins monorepo for the CalibreQuarry plugin system. It ports
 kiwidude68's Quality Check, Extract ISBN, Find Duplicates, Count Pages, Modify
 EPUB, Manage Series, Resize Cover, and Import List, and includes original curation plugins
-adapted from the host's MIT scripts, plus `tag_mapper`, which was written here.
+adapted from the host's MIT scripts, plus `tag_mapper` and `verify_formats`,
+which were written here.
 The MIT host lives in `~/.gitrepos/CalibreQuarry`.
 Its roadmap and this repository's `spec.md` record the licensing and lane rules. **The import boundary is one-way: this repo's code may import the
 host's public APIs at runtime through the host; the MIT repositories never
@@ -36,7 +37,9 @@ import from here. No GPL bytes enter the MIT repos.**
   to route around the host's seams.
 - Floors (`requires.cquarry`, `requires.calibrequarry`) are re-pinned in the
   same commit that starts using the newer surface. The lint suite validates
-  structure and that the API 4 host floor is compatible.
+  structure and that every host floor is at least 5.13.2. CI's
+  `minimum-engine` job runs host 5.26.0, the Import List floor, so check the
+  5.13.2 floor by hand when a plugin adopts a newer host surface.
 - Plugins use the Python standard library in the host and load without pip.
   Count Pages and Modify EPUB use the installed Calibre CLI for upstream
   calculations and transforms. Manage Series uses it for ICU title sorting,

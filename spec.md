@@ -13,7 +13,8 @@ CLI twins. The CalibreQuarry host is MIT and lives in a separate repository; the
 host API; the host never imports from this repository), so the MIT license of
 the host and the GPL-3 license of these plugins coexist cleanly. Original
 curation plugins adapt author-owned CalibreQuarry scripts and use the same
-manifest and host gates. Tag Mapper was written here and has no script behind it.
+manifest and host gates. Tag Mapper and Verify Formats were written here and have
+no script behind them.
 
 ## Semantics
 
@@ -33,7 +34,7 @@ Every plugin declares itself in a `cquarry-plugin.toml` at its package root:
 | `description` | A single, nonempty line summarizing the plugin's supported work. |
 | `[requires]` | Minimum host and engine versions. Plugins that depend on catalogue, cover, or guarded format fixes declare the engine floor described below. |
 | `[upstream]` | Source repository, source plugin directory or script path, source version, license, and derivation class. A plugin written here names this repository, its own directory, and the version it first shipped with. |
-| `[verbs]` | One `[verbs.NAME]` table per registered verb, nonempty. `summary` names the verb's work; `effects` lists `library_read`, `library_write`, `file_write`, `network`; `scope` names what a selection covers (`none`, `optional`, `required`); an optional integer `version` tracks the verb's own contract. |
+| `[verbs]` | One `[verbs.NAME]` table per registered verb, nonempty. `summary` names the verb's work; `effects` lists `library_read`, `library_write`, `file_write`, `config_write` (settings kept by the plugin), `network`; `scope` names what a selection covers (`none`, `optional`, `required`); an optional integer `version` tracks the verb's own contract. |
 | `[verbs.NAME.input]` | The verb's flags as typed properties: `type` with optional `enum`, `minimum`, `maximum`, `default`; repeatable flags declare `type = "array"` with `items`, and `required` names the inputs the verb refuses to run without. The lint suite checks the declared flags, types, choices, and defaults against the live argparse parser. |
 | `[verbs.NAME.output]` | The report schema the verb emits. |
 | `[verify]` | Optional `probes` list of plugin verb and argument strings. The host runs each as a dry run against a fresh scratch library, never against the live library. Modify EPUB uses an empty selection so the probe can run without Calibre. |
@@ -46,14 +47,19 @@ defaulted:
 - `requires.cquarry`: the minimum supported cquarry engine. The host judges
   this against the engine the process actually imported (its `__version__`),
   never against distribution metadata, which can lag a checkout.
-- `requires.calibrequarry`: the minimum supported host. API 4 in this
-  repository requires CalibreQuarry 3.101.0 or newer.
+- `requires.calibrequarry`: the minimum supported host. Every plugin here
+  needs CalibreQuarry 5.13.2 or newer for the shared report check. Import List
+  needs 5.26.0 to create a book without a series.
+
+A host brings its own engine minimum. CalibreQuarry 5.13.2 requires cquarry
+3.4.0, and 5.26.0 requires 3.12.0, so a lower `requires.cquarry` states what the
+plugin itself uses and does not make an older engine installable.
 
 All three version gates (`schema`/`api_version` plus the two floors) are
 checked by the host at install, update, and load, naming the version found,
 the floor required, and the fix. In this repository, the floors are declared
 honestly and re-pinned when the releases they name actually cut; the lint
-suite validates manifest structure and that the API 4 host floor is compatible.
+suite validates manifest structure and that every host floor is at least 5.13.2.
 
 The [plugin table](README.md#plugins) mirrors the current manifest versions
 and floors. The fifteen search consumers on cquarry 2.19.2 use the clean
@@ -77,11 +83,13 @@ is specific to each plugin.
   library. Its normal output format and exit status still apply when the
   report is saved. For every verb with a JSON report, the file and stdout
   JSON are identical, and interactive progress stays out of JSON reports.
-  The verbs whose report is written before stdout (Library Codes, Compress
-  PDF, Comments Census, Conversion Overrides, Verify Formats) emit no
-  stdout when the report write fails; the rest print their report and then
-  save the file, so a refused report destination is exit 2 with the stdout
-  report already shown. The pager is opt-in for text written to stdout.
+  The pager is opt-in for text written to stdout.
+- **Report destinations.** Every verb checks its report destination before any
+  work, and a refused one is exit 2 with no report. The library, a directory, an
+  unwritable parent, and a path that collides with an input are refused. The
+  saved file is written before JSON goes to stdout, so a late write failure is
+  exit 2 without a stdout report. Audit ISBNs is the exception: it prints first
+  and then saves.
 - **Quiet mode** suppresses progress or detail while retaining results and
   errors.
 - **Writes** go through PlanGate and WriteGate, with the host's apply and
@@ -316,8 +324,9 @@ Only the fields named by `--update` are written, and an empty cell never
 clears one. A value the library already holds keeps its spelling, so an update
 cannot recase other books. Two rows for one book use the first. One value that
 does not fit its field cancels the write. A missing book is created only when
-its row has a title and a series, which is what the host's empty-book action
-supports.
+its row has a title. A row with a series creates the book in that series, and
+its identifiers are not written. A row without one creates a plain book with its
+identifiers.
 
 #### Resize Cover
 

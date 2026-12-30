@@ -1,18 +1,22 @@
 # cquarry-plugins
 
 GPL-3 plugins for the [CalibreQuarry](https://github.com/VirInvictus/CalibreQuarry)
-plugin system. The original three ports are **extract_isbn**, **find_duplicates**, and **quality_check**, each a 1:1
-port of the same-named plugin from
+plugin system. They check, clean, and curate a Calibre library from the command
+line, and preview every change before writing it.
+
+Eight are 1:1 ports of the same-named plugins from
 [kiwidude68/calibre_plugins](https://github.com/kiwidude68/calibre_plugins)
-(Grant Drake's calibre plugin collection, GPL-3).
+(Grant Drake's calibre plugin collection, GPL-3): Quality Check, Extract ISBN,
+Find Duplicates, Count Pages, Modify EPUB, Manage Series, Resize Cover, and
+Import List. The other eleven are original curation tools.
 
 ## The licensing shape
 
 CalibreQuarry (the host) is MIT and never imports a byte of this repository.
 The plugins are GPL-3, with upstream attribution carried in each plugin’s
 README. The original curation tools are adapted from author-owned MIT scripts
-and include their source license notices, except Tag Mapper, which was written
-here. The import boundary is one-way:
+and include their source license notices, except Tag Mapper and Verify Formats,
+which were written here. The import boundary is one-way:
 plugins depend on the host's plugin API; the host depends on nothing here.
 
 ## Plugins
@@ -32,16 +36,16 @@ supported engine and host versions.
 | [`conversion_overrides`](conversion_overrides/) | 0.4.0 | >=2.19.2 | >=5.13.2 | List books with manual conversion recipes |
 | [`count_pages`](count_pages/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Estimate or download page counts and report text metrics |
 | [`extract_isbn`](extract_isbn/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Scan book formats and adopt non-conflicting ISBNs |
-| [`find_duplicates`](find_duplicates/) | 0.12.0 | >=2.19.2 | >=5.13.2 | Group duplicates and plan guarded merge or removal actions |
-| [`import_list`](import_list/) | 0.2.0 | >=2.19.2 | >=5.26.0 | Match a book list against the library, and update or add books |
+| [`find_duplicates`](find_duplicates/) | 0.12.1 | >=2.19.2 | >=5.13.2 | Group duplicates and plan guarded merge or removal actions |
+| [`import_list`](import_list/) | 0.2.1 | >=2.19.2 | >=5.26.0 | Match a book list against the library, and update or add books |
 | [`library_codes`](library_codes/) | 0.5.0 | >=2.19.2 | >=5.13.2 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Plan ordered and fractional series indices |
 | [`modify_epub`](modify_epub/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Preview, apply, or export EPUB transforms on scratch copies |
-| [`quality_check`](quality_check/) | 0.13.1 | >=2.19.2 | >=5.13.2 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
+| [`quality_check`](quality_check/) | 0.13.2 | >=2.19.2 | >=5.13.2 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
 | [`resize_cover`](resize_cover/) | 0.2.0 | >=2.19.2 | >=5.13.2 | Resize covers in bulk and keep the originals |
 | [`spot_check`](spot_check/) | 0.4.0 | >=1.32.0 | >=5.13.2 | Build sampled review bundles and import verdicts |
 | [`tag_mapper`](tag_mapper/) | 0.2.0 | >=2.19.2 | >=5.13.2 | Rewrite tags, publishers, series, and authors from a rule file |
-| [`verify_formats`](verify_formats/) | 0.5.0 | >=3.4.0 | >=5.13.2 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |
+| [`verify_formats`](verify_formats/) | 0.5.1 | >=3.4.0 | >=5.13.2 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |
 
 ## Install and use
 
@@ -58,7 +62,8 @@ host's WriteGate behind the closed-Calibre guard and mandatory out-of-tree
 backup rail. Use `cquarry plugin verify NAME` to re-verify and approve a
 specific plugin. Install and update check each plugin's declared minimum
 host and engine versions. Check the minimum in the table before updating.
-Plugins on the 2.19.2 floor use the engine's clean tag-hierarchy search.
+The host sets its own engine minimum too: CalibreQuarry 5.13.2 already requires
+cquarry 3.4.0, and 5.26.0 requires 3.12.0.
 
 For a single read-only curation tool, register the source and install it by name:
 
@@ -86,7 +91,7 @@ print IDs or pairs. Comments Census and Count Pages totals print a summary.
 Audit ISBNs prints its findings, and Spot Check reports its summary and
 output paths. JSON retains its normal structure.
 
-## Locking behavior (`cquarry >= 1.29.9`)
+## Locking behavior
 
 When Calibre holds a write lock on `metadata.db` for longer than `cquarry`'s
 `SNAPSHOT_LEASH` (10 seconds), opening the library raises

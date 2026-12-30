@@ -1,5 +1,42 @@
 # Patchnotes
 
+## v0.42.2 (2026-12-30): Correct the docs against the code
+
+No verb changes what it does in this release. Plugins whose files changed ask
+for approval again when you update them, if they can write to the library.
+
+Corrections:
+
+- Verify Formats 0.5.1 was written in this repository. Its README and manifest
+  said it was adapted from a CalibreQuarry script that never existed, and the
+  link was dead. It now names this repository as its source, and its copy of
+  the MIT notice is gone.
+- Import List 0.2.1 describes what `sync --create-missing` has done since
+  v0.42.0: any missing row with a title gets a book. The README, help text,
+  manifest, spec, and crosswalk still asked for a series. The README also said
+  every new book gets its identifiers. A book created in a series does not, so
+  run `sync` again with `--update isbn` to add them.
+- `spec.md` states the real host minimum, 5.13.2, or 5.26.0 for Import List. It
+  said 3.101.0. It also lists the `config_write` effect, and describes report
+  destinations as they work now: checked before any work, and saved before JSON
+  is printed, except in Audit ISBNs. The manifest lint enforces 5.13.2.
+- Find Duplicates 0.12.1 and Quality Check 0.13.2 no longer show the deprecated
+  `--dry-run` flag in their module notes.
+
+Additions:
+
+- The Extract ISBN and Quality Check READMEs say that `--dry-run` is
+  deprecated.
+- The Tag Mapper README names the three columns no rule may touch, and the
+  Import List README covers `--reverse`.
+- The README and spec explain that the host brings its own, newer cquarry
+  minimum.
+- The roadmap links the open proposals.
+
+The Extract ISBN, Find Duplicates, and Quality Check READMEs now start with
+commands and have a section for each verb. The main README introduces all eight
+ports. Notes about cquarry versions older than any supported host are removed.
+
 ## v0.42.1 (2026-12-29): Reject zero cover aspect ratios
 
 Quality Check 0.13.1 (#232): an explicitly supplied aspect ratio must be
