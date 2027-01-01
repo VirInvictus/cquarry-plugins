@@ -1,5 +1,22 @@
 # Patchnotes
 
+## v0.43.0 (2027-01-01): Score similar names in Find Duplicates
+
+Find Duplicates 0.13.0 adds `variations --match scored` (#240). The other
+matchers only group names that reduce to the same key, so they miss pairs such
+as "Fyodor Dostoevsky" and "Fyodor Dostoyevsky". The new one lists pairs of
+authors, series, publishers, or tags, each with a score, a reason, and the
+number of books under both names.
+
+- `--threshold` sets the lowest spelling score to list, from 0.5 to 1. The
+  default is 0.84.
+- `--limit` sets how many pairs are listed, 200 by default. The total is always
+  shown.
+- Names with no books are left out.
+- The `similar`, `soundex`, and `fuzzy` matchers work as before.
+
+Find Duplicates now needs cquarry 3.17.0 or newer for all of its commands.
+
 ## v0.42.3 (2027-01-01): Fix Count Pages downloads, and stop three failures from escaping
 
 - Count Pages 0.3.1 now needs CalibreQuarry 5.31.1 or newer. On 5.27.1 to

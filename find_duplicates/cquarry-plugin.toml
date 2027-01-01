@@ -4,7 +4,7 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.12.1"
+version = "0.13.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -12,7 +12,7 @@ entry = "plugin:register"
 description = "Find duplicate books across the matcher ladder (identical/similar/soundex/fuzzy), byte-identical formats, and identifiers, with group reports and gated merge actions (a 1:1 port of kiwidude68's Find Duplicates)."
 
 [requires]
-cquarry = ">=2.19.2"
+cquarry = ">=3.17.0"        # curation.find_similar_entities
 calibrequarry = ">=5.13.2" # PlanGate.plan_add_format_file (journalled merge installs)
 
 [upstream]
@@ -293,14 +293,14 @@ default = "text"
 type = "string"
 
 [verbs.variations]
-summary = "Clusters of one field's names the chosen matcher considers the same."
+summary = "Names in one field the chosen matcher considers the same, as clusters or scored pairs."
 effects = ["library_read", "file_write"]
 scope = "none"
-version = 1
+version = 2
 
 [verbs.variations.output]
 type = "object"
-required = ["item", "match", "clusters"]
+required = ["item", "match"]
 
 [verbs.variations.input.properties.item]
 type = "string"
@@ -309,8 +309,19 @@ default = "authors"
 
 [verbs.variations.input.properties.match]
 type = "string"
-enum = ["similar", "soundex", "fuzzy"]
+enum = ["similar", "soundex", "fuzzy", "scored"]
 default = "similar"
+
+[verbs.variations.input.properties.threshold]
+type = "number"
+minimum = 0.5
+maximum = 1
+description = "Lowest spelling score to list (scored only, default 0.84)"
+
+[verbs.variations.input.properties.limit]
+type = "integer"
+minimum = 1
+description = "Most pairs to list (scored only, default 200)"
 
 [verbs.variations.input.properties.quiet]
 type = "boolean"

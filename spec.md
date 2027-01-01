@@ -64,9 +64,9 @@ honestly and re-pinned when the releases they name actually cut; the lint
 suite validates manifest structure and that every host floor is at least 5.13.2.
 
 The [plugin table](README.md#plugins) mirrors the current manifest versions
-and floors. The fifteen search consumers on cquarry 2.19.2 use the clean
-tag-hierarchy rule, and Verify Formats (pinned higher for its receipts
-work) uses the same rule. A tag containing an empty hierarchy component is an
+and floors. The fourteen search consumers on cquarry 2.19.2 use the clean
+tag-hierarchy rule. So do Find Duplicates and Verify Formats, which are pinned
+higher for scored name matching and receipts. A tag containing an empty hierarchy component is an
 opaque root and is excluded from ancestor matches. Existing search results
 for well-formed hierarchies keep their engine semantics.
 
@@ -221,6 +221,11 @@ duplicate format leaves any file that another catalogue entry also names.
 
 An entity rename covers the library by default. `--ids` or `--search` limits
 it to those books, and an empty selection is refused.
+
+`variations --match scored` reports pairs and never clusters, because
+similarity does not chain. It leaves out names with no books, and `pair_count`
+is the full total even when `--limit` shortens the list. `--threshold` and
+`--limit` are refused with the other matchers.
 
 #### Library Codes
 
