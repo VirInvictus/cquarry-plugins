@@ -36,7 +36,7 @@ supported engine and host versions.
 | [`conversion_overrides`](conversion_overrides/) | 0.4.0 | >=2.19.2 | >=5.13.2 | List books with manual conversion recipes |
 | [`count_pages`](count_pages/) | 0.3.1 | >=2.19.2 | >=5.31.1 | Estimate or download page counts and report text metrics |
 | [`extract_isbn`](extract_isbn/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Scan book formats and adopt non-conflicting ISBNs |
-| [`find_duplicates`](find_duplicates/) | 0.12.1 | >=2.19.2 | >=5.13.2 | Group duplicates and plan guarded merge or removal actions |
+| [`find_duplicates`](find_duplicates/) | 0.13.0 | >=3.17.0 | >=5.13.2 | Group duplicates and plan guarded merge or removal actions |
 | [`import_list`](import_list/) | 0.2.1 | >=2.19.2 | >=5.26.0 | Match a book list against the library, and update or add books |
 | [`library_codes`](library_codes/) | 0.5.0 | >=2.19.2 | >=5.13.2 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Plan ordered and fractional series indices |

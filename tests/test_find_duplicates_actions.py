@@ -1049,6 +1049,69 @@ class TestActions(PluginTestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(json.loads(out)["clusters"], [["John Smith", "Smith John"]])
 
+    def _scored(self, *extra):
+        code, out = self._run(
+            ["variations", "--match", "scored", "--format", "json", *extra]
+        )
+        self.assertEqual(code, 0, out)
+        return json.loads(out)
+
+    def test_scored_variations_list_pairs_with_reasons_and_counts(self) -> None:
+        _seed_library(
+            self.scratch,
+            [
+                ("One", ["Fyodor Dostoevsky"], None),
+                ("Two", ["Fyodor Dostoevsky"], None),
+                ("Three", ["Fyodor Dostoyevsky"], None),
+                ("Four", ["Dostoevsky Fyodor"], None),
+                ("Five", ["Unrelated Person"], None),
+            ],
+        )
+        payload = self._scored()
+        self.assertNotIn("clusters", payload)
+        self.assertEqual(payload["threshold"], 0.84)
+        self.assertEqual(payload["pair_count"], len(payload["pairs"]))
+        first = payload["pairs"][0]
+        self.assertEqual((first["reason"], first["score"]), ("same-words", 1.0))
+        self.assertEqual(
+            [(first[k]["name"], first[k]["book_count"]) for k in ("first", "second")],
+            [("Fyodor Dostoevsky", 2), ("Dostoevsky Fyodor", 1)],
+        )
+        self.assertIn("spelling", {pair["reason"] for pair in payload["pairs"]})
+        # The ported matcher cannot pair the two spellings.
+        _code, out = self._run(["variations", "--format", "json"])
+        self.assertNotIn("Fyodor Dostoyevsky", sum(json.loads(out)["clusters"], []))
+
+        short = self._scored("--limit", "1")
+        self.assertEqual(short["pairs"], payload["pairs"][:1])
+        self.assertEqual(short["pair_count"], payload["pair_count"])
+        _code, out = self._run(["variations", "--match", "scored", "--limit", "1"])
+        self.assertIn(f"{payload['pair_count']} pair(s), first 1 listed", out)
+        strict = self._scored("--threshold", "1")
+        self.assertNotIn("spelling", {pair["reason"] for pair in strict["pairs"]})
+
+    def test_scored_variations_leave_out_names_with_no_books(self) -> None:
+        _seed_library(self.scratch, [("One", ["Fyodor Dostoevsky"], None)])
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO authors (name, sort) VALUES ('Fyodor Dostoyevsky', 'x')"
+            )
+        payload = self._scored()
+        self.assertEqual((payload["pair_count"], payload["pairs"]), (0, []))
+
+    def test_scored_options_refuse_bad_values_and_other_matchers(self) -> None:
+        for argv in (
+            ["--match", "scored", "--threshold", "nan"],
+            ["--match", "scored", "--threshold", "0.4"],
+            ["--match", "scored", "--limit", "0"],
+            ["--match", "fuzzy", "--limit", "5"],
+            ["--threshold", "0.9"],
+        ):
+            with self.subTest(argv=argv):
+                code, out, err = self.run_verb(["variations", *argv])
+                self.assertEqual((code, out), (2, ""))
+                self.assertTrue(err.startswith("ERROR: --"), err)
+
     def test_variations_reads_entities_without_get_book(self) -> None:
         _seed_library(
             self.scratch,
