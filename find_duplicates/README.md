@@ -110,6 +110,7 @@ it can miss an unusual pair. Check each pair before you rename anything.
 `rename --kind KIND --from OLD --to NEW` acts on that report. `--kind` defaults
 to `authors` and also accepts `#label` for editable normalized custom columns.
 A rename covers the whole library unless a selector limits it to those books.
+The new name stays one name, even with a comma or `&` in it.
 
 ## exempt
 

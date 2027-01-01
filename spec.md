@@ -50,12 +50,14 @@ defaulted:
 - `requires.calibrequarry`: the minimum supported host. Every plugin here
   needs CalibreQuarry 5.13.2 or newer for the shared report check. Import List
   needs 5.26.0 to create a book without a series. Count Pages needs 5.31.1,
-  because https downloads crash on 5.27.1 to 5.31.0.
+  because https downloads crash on 5.27.1 to 5.31.0. Quality Check and Find
+  Duplicates need 5.33.0, because an older host with cquarry 3.19.0 or newer
+  splits a renamed tag or author at its separator.
 
 A host brings its own engine minimum. CalibreQuarry 5.13.2 requires cquarry
-3.4.0, 5.26.0 requires 3.12.0, and 5.31.1 requires 3.18.0, so a lower
-`requires.cquarry` states what the plugin itself uses and does not make an older
-engine installable.
+3.4.0, 5.26.0 requires 3.12.0, 5.31.1 requires 3.18.0, and 5.33.0 requires
+3.19.1, so a lower `requires.cquarry` states what the plugin itself uses and
+does not make an older engine installable.
 
 All three version gates (`schema`/`api_version` plus the two floors) are
 checked by the host at install, update, and load, naming the version found,
@@ -220,7 +222,8 @@ unreadable formats are skipped during hashing. Trash is opt-in. Trashing a
 duplicate format leaves any file that another catalogue entry also names.
 
 An entity rename covers the library by default. `--ids` or `--search` limits
-it to those books, and an empty selection is refused.
+it to those books, and an empty selection is refused. The new name is always
+stored as one name, even when it contains a comma or `&`.
 
 `variations --match scored` reports pairs and never clusters, because
 similarity does not chain. It leaves out names with no books, and `pair_count`

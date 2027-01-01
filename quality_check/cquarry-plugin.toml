@@ -4,7 +4,7 @@
 
 schema = 1
 name = "quality_check"
-version = "0.13.3"
+version = "0.13.4"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -13,7 +13,7 @@ description = "A battery of cover, ePub-structure, ePub-style, MOBI/AZW, and met
 
 [requires]
 cquarry = ">=2.19.2" # clean tag-hierarchy search
-calibrequarry = ">=5.13.2"  # PlanGate.plan_notes / WriteGate.apply_notes
+calibrequarry = ">=5.33.0" # PlanGate.plan_rename_entity keeps the name literal
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
