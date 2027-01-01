@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.42.2. The plugin system is Phase 21 of the
+Updated as of v0.42.3. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -79,3 +79,4 @@ Each links to its issue. None is scheduled.
 | v0.42.0 | 2026-12-29 | Unify report preflights on the host check, deprecate the legacy --dry-run flag, add Import List series-less creation, and extend the CLI contract tests. |
 | v0.42.1 | 2026-12-29 | Reject zero aspect ratios and extend cover threshold regression tests. |
 | v0.42.2 | 2026-12-30 | Correct the docs against the code, and regroup three plugin READMEs around usage. |
+| v0.42.3 | 2027-01-01 | Require a host with working https downloads for Count Pages, and report bad stored sizes and notes refusals instead of stopping. |

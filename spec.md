@@ -49,11 +49,13 @@ defaulted:
   never against distribution metadata, which can lag a checkout.
 - `requires.calibrequarry`: the minimum supported host. Every plugin here
   needs CalibreQuarry 5.13.2 or newer for the shared report check. Import List
-  needs 5.26.0 to create a book without a series.
+  needs 5.26.0 to create a book without a series. Count Pages needs 5.31.1,
+  because https downloads crash on 5.27.1 to 5.31.0.
 
 A host brings its own engine minimum. CalibreQuarry 5.13.2 requires cquarry
-3.4.0, and 5.26.0 requires 3.12.0, so a lower `requires.cquarry` states what the
-plugin itself uses and does not make an older engine installable.
+3.4.0, 5.26.0 requires 3.12.0, and 5.31.1 requires 3.18.0, so a lower
+`requires.cquarry` states what the plugin itself uses and does not make an older
+engine installable.
 
 All three version gates (`schema`/`api_version` plus the two floors) are
 checked by the host at install, update, and load, naming the version found,
@@ -311,7 +313,8 @@ and normalized text custom columns normalize through the same scoped rename
 seam with their indices retained. Non-normalized text keeps the per-book gated
 write. `fix_normalize_notes` runs the whole-sidecar NFC pass through the
 host's notes gate. Selectors do not narrow it, and an absent or
-already-normalized sidecar is a no-op.
+already-normalized sidecar is a no-op. A sidecar the engine refuses to read is
+exit 2 with nothing applied.
 
 #### Import List
 
@@ -371,7 +374,8 @@ SHA-256 manifest in the plugin cache, keyed by library identity, and rewrites
 it only with `--update`, reporting the differences. A scoped update keeps the
 entries outside its selection. A file found damaged, missing, or unreadable
 keeps its trusted hash. A book whose catalogue row cannot be read is recorded
-and never stops a sweep, and an update keeps its recorded hashes. A corrupt
+and never stops a sweep, and an update keeps its recorded hashes. `scan` reports
+a stored size that is not a number as a size mismatch. A corrupt
 manifest, or one with an unexpected schema version, is refused instead of
 being treated as empty.
 

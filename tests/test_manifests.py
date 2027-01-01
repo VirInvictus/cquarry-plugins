@@ -122,6 +122,12 @@ class TestManifestContract(unittest.TestCase):
             tuple(map(int, floor.removeprefix(">=").split("."))), (4, 21, 0)
         )
 
+    def test_count_pages_requires_working_https_downloads(self) -> None:
+        floor = _load_manifest("count_pages")["requires"]["calibrequarry"]
+        self.assertGreaterEqual(
+            tuple(map(int, floor.removeprefix(">=").split("."))), (5, 31, 1)
+        )
+
     def test_clean_tag_search_consumers_declare_the_engine_floor(self):
         for name in (
             "manage_series",
