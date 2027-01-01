@@ -4,7 +4,7 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.13.1"
+version = "0.14.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -12,8 +12,8 @@ entry = "plugin:register"
 description = "Find duplicate books across the matcher ladder (identical/similar/soundex/fuzzy), byte-identical formats, and identifiers, with group reports and gated merge actions (a 1:1 port of kiwidude68's Find Duplicates)."
 
 [requires]
-cquarry = ">=3.17.0"        # curation.find_similar_entities
-calibrequarry = ">=5.33.0" # PlanGate.plan_rename_entity keeps the name literal
+cquarry = ">=3.21.0"       # merge_books
+calibrequarry = ">=5.34.0" # PlanGate.plan_merge_books
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
@@ -170,14 +170,14 @@ default = "text"
 type = "string"
 
 [verbs.merge]
-summary = "Calibre's merge behind the gates: formats move, chosen fields union, absorbed rows are removed."
+summary = "Merge books into a keeper: formats, extra files, highlights and bookmarks are copied, chosen fields union, and the absorbed books go to the trash."
 effects = ["library_read", "library_write", "file_write"]
 scope = "required"
-version = 1
+version = 2
 
 [verbs.merge.output]
 type = "object"
-required = ["action_count", "actions", "applied", "dry_run", "exit_code", "file_copies", "keeper", "plan_lines", "sources"]
+required = ["action_count", "actions", "annotations", "applied", "dry_run", "exit_code", "file_copies", "files", "keeper", "lost", "not_copied", "plan_lines", "problems", "sources"]
 
 [verbs.merge.input]
 required = ["keeper", "ids"]
@@ -196,9 +196,10 @@ flag = "--id"
 type = "string"
 default = "authors,tags,languages,identifiers,rating,pubdate,publisher,comments"
 
-[verbs.merge.input.properties.trash]
+[verbs.merge.input.properties.drop-uncarried]
 type = "boolean"
 default = false
+flag = "--drop-uncarried"
 
 [verbs.merge.input.properties.quiet]
 type = "boolean"

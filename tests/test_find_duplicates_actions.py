@@ -629,6 +629,187 @@ class TestActions(PluginTestCase):
         self.assertNotIn("book_ids", json.loads(out))
         self.assertEqual(tagged(), {(first, "SF"), (second, "SF")})
 
+    def _highlight(self, book_id, uuid, text, fmt="EPUB") -> None:
+        data = {
+            "type": "highlight",
+            "uuid": uuid,
+            "timestamp": "2026-01-01T00:00:00.000Z",
+            "highlighted_text": text,
+        }
+        with db_connect(self.scratch) as conn:
+            conn.execute(
+                "INSERT INTO annotations (book, format, user_type, user, timestamp,"
+                " annot_id, annot_type, annot_data, searchable_text)"
+                " VALUES (?, ?, 'local', 'viewer', 1.0, ?, 'highlight', ?, ?)",
+                (book_id, fmt, uuid, json.dumps(data), text),
+            )
+
+    def _highlights(self) -> list[tuple[int, str]]:
+        with db_connect(self.scratch) as conn:
+            return conn.execute(
+                "SELECT book, annot_id FROM annotations ORDER BY annot_id"
+            ).fetchall()
+
+    def test_merge_carries_highlights_and_extra_files(self) -> None:
+        _seed_library(
+            self.scratch,
+            [
+                ("Keeper", ["Alice"], None),
+                ("Source A", ["Bob"], None),
+                ("Source B", ["Alice"], None),
+            ],
+        )
+        with self._context(False) as context:
+            keeper, first, second = sorted(context.db.all_ids())
+        for number, book_id in enumerate((keeper, first, second)):
+            file = _install_format(self.scratch, book_id, "EPUB", b"same file")
+            if book_id != keeper:
+                (file.parent / "data").mkdir()
+                (file.parent / "data/notes.txt").write_text(f"notes {number}")
+                self._highlight(book_id, f"u{number}", "marked")
+        argv = ["merge", "--keeper", str(keeper), "--ids", f"{first},{second}"]
+        code, out, err = self.run_verb([*argv, "--format", "json"])
+        self.assertEqual(code, 0, (out, err))
+        plan = json.loads(out)
+        self.assertEqual(plan["annotations"]["written"], 2)
+        self.assertEqual(
+            [(row["book"], row["written_as"]) for row in plan["files"]],
+            [(first, "data/notes.txt"), (second, "data/merge conflict/notes.txt")],
+        )
+        self.assertEqual((plan["problems"], plan["lost"]), ([], []))
+        self.assertIn(
+            "    EPUB: copy 1 highlight(s) and bookmark(s)", plan["plan_lines"]
+        )
+        self.assertEqual(self._highlights(), [(first, "u1"), (second, "u2")])
+
+        # The author union moves the keeper's folder in the same batch.
+        code, out, err = self.run_verb(argv, apply=True)
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("merged 2 source book(s)", out)
+        self.assertEqual(self._highlights(), [(keeper, "u1"), (keeper, "u2")])
+        with self._context(False) as context:
+            self.assertEqual(set(context.db.all_ids()), {keeper})
+            self.assertEqual(context.db.get_book(keeper)["authors"], ["Alice", "Bob"])
+            folder = context.format_paths(keeper)["EPUB"].parent
+        self.assertEqual((folder / "data/notes.txt").read_text(), "notes 1")
+        self.assertEqual(
+            (folder / "data/merge conflict/notes.txt").read_text(), "notes 2"
+        )
+
+    def test_merge_refuses_to_lose_highlights_unless_told_to(self) -> None:
+        _seed_library(
+            self.scratch, [("Keeper", ["Author"], None), ("Source", ["Author"], None)]
+        )
+        with self._context(False) as context:
+            keeper, source = sorted(context.db.all_ids())
+        _install_format(self.scratch, keeper, "EPUB", b"one edition")
+        _install_format(self.scratch, source, "EPUB", b"another edition")
+        self._highlight(source, "u1", "marked")
+        argv = ["merge", "--keeper", str(keeper), "--ids", str(source)]
+        lost = "EPUB: 1 highlight(s), the keeper's file is a different one"
+        with mock.patch(
+            "cquarry_cli.plugins.gates.WriteGate.apply",
+            side_effect=AssertionError("a refused merge reached apply"),
+        ):
+            for apply in (False, True):
+                with self.subTest(apply=apply):
+                    code, out, err = self.run_verb(argv, apply=apply)
+                    self.assertEqual(code, 1, (out, err))
+                    self.assertIn(f"CAN'T MERGE: {lost}", out)
+                    self.assertIn(f"#{source} {lost}", err)
+                    self.assertIn("--drop-uncarried", err)
+                    code, out, err = self.run_verb(
+                        [*argv, "--format", "json"], apply=apply
+                    )
+                    payload = json.loads(out)
+                    self.assertEqual((code, payload["exit_code"]), (1, 1))
+                    self.assertFalse(payload["applied"])
+                    self.assertEqual(payload["problems"][0]["reason"], "file_differs")
+        self.assertEqual(self._highlights(), [(source, "u1")])
+
+        code, out, err = self.run_verb([*argv, "--drop-uncarried"])
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn(f"LOST: {lost}", out)
+        self.assertEqual(self._highlights(), [(source, "u1")])
+        code, out, err = self.run_verb(
+            [*argv, "--drop-uncarried", "--format", "json"], apply=True
+        )
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(json.loads(out)["lost"][0]["kind"], "annotations")
+        self.assertEqual(self._highlights(), [])
+
+    def test_merge_offers_no_override_for_an_occupied_trash_folder(self) -> None:
+        _seed_library(
+            self.scratch, [("Keeper", ["Author"], None), ("Source", ["Author"], None)]
+        )
+        with self._context(False) as context:
+            keeper, source = sorted(context.db.all_ids())
+        (self.scratch.parent / ".caltrash/b" / str(source)).mkdir(parents=True)
+        code, out, err = self.run_verb(
+            ["merge", "--keeper", str(keeper), "--ids", str(source)]
+            + ["--drop-uncarried"],
+            apply=True,
+        )
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn("already occupied", err)
+        self.assertNotIn("--drop-uncarried", err)
+        with self._context(False) as context:
+            self.assertEqual(set(context.db.all_ids()), {keeper, source})
+
+    def test_merge_refuses_a_source_that_shares_a_remaining_books_folder(self) -> None:
+        _seed_library(
+            self.scratch,
+            [(title, ["Author"], None) for title in ("Keeper", "Source", "Other")],
+        )
+        with self._context(False) as context:
+            keeper, source, other = sorted(context.db.all_ids())
+        for owner in (keeper, other):
+            with self.subTest(owner=owner):
+                with db_connect(self.scratch) as conn:
+                    conn.execute(
+                        "UPDATE books SET path ="
+                        " (SELECT path FROM books WHERE id = ?) WHERE id = ?",
+                        (owner, source),
+                    )
+                file = _install_format(self.scratch, owner, "EPUB", b"kept")
+                for apply in (False, True):
+                    code, out, err = self.run_verb(
+                        ["merge", "--keeper", str(keeper), "--ids", str(source)]
+                        + ["--drop-uncarried"],
+                        apply=apply,
+                    )
+                    self.assertEqual(code, 1, (out, err))
+                    self.assertIn(f"book #{owner} use the same folder", err)
+                self.assertEqual(file.read_bytes(), b"kept")
+
+    def test_merge_reports_the_metadata_it_leaves_behind(self) -> None:
+        from cquarry.write import WritableCalibreDB
+
+        _seed_library(
+            self.scratch, [("Keeper", ["Author"], None), ("Source", ["Author"], None)]
+        )
+        with self._context(False) as context:
+            keeper, source = sorted(context.db.all_ids())
+        with contextlib.closing(WritableCalibreDB(str(self.scratch))) as db:
+            for label in ("genre", "same", "empty"):
+                db.create_custom_column(label, label.title(), "text")
+            db.set_custom_column(keeper, "genre", "Essay")
+            db.set_custom_column(source, "genre", "Novel")
+            for book_id in (keeper, source):
+                db.set_custom_column(book_id, "same", "Yes")
+            db.set_series(source, "Saga", 2.0)
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE books SET has_cover = 1 WHERE id = ?", (source,))
+        argv = ["merge", "--keeper", str(keeper), "--ids", str(source)]
+        code, out, err = self.run_verb(argv)
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("not copied: cover, series, #genre\n", out)
+        code, out, err = self.run_verb([*argv, "--format", "json"])
+        self.assertEqual(
+            json.loads(out)["not_copied"],
+            [{"book": source, "fields": ["cover", "series", "#genre"]}],
+        )
+
     def test_merge_trash_keeps_the_copied_format_and_recovers_the_source(self) -> None:
         _seed_library(
             self.scratch, [("Keeper", ["A"], None), ("Absorbed", ["A"], None)]
@@ -652,6 +833,7 @@ class TestActions(PluginTestCase):
             apply=True,
         )
         self.assertEqual(code, 0, (out, err))
+        self.assertIn("merge --trash is deprecated", err)
         self.assertTrue(json.loads(out)["applied"])
         self.assertFalse(source.exists())
         self.assertEqual(
@@ -1001,7 +1183,9 @@ class TestActions(PluginTestCase):
         )
         self.assertEqual(code, 0, out)
         self.assertEqual(keeper_epub.read_bytes(), keeper_payload)
-        self.assertEqual(source_epub.read_bytes(), source_payload)
+        self.assertFalse(source_epub.exists())
+        trash = self.scratch.parent / ".caltrash"
+        self.assertIn(source_payload, [p.read_bytes() for p in trash.rglob("*.epub")])
         with self._context(False) as context:
             formats = context.format_paths(keeper)
         self.assertIn("EPUB", formats)

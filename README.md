@@ -36,7 +36,7 @@ supported engine and host versions.
 | [`conversion_overrides`](conversion_overrides/) | 0.4.0 | >=2.19.2 | >=5.13.2 | List books with manual conversion recipes |
 | [`count_pages`](count_pages/) | 0.3.1 | >=2.19.2 | >=5.31.1 | Estimate or download page counts and report text metrics |
 | [`extract_isbn`](extract_isbn/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Scan book formats and adopt non-conflicting ISBNs |
-| [`find_duplicates`](find_duplicates/) | 0.13.1 | >=3.17.0 | >=5.33.0 | Group duplicates and plan guarded merge or removal actions |
+| [`find_duplicates`](find_duplicates/) | 0.14.0 | >=3.21.0 | >=5.34.0 | Group duplicates and plan guarded merge or removal actions |
 | [`import_list`](import_list/) | 0.2.1 | >=2.19.2 | >=5.26.0 | Match a book list against the library, and update or add books |
 | [`library_codes`](library_codes/) | 0.6.0 | >=2.19.2 | >=5.13.2 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Plan ordered and fractional series indices |
@@ -63,8 +63,8 @@ backup rail. Use `cquarry plugin verify NAME` to re-verify and approve a
 specific plugin. Install and update check each plugin's declared minimum
 host and engine versions. Check the minimum in the table before updating.
 The host sets its own engine minimum too: CalibreQuarry 5.13.2 already requires
-cquarry 3.4.0, 5.26.0 requires 3.12.0, 5.31.1 requires 3.18.0, and 5.33.0
-requires 3.19.1.
+cquarry 3.4.0, 5.26.0 requires 3.12.0, 5.31.1 requires 3.18.0, 5.33.0
+requires 3.19.1, and 5.34.0 requires 3.21.0.
 
 For a single read-only curation tool, register the source and install it by name:
 

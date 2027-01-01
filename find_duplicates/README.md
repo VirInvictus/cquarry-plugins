@@ -125,11 +125,22 @@ one, with a fallback to existing path-keyed settings.
 
 ## merge
 
-`merge --keeper ID --ids ID,ID` copies formats the keeper lacks, fills or
-combines the fields in `--fields`, and removes the absorbed books. `--fields`
-defaults to authors, tags, languages, identifiers, rating, pubdate, publisher,
-and comments.
+`merge --keeper ID --ids ID,ID` copies what the keeper lacks, fills or combines
+the fields in `--fields`, and moves the absorbed books to Calibre's recoverable
+`.caltrash`. `--fields` defaults to authors, tags, languages, identifiers,
+rating, pubdate, publisher, and comments.
 
+- Formats and extra files, such as `data/notes.txt`, are copied. An extra file
+  whose name is taken goes in a `merge conflict` folder.
+- Highlights and bookmarks are copied when both books hold the same file, byte
+  for byte. Their positions mean nothing in a different file.
+- When highlights, bookmarks or files can't be copied, the merge is refused and
+  the dry run exits 1. `--drop-uncarried` merges anyway and loses them.
+- A merge is always refused when an absorbed book and one that stays use the
+  same folder, because the trash would take both.
+- Covers, series and custom columns are never copied. The plan lists the ones
+  an absorbed book has as `not copied`. Last-read positions aren't copied or
+  listed.
 - A conflicting identifier is reported and never overwritten.
 - A missing publication date is filled only from a dated source.
 - Formats are copied only after the host checks that Calibre is closed and
@@ -143,9 +154,10 @@ and comments.
 `remove-duplicate-formats` keeps the copy with the earliest file time and skips
 files it cannot hash. It and `delete` consider each book ID once.
 
-By default, `merge`, `delete`, and `remove-duplicate-formats` remove database
-rows only and leave the files in place. Pass `--trash` with `--apply` to move
-removed book directories or format files to Calibre's recoverable `.caltrash`.
+By default, `delete` and `remove-duplicate-formats` remove database rows only
+and leave the files in place. `delete` also removes a book's highlights and
+bookmarks. Pass `--trash` with `--apply` to move removed book directories or
+format files to Calibre's recoverable `.caltrash`.
 A format file that another catalogue entry also names is left in place and
 marked `shared_file` in the report.
 

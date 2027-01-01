@@ -50,13 +50,14 @@ defaulted:
 - `requires.calibrequarry`: the minimum supported host. Every plugin here
   needs CalibreQuarry 5.13.2 or newer for the shared report check. Import List
   needs 5.26.0 to create a book without a series. Count Pages needs 5.31.1,
-  because https downloads crash on 5.27.1 to 5.31.0. Quality Check and Find
-  Duplicates need 5.33.0, because an older host with cquarry 3.19.0 or newer
-  splits a renamed tag or author at its separator.
+  because https downloads crash on 5.27.1 to 5.31.0. Quality Check needs
+  5.33.0, because an older host with cquarry 3.19.0 or newer
+  splits a renamed tag or author at its separator. Find Duplicates needs 5.34.0
+  for the host's book merge.
 
 A host brings its own engine minimum. CalibreQuarry 5.13.2 requires cquarry
-3.4.0, 5.26.0 requires 3.12.0, 5.31.1 requires 3.18.0, and 5.33.0 requires
-3.19.1, so a lower `requires.cquarry` states what the plugin itself uses and
+3.4.0, 5.26.0 requires 3.12.0, 5.31.1 requires 3.18.0, 5.33.0 requires
+3.19.1, and 5.34.0 requires 3.21.0, so a lower `requires.cquarry` states what the plugin itself uses and
 does not make an older engine installable.
 
 All three version gates (`schema`/`api_version` plus the two floors) are
@@ -213,12 +214,18 @@ when matching authors across libraries. Exemptions require at least two
 distinct members. Repeat `--author` for exact author names containing commas.
 In-library `search --prefer` ranks the report and suggests a keeper.
 
-A merge requires an explicit keeper ID. It copies formats and registers them
-only after WriteGate has checked that Calibre is closed and taken the backup.
-It fills an unset publication date only from a dated source, and refuses a
-readable source format when the keeper registers that format but lacks a
-readable file. Duplicate-format removal and deletion process each ID once, and
-unreadable formats are skipped during hashing. Trash is opt-in. Trashing a
+A merge requires an explicit keeper ID. `PlanGate.plan_merge_books` moves the
+formats, extra files, highlights and bookmarks and trashes the absorbed books,
+and the plugin's own field rules follow in the same batch. A dry run shows the
+engine's preview. Content that can't be carried refuses the merge with exit 1,
+before any backup, unless `--drop-uncarried` accepts the loss. A missing
+keeper file, an occupied trash folder, a folder shared with a remaining book, or
+a failed format check always refuses. The plan lists each absorbed book's
+cover, series and custom columns that stay behind. An unset publication date is
+filled only from a dated source.
+
+Duplicate-format removal and deletion process each ID once, and unreadable
+formats are skipped during hashing. Trash is opt-in for both. Trashing a
 duplicate format leaves any file that another catalogue entry also names.
 
 An entity rename covers the library by default. `--ids` or `--search` limits
