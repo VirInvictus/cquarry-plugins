@@ -1,5 +1,22 @@
 # Patchnotes
 
+## v0.44.0 (2027-01-01): Look up library codes by title and author
+
+Library Codes 0.6.0 adds `scan --title-author` for books that have no ISBN
+(#237). Until now `scan` skipped them without saying so.
+
+- A record counts only when its full title matches and the first author's
+  surname and given names agree. Close matches are never written.
+- The code describes the work, not always your edition, and is labeled
+  work-level in the output.
+- When editions carry different codes, the book is held for review and nothing
+  is written. This is common for reprinted books. Choose a code with
+  `--record-id`.
+- Books that still have no code go to the misses file as before.
+
+Without the flag, lookups work as before. `scan` now says how many books it
+skipped for having no ISBN, and how many are held for review.
+
 ## v0.43.0 (2027-01-01): Score similar names in Find Duplicates
 
 Find Duplicates 0.13.0 adds `variations --match scored` (#240). The other

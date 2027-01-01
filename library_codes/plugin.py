@@ -463,6 +463,17 @@ def _match_record(record, target, via):
     return "ambiguous", "record lacks corroborating work or edition evidence"
 
 
+def _worth_review(records, target):
+    """Is any record with a code plausibly this book? A title search also
+    returns unrelated books that share a word, and those are not a review."""
+    author = next(iter(target.get("authors") or ()), "")
+    return any(
+        record.get("classifications")
+        and (record["match"] != "conflict" or author_matches(record["authors"], author))
+        for record in records
+    )
+
+
 def _select_classifications(response, target, via, record_id, cached):
     catalog = response.get("_catalog") if isinstance(response, dict) else None
     if not isinstance(catalog, dict) or not isinstance(catalog.get("records"), list):
@@ -574,7 +585,7 @@ def fetch_codes(
     consecutive-failure abort catches a systemically broken run instead.
 
     `author` and `title` switch the parse to the evidence-gated form
-    (parse_mods_for_author); the title-fragment fallback is its only caller,
+    (parse_mods_for_author); the title and author lookup is its only caller,
     with `max_records` raised to 20 for the same reason.
     """
     delay = 5.0
@@ -636,13 +647,22 @@ def ids_from_flags(tokens: list[str] | None) -> set[int] | None:
     return wanted
 
 
-def load_targets(db, ids: set[int] | None, prefixes: list[str] | None) -> list[dict]:
+def load_targets(
+    db,
+    ids: set[int] | None,
+    prefixes: list[str] | None,
+    *,
+    title_author: bool = False,
+) -> list[dict]:
+    """The books in scope. Those without an ISBN join only for --title-author,
+    with an ``isbn`` of None."""
     out = []
     for book in sorted(db.get_all_books(), key=lambda row: row["id"]):
         if ids is not None and book["id"] not in ids:
             continue
         identifiers = book["identifiers"]
-        if not identifiers.get("isbn"):
+        isbn = identifiers.get("isbn") or None
+        if isbn is None and not title_author:
             continue
         tags = sorted(book["tags"])
         if prefixes and not tag_matches(tags, prefixes):
@@ -651,7 +671,7 @@ def load_targets(db, ids: set[int] | None, prefixes: list[str] | None) -> list[d
             {
                 "id": book["id"],
                 "title": book["title"],
-                "isbn": identifiers["isbn"],
+                "isbn": isbn,
                 "authors": book["authors"],
                 "tag": display_tag(tags, prefixes),
                 "tags": tags,
@@ -732,7 +752,7 @@ def write_misses_worklist(
     section.append("# id\tisbn\tddc\ttitle\n")
     for r in misses:
         section.append(
-            f"{r['id']}\t{r.get('isbn', '')}\t{r.get('ddc') or ''}\t{r['title']}\n"
+            f"{r['id']}\t{r.get('isbn') or ''}\t{r.get('ddc') or ''}\t{r['title']}\n"
         )
 
     sections: list[list[str]] = []
@@ -786,10 +806,17 @@ def report(results: list[dict], quiet: bool, want_ddc: bool = False) -> None:
     work_hits = sum(1 for r in results if r.get("lcc") and r.get("via") == "work")
     if work_hits:
         print(
-            f"  of the {got} LCC hit(s), {work_hits} came via the title-fragment "
-            "fallback (work-level: the matched work's class; verify against "
+            f"  of the {got} LCC hit(s), {work_hits} came from a title and author "
+            "lookup (work-level: the matched work's class; verify against "
             "this edition)"
         )
+    held = sum(
+        1
+        for r in results
+        if (r.get("classification") or {}).get("status") == "review_required"
+    )
+    if held:
+        print(f"  {held} book(s) held for review; see the JSON report")
     if want_ddc and n:
         ddc_got = sum(1 for r in results if r.get("ddc"))
         print(f"DDC found for {ddc_got} ({ddc_got / n:.0%})")
@@ -885,6 +912,12 @@ def _scan(context, argv: list[str]) -> int:
         "(20 records, filtered client-side by the full title and author evidence; "
         "work-level: the matched work's classification, not necessarily "
         "this edition's; hit lines and the report say so)",
+    )
+    ap.add_argument(
+        "--title-author",
+        action="store_true",
+        help="also look up books that have no ISBN, by title and first author "
+        "(the same strict check and work-level result as --sru-fallback)",
     )
     ap.add_argument(
         "--delay",
@@ -1023,12 +1056,23 @@ def _scan(context, argv: list[str]) -> int:
     prefixes = (
         [p.strip() for p in args.tag.split(",") if p.strip()] if args.tag else None
     )
-    targets = load_targets(context.db, ids, prefixes)
+    want_ddc = args.all_codes
+    targets = load_targets(context.db, ids, prefixes, title_author=args.title_author)
+    if not quiet and not args.title_author:
+        unasked = sum(
+            t["isbn"] is None and _needs_query(t, want_ddc)
+            for t in load_targets(context.db, ids, prefixes, title_author=True)
+        )
+        if unasked:
+            say(
+                f"{unasked} book(s) without an ISBN skipped; "
+                "--title-author looks them up"
+            )
     if not targets:
-        say("nothing to do: no book with an ISBN matched the selection")
+        kind = "book" if args.title_author else "book with an ISBN"
+        say(f"nothing to do: no {kind} matched the selection")
         return finish(0)
     selected = len(targets)
-    want_ddc = args.all_codes
     replacing = args.refresh or args.record_id is not None
     if not replacing:
         targets = [t for t in targets if _needs_query(t, want_ddc)]
@@ -1121,63 +1165,114 @@ def _scan(context, argv: list[str]) -> int:
         )
         return True
 
+    def lookup_work(t):
+        """One title and author lookup, filtered client-side: LoC's title index
+        dies on a full title with its subtitle, and the bath.author clause
+        intermittently draws the unsupported-attribute diagnostic (issue #36).
+        Returns (codes, evidence, source). The source is None when nothing
+        usable came back, and the evidence then is None or a failure."""
+        nonlocal consecutive_failures
+        author = next(iter(t.get("authors") or ()), "")
+        key = work_cache_key(t["title"], author)
+        response = read_cache.get(key)
+        cached = response is not None
+        if not cached:
+            # Without a usable surname the filter could never certify a record.
+            if not author_surname(author):
+                return {}, None, None
+            cql = work_query(title_fragment(t["title"]) or t["title"])
+            response = lookup(cql, max_records=20, author=author, title=t["title"])
+            record_lookup(key, response)
+            if response is None:
+                consecutive_failures += 1
+                failure = {"status": "failed", "query": cql, "via": "work"}
+                return {}, failure | {"records": []}, None
+            consecutive_failures = 0
+        if not response:
+            return {}, None, None
+        codes, evidence = _select_classifications(
+            response, t, "work", args.record_id, cached
+        )
+        return codes, evidence, "cache-work" if cached else "loc-work"
+
+    def record_failure(i, t, via, evidence):
+        failed_ids.append(t["id"])
+        results.append(
+            {**t, "lcc": None, "ddc": None, "via": via, "classification": evidence}
+        )
+        if not quiet:
+            ui.tqdm.write(
+                ui.error(f"  [{i}/{len(targets)}] ERR  #{t['id']} {t['title'][:44]}")
+            )
+
     try:
         rows = targets if quiet else ui.tqdm(targets, desc=ui.info("Fetching codes"))
         for i, t in enumerate(rows, 1):
             isbn = t["isbn"]
-            cached = read_cache.get(isbn)
-            if cached is not None:
-                response = cached
-                src = "cache"
-            else:
-                try:
-                    response = lookup(isbn_query(isbn), strict=(queried == 0))
-                except SRUDiagnostic as e:
-                    ui.tqdm.write(
-                        ui.error(
-                            f"  ABORT: the very first query was refused: {e}\n"
-                            "  This means the query form is wrong, not that the book is missing."
-                        ),
-                        file=sys.stderr,
+            if isbn is None:
+                codes, candidate_evidence, src = lookup_work(t)
+                if candidate_evidence and candidate_evidence["status"] == "failed":
+                    record_failure(i, t, "work", candidate_evidence)
+                    if reached_failure_limit(cache_hint=True):
+                        aborted = True
+                        break
+                    continue
+                if candidate_evidence is None:
+                    _, candidate_evidence = _select_classifications(
+                        {}, t, "work", args.record_id, False
                     )
-                    failed_ids.append(t["id"])
-                    aborted = True
-                    return finish(1)
-                record_lookup(isbn, response)
-                if response is None:
-                    failed_ids.append(t["id"])
-                    results.append(
-                        {
-                            **t,
-                            "lcc": None,
-                            "ddc": None,
-                            "via": "isbn",
-                            "classification": {
+                elif (
+                    args.record_id is None
+                    and candidate_evidence["status"] == "review_required"
+                    and not _worth_review(candidate_evidence["records"], t)
+                ):
+                    candidate_evidence["status"] = "miss"
+                src = src or "loc-work"
+            else:
+                cached = read_cache.get(isbn)
+                if cached is not None:
+                    response = cached
+                    src = "cache"
+                else:
+                    try:
+                        response = lookup(isbn_query(isbn), strict=(queried == 0))
+                    except SRUDiagnostic as e:
+                        ui.tqdm.write(
+                            ui.error(
+                                f"  ABORT: the very first query was refused: {e}\n"
+                                "  This means the query form is wrong, not that the book is missing."
+                            ),
+                            file=sys.stderr,
+                        )
+                        failed_ids.append(t["id"])
+                        aborted = True
+                        return finish(1)
+                    record_lookup(isbn, response)
+                    if response is None:
+                        consecutive_failures += 1
+                        record_failure(
+                            i,
+                            t,
+                            "isbn",
+                            {
                                 "status": "failed",
                                 "query": isbn_query(isbn),
                                 "records": [],
                             },
-                        }
-                    )
-                    consecutive_failures += 1
-                    if not quiet:
-                        ui.tqdm.write(
-                            ui.error(
-                                f"  [{i}/{len(targets)}] ERR  #{t['id']} {t['title'][:44]}"
-                            )
                         )
-                    if reached_failure_limit(cache_hint=True):
-                        # Finish with the codes found before LoC stopped answering.
-                        aborted = True
-                        break
-                    continue
-                consecutive_failures = 0
-                src = "loc"
-            codes, candidate_evidence = _select_classifications(
-                response, t, "isbn", args.record_id, src == "cache"
-            )
+                        if reached_failure_limit(cache_hint=True):
+                            # Finish with the codes found before LoC stopped answering.
+                            aborted = True
+                            break
+                        continue
+                    consecutive_failures = 0
+                    src = "loc"
+                codes, candidate_evidence = _select_classifications(
+                    response, t, "isbn", args.record_id, src == "cache"
+                )
             if (
-                not codes
+                isbn is not None
+                and not codes
                 and args.sru_fallback
                 and t.get("authors")
                 and (
@@ -1199,64 +1294,29 @@ def _scan(context, argv: list[str]) -> int:
                 )
             ):
                 # A clean ISBN miss, fresh OR cached-out (a resume re-run
-                # must get the work-level retry too): one paced
-                # title-fragment query with 20 records back, filtered
-                # client-side by the full title and author (issue #36: the
-                # full DB title dies on its subtitle in LoC's title index,
-                # and the bath.author clause intermittently draws the
-                # unsupported-attribute diagnostic; the September 2026 hand
-                # pass first proved the shape). A usable surname gates the
-                # query: without one the filter could never certify a
-                # record. A fallback failure counts toward the abort
-                # counter, but the book itself stays a miss, never an ERR.
-                frag = title_fragment(t["title"]) or t["title"]
-                surname = author_surname(t["authors"][0])
-                wkey = work_cache_key(t["title"], t["authors"][0])
-                wcached = None if args.refresh else read_cache.get(wkey)
-                if wcached is not None:
-                    if wcached:
-                        codes, candidate_evidence = _select_classifications(
-                            wcached, t, "work", args.record_id, True
+                # must get the work-level retry too). A fallback failure
+                # counts toward the abort counter, but the book itself stays
+                # a miss, never an ERR.
+                work_codes, work_evidence, work_src = lookup_work(t)
+                if work_src:
+                    codes, candidate_evidence, src = work_codes, work_evidence, work_src
+                elif work_evidence:
+                    candidate_evidence = work_evidence
+                    if reached_failure_limit():
+                        # The triggering book lands in the report like the
+                        # primary ISBN failure path's row (#154): the abort
+                        # must not swallow it.
+                        results.append(
+                            {
+                                **t,
+                                "lcc": None,
+                                "ddc": None,
+                                "via": "work",
+                                "classification": dict(candidate_evidence),
+                            }
                         )
-                        src = "cache-work"
-                elif surname:
-                    wcodes = lookup(
-                        work_query(frag),
-                        max_records=20,
-                        author=t["authors"][0],
-                        title=t["title"],
-                    )
-                    record_lookup(wkey, wcodes)
-                    if wcodes is None:
-                        candidate_evidence = {
-                            "status": "failed",
-                            "query": work_query(frag),
-                            "via": "work",
-                            "records": [],
-                        }
-                        consecutive_failures += 1
-                        if reached_failure_limit():
-                            # The triggering book lands in the report like
-                            # the primary ISBN failure path's row (#154):
-                            # the abort must not swallow it.
-                            results.append(
-                                {
-                                    **t,
-                                    "lcc": None,
-                                    "ddc": None,
-                                    "via": "work",
-                                    "classification": dict(candidate_evidence),
-                                }
-                            )
-                            aborted = True
-                            break
-                    else:
-                        consecutive_failures = 0
-                        if wcodes:
-                            codes, candidate_evidence = _select_classifications(
-                                wcodes, t, "work", args.record_id, False
-                            )
-                            src = "loc-work"
+                        aborted = True
+                        break
 
             # The catch-all guard (issue #10): whatever path produced codes
             # (fresh parse, old cache entry, a future seam), nothing junk

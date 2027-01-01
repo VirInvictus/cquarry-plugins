@@ -23,6 +23,26 @@ LCC. Use `--all-codes` (legacy alias `--write-ddc`) to include Dewey.
 `--sru-fallback` tries a title fragment after a clean ISBN miss and labels a
 result as work-level when the full title and author evidence agree. The
 cache uses the full title and author to keep related volumes separate.
+
+`--title-author` also looks up books that have no ISBN, which are skipped
+otherwise. It searches by title and keeps a record only when the full title
+matches and the first author's surname and given names agree. The result is
+work-level: it is the class of the work, not always of your edition. Each book
+in the JSON report has one of these `classification.status` values:
+
+| Status | Meaning |
+|---|---|
+| `matched` | One code fits and is planned |
+| `review_required` | Nothing is written. Editions have different codes, or a record by this author has a different title or too little evidence |
+| `miss` | No usable record, or the book has no named author to check |
+| `failed` | The catalogue did not answer |
+
+Reprinted books are often held, because each edition has its own number. Pick
+one with `--id BOOK --title-author --record-id RECORD`. A record whose title
+differs, such as one with a subtitle your copy lacks, can't be picked. Fix the
+book's title first, or set the code by hand. At the default delay a
+large library takes hours, so try `--limit` first.
+
 `--refresh` bypasses cached lookups
 and permits updating existing codes. Otherwise the plugin fills missing codes
 and preserves those already stored.

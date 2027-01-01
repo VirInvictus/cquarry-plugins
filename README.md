@@ -38,7 +38,7 @@ supported engine and host versions.
 | [`extract_isbn`](extract_isbn/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Scan book formats and adopt non-conflicting ISBNs |
 | [`find_duplicates`](find_duplicates/) | 0.13.0 | >=3.17.0 | >=5.13.2 | Group duplicates and plan guarded merge or removal actions |
 | [`import_list`](import_list/) | 0.2.1 | >=2.19.2 | >=5.26.0 | Match a book list against the library, and update or add books |
-| [`library_codes`](library_codes/) | 0.5.0 | >=2.19.2 | >=5.13.2 | Look up and store LCC or Dewey classifications |
+| [`library_codes`](library_codes/) | 0.6.0 | >=2.19.2 | >=5.13.2 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Plan ordered and fractional series indices |
 | [`modify_epub`](modify_epub/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Preview, apply, or export EPUB transforms on scratch copies |
 | [`quality_check`](quality_check/) | 0.13.3 | >=2.19.2 | >=5.13.2 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |

@@ -1260,5 +1260,125 @@ class TestLibraryCodesCorrectnessWave(PluginTestCase):
         self.assertEqual(existing.read_text(), '{"keep": true}')
 
 
+def _mods(title, author, lcc):
+    return (
+        '<record><recordData><mods xmlns="http://www.loc.gov/mods/v3">'
+        f"<titleInfo><title>{title}</title></titleInfo>"
+        f"<name><namePart>{author}</namePart></name>"
+        f'<classification authority="lcc">{lcc}</classification>'
+        "</mods></recordData></record>"
+    )
+
+
+class TestLibraryCodesTitleAuthor(PluginTestCase):
+    """--title-author: books without an ISBN are looked up by title and first
+    author, and only when asked (#237)."""
+
+    PLUGIN_NAME = "library_codes"
+
+    def setUp(self):
+        super().setUp()
+        with db_connect(self.scratch) as db:
+            db.execute("DELETE FROM identifiers WHERE book = 2")
+            db.execute("UPDATE books SET title = 'Silent Harbor' WHERE id = 2")
+            db.execute("DELETE FROM books_authors_link WHERE book = 2")
+            db.execute(
+                "INSERT INTO authors(id, name, sort) VALUES (90, 'Jane Q. Smith', 'x')"
+            )
+            db.execute("INSERT INTO books_authors_link(book, author) VALUES (2, 90)")
+        self.misses = self.tmp / "misses.tsv"
+
+    def scan(self, *records, options=("--title-author",), error=None, text=False):
+        body = (
+            '<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/"><records>'
+            f"{''.join(records)}</records></searchRetrieveResponse>"
+        ).encode()
+        argv = ["scan", "--id", "2", "--delay", "0", "--misses-file", str(self.misses)]
+        argv += ["--cache", str(self.tmp / "cache.json"), *options]
+        with (
+            offline_network(),
+            mock.patch("time.sleep"),
+            mock.patch(
+                "urllib.request.OpenerDirector.open",
+                side_effect=error or (lambda *a, **kw: io.BytesIO(body)),
+            ) as request,
+        ):
+            code, out, err = self.run_verb(
+                argv if text else [*argv, "--format", "json"],
+                capabilities=("read", "write", "network"),
+            )
+        self.requests = request.call_count
+        self.assertEqual(code, 0, out + err)
+        return out if text else json.loads(out)
+
+    def test_books_without_an_isbn_are_skipped_by_default(self):
+        self.assertEqual(self.scan(options=())["books"], [])
+        self.assertEqual(self.requests, 0)
+        out = self.scan(options=(), text=True)
+        self.assertIn("1 book(s) without an ISBN skipped; --title-author", out)
+
+    def test_an_exact_title_and_author_match_is_planned_as_work_level(self):
+        record = _mods("Silent Harbor", "Smith, Jane Q., 1950-", "PS3569 .M5")
+        for source in ("live", "cache"):
+            report = self.scan(record)
+            self.assertEqual(
+                report["writes"], [{"book": 2, "type": "lcc", "value": "PS3569 .M5"}]
+            )
+            (book,) = report["books"]
+            self.assertEqual((book["isbn"], book["via"]), (None, "work"))
+            self.assertEqual(book["classification"]["status"], "matched")
+            self.assertEqual(book["classification"]["source"], source)
+            self.assertEqual(self.requests, int(source == "live"))
+
+    def test_editions_with_different_codes_are_held(self):
+        records = [
+            _mods("Silent Harbor", "Smith, Jane Q.", f"PS3569 .M5 {year}")
+            for year in (1990, 2004)
+        ]
+        report = self.scan(*records)
+        self.assertEqual(report["writes"], [])
+        decision = report["books"][0]["classification"]
+        self.assertEqual(decision["status"], "review_required")
+        self.assertEqual(len(decision["conflicts"]["lcc"]), 2)
+        self.assertIn("2\t\t\tSilent Harbor\n", self.misses.read_text())
+        self.assertIn("1 book(s) held for review", self.scan(*records, text=True))
+
+    def test_near_matches_are_never_written(self):
+        # Another title by the author, or a bare surname, is worth a review.
+        # Another author's book is not.
+        for title, author, status in (
+            ("Silent Harbor Lights", "Smith, Jane Q.", "review_required"),
+            ("Silent Harbor", "Smith", "review_required"),
+            ("Silent Harbor", "Smith, John", "miss"),
+            ("Silent Harbor", "Jones, Jane Q.", "miss"),
+        ):
+            with self.subTest(title=title, author=author):
+                report = self.scan(
+                    _mods(title, author, "PS1"),
+                    options=("--title-author", "--no-cache"),
+                )
+                self.assertEqual(report["writes"], [])
+                decision = report["books"][0]["classification"]
+                self.assertEqual(decision["status"], status)
+
+    def test_a_book_without_a_named_author_is_a_miss_without_a_request(self):
+        with db_connect(self.scratch) as db:
+            db.execute(
+                "UPDATE books_authors_link SET author = "
+                "(SELECT id FROM authors WHERE name = 'Unknown') WHERE book = 2"
+            )
+        report = self.scan()
+        self.assertEqual(self.requests, 0)
+        self.assertEqual(report["books"][0]["classification"]["status"], "miss")
+        self.assertEqual(report["misses_written"], 1)
+
+    def test_a_failed_lookup_is_reported_as_failed_and_not_cached(self):
+        report = self.scan(error=OSError("offline"))
+        self.assertEqual(report["failed_ids"], [2])
+        self.assertEqual(report["books"][0]["classification"]["status"], "failed")
+        self.scan(_mods("Silent Harbor", "Smith, Jane Q.", "PS3569 .M5"))
+        self.assertEqual(self.requests, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
