@@ -1,5 +1,23 @@
 # Patchnotes
 
+## v0.44.1 (2027-01-01): Keep a renamed name in one piece
+
+Quality Check 0.13.4 and Find Duplicates 0.13.1 now need CalibreQuarry 5.33.0
+or newer (#246). If you have an older host, update CalibreQuarry before these
+plugins.
+
+On an older host with cquarry 3.19.0 or newer, a new name was split at its
+separator:
+
+- Find Duplicates `rename --kind authors --to "Simon & Schuster"` made two
+  authors. Tags with a comma were split the same way.
+- Quality Check's `fix_normalize_fields` could turn one tag or custom column
+  value with a comma in it into two. It should only change how the letters are
+  stored.
+
+The other plugins are unaffected. CI's minimum-version job now runs
+CalibreQuarry 5.33.0 with cquarry 3.19.1.
+
 ## v0.44.0 (2027-01-01): Look up library codes by title and author
 
 Library Codes 0.6.0 adds `scan --title-author` for books that have no ISBN

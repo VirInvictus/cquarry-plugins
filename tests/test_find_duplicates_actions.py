@@ -15,6 +15,7 @@ from unittest import mock
 
 from tests._harness import (
     HOST_AVAILABLE,
+    clear_scratch,
     connect_udfs,
     REPO,
     PluginTestCase,
@@ -904,6 +905,32 @@ class TestActions(PluginTestCase):
         with self._context(False) as context:
             for book_id in ids:
                 self.assertEqual(context.db.field(book_id, "#genre"), nfc)
+
+    def test_rename_keeps_a_name_with_a_separator_whole(self) -> None:
+        # cquarry 3.19.0 splits these by default (#246).
+        for kind, table, new in (
+            ("authors", "authors", "Simon & Schuster"),
+            ("tags", "tags", "Modern Art, New"),
+        ):
+            with self.subTest(kind=kind):
+                clear_scratch(self.scratch)
+                _seed_library(self.scratch, [("Book", ["Old"], None)])
+                with db_connect(self.scratch) as conn:
+                    conn.execute("INSERT INTO tags (name) VALUES ('Old')")
+                    conn.execute(
+                        "INSERT INTO books_tags_link (book, tag)"
+                        " SELECT b.id, t.id FROM books b, tags t"
+                    )
+                code, out, err = self.run_verb(
+                    ["rename", "--kind", kind, "--from", "Old", "--to", new],
+                    apply=True,
+                )
+                self.assertEqual(code, 0, (out, err))
+                with db_connect(self.scratch) as conn:
+                    names = [
+                        row[0] for row in conn.execute(f"SELECT name FROM {table}")
+                    ]
+                self.assertEqual(names, [new])
 
     def test_rename_kind_rejects_unknown_kinds(self) -> None:
         code, _out, err = self.run_verb(

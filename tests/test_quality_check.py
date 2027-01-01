@@ -1801,6 +1801,37 @@ class TestFixAndSearch(PluginTestCase):
         self.assertNotIn(nfd, got)
         self.assertIn(nfd, db.field(other, "#subjects"))
 
+    def test_normalization_never_splits_a_value_with_a_comma(self) -> None:
+        # cquarry 3.19.0 splits a renamed value by default (#246).
+        from cquarry.write import WritableCalibreDB
+
+        bid = self._seed_author("Author")
+        nfc = "Épopée, moderne"
+        nfd = unicodedata.normalize("NFD", nfc)
+        with contextlib.closing(WritableCalibreDB(str(self.scratch))) as db:
+            column = db.create_custom_column(
+                "subjects", "Subjects", "text", is_multiple=True
+            )
+            db.set_custom_column(bid, "subjects", ["placeholder"])
+            db.add_tag(bid, nfd)
+        with db_connect(self.scratch) as conn:
+            conn.execute(f"UPDATE custom_column_{column} SET value = ?", (nfd,))
+        code, out, err = self.run_verb(
+            ["fix", "--key", "fix_normalize_fields", "--ids", str(bid)], apply=True
+        )
+        self.assertEqual(code, 0, (out, err))
+        with db_connect(self.scratch) as conn:
+            tags = conn.execute(
+                "SELECT t.name FROM tags t JOIN books_tags_link l ON l.tag = t.id"
+                " WHERE l.book = ?",
+                (bid,),
+            ).fetchall()
+            values = conn.execute(
+                f"SELECT value FROM custom_column_{column}"
+            ).fetchall()
+        self.assertEqual(tags, [(nfc,)])
+        self.assertEqual(values, [(nfc,)])
+
     def _seed_notes_sidecar(self, doc):
         """Seed a live tags entity and an NFD note for it in a minimal
         .calnotes sidecar; returns (notes_db_path, item_id). The minimal

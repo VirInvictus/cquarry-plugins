@@ -4,7 +4,7 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.13.0"
+version = "0.13.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -13,7 +13,7 @@ description = "Find duplicate books across the matcher ladder (identical/similar
 
 [requires]
 cquarry = ">=3.17.0"        # curation.find_similar_entities
-calibrequarry = ">=5.13.2" # PlanGate.plan_add_format_file (journalled merge installs)
+calibrequarry = ">=5.33.0" # PlanGate.plan_rename_entity keeps the name literal
 
 [upstream]
 source = "https://github.com/kiwidude68/calibre_plugins"
