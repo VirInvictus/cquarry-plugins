@@ -38,9 +38,9 @@ import from here. No GPL bytes enter the MIT repos.**
 - Floors (`requires.cquarry`, `requires.calibrequarry`) are re-pinned in the
   same commit that starts using the newer surface. The lint suite validates
   structure and that every host floor is at least 5.13.2. CI's
-  `minimum-engine` job runs host 5.33.0, the floor of Quality Check and Find
-  Duplicates, so check the 5.13.2 floor, Import List's 5.26.0, and Count Pages'
-  5.31.1 by hand when a plugin adopts a newer host surface.
+  `minimum-engine` job runs host 5.34.0, the Find Duplicates floor, so check
+  the 5.13.2 floor, Import List's 5.26.0, Count Pages' 5.31.1, and Quality
+  Check's 5.33.0 by hand when a plugin adopts a newer host surface.
 - Plugins use the Python standard library in the host and load without pip.
   Count Pages and Modify EPUB use the installed Calibre CLI for upstream
   calculations and transforms. Manage Series uses it for ICU title sorting,

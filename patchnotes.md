@@ -1,5 +1,31 @@
 # Patchnotes
 
+## v0.45.0 (2027-01-01): Keep highlights and extra files when merging books
+
+Find Duplicates 0.14.0 no longer loses an absorbed book's highlights, bookmarks
+and extra files in `merge` (#247). They used to be deleted or left in a folder
+that no book pointed to, and the plan didn't say so.
+
+- Highlights and bookmarks are copied when both books hold the same file.
+  Extra files, such as `data/notes.txt`, are copied too.
+- When something can't be copied, such as highlights made in a different
+  edition, the merge is refused and the dry run exits 1. `--drop-uncarried`
+  merges anyway and loses it.
+- The plan lists the cover, series and custom columns that stay behind on an
+  absorbed book. They are still not copied.
+- **Changed:** absorbed books always go to Calibre's recoverable trash. Their
+  files used to stay in place unless you passed `--trash`. That flag still
+  works on `merge`, but it does nothing now and prints a warning.
+- A merge is refused when an absorbed book uses the same folder as a book that
+  stays, because the trash would take both.
+- JSON reports add `annotations`, `files`, `lost`, `not_copied` and `problems`.
+
+Your `--fields` rules for authors, tags, comments and the rest work as before.
+
+Find Duplicates now needs CalibreQuarry 5.34.0 and cquarry 3.21.0 or newer. If
+you have an older host, update CalibreQuarry before this plugin. CI's
+minimum-version job runs those two versions.
+
 ## v0.44.1 (2027-01-01): Keep a renamed name in one piece
 
 Quality Check 0.13.4 and Find Duplicates 0.13.1 now need CalibreQuarry 5.33.0

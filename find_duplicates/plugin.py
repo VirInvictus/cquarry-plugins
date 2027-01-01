@@ -29,7 +29,7 @@ Verbs (dry-run by default; mutating verbs require --apply):
   exempt  --books ID,ID... | --authors A[,A...] | --list
           | --remove INDEX [--kind book|author] | --clear
           [--format text|json]
-  merge   --keeper ID --ids ID,... [--fields F,...] [--trash]
+  merge   --keeper ID --ids ID,... [--fields F,...] [--drop-uncarried]
           [--format text|json]
   remove-duplicate-formats (--ids ID,... | --search QUERY) [--format FMT]
           [--trash] [--output-format text|json]

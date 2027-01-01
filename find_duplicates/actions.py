@@ -65,29 +65,169 @@ def _has_scalar_value(field, value) -> bool:
     return bool(value)
 
 
-def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
-    """Return the actions, report lines, format installs, and found source count.
+#: The engine's reasons for leaving annotations behind, in words.
+_ANNOTATION_REASONS = {
+    "no_format": "the keeper doesn't have that format",
+    "file_missing": "one of the two files is missing",
+    "file_differs": "the keeper's file is a different one",
+    "unreadable": "they can't be read",
+}
+#: The problems --drop-uncarried can accept. The rest always stop a merge.
+_DROPPABLE = ("annotations", "file")
 
-    Format installs come first so added formats can follow a later keeper
-    path change; the engine copies each file atomically inside the guarded
-    batch. Return no actions plan when the keeper is missing.
+
+def _problem_text(problem, annotations) -> str:
+    """One thing a merge can't carry over, from the engine's report."""
+    name, reason = problem["name"], problem["reason"]
+    if problem["kind"] != "annotations":
+        return f"{name}: {reason}"
+    rows = [
+        row
+        for row in annotations["uncarried"]
+        if (row["book"], row["format"], row["reason"])
+        == (problem["book"], name, reason)
+    ]
+    counts = [
+        f"{total} {noun}"
+        for noun, key in (
+            ("highlight(s)", "highlights"),
+            ("bookmark(s)", "bookmarks"),
+            ("unreadable annotation(s)", "count"),
+        )
+        if (total := sum(row.get(key, 0) for row in rows))
+    ]
+    return f"{name}: {' and '.join(counts)}, {_ANNOTATION_REASONS.get(reason, reason)}"
+
+
+def _problem_lines(problems, annotations) -> list[tuple[int, str]]:
+    """Each problem's book and text. Two readers' marks in one format are two
+    problems with the same text, so repeats are dropped."""
+    return list(
+        dict.fromkeys((p["book"], _problem_text(p, annotations)) for p in problems)
+    )
+
+
+def _not_copied(db, keeper_row, source_row) -> list[str]:
+    """What the source has that no merge rule copies: its cover, and a series
+    or custom column value that differs from the keeper's."""
+    keeper, source = keeper_row["id"], source_row["id"]
+    found = ["cover"] if source_row.get("has_cover") else []
+    if source_row.get("series") and (
+        (source_row["series"], source_row.get("series_index"))
+        != (keeper_row.get("series"), keeper_row.get("series_index"))
+    ):
+        found.append("series")
+    for column in db.get_custom_columns().values():
+        if column["datatype"] == "composite":
+            continue
+        label = f"#{column['label']}"
+        value = db.field(source, label)
+        if value not in (None, "", []) and value != db.field(keeper, label):
+            found.append(label)
+    return found
+
+
+def _file_lines(report, source) -> list[str]:
+    """What the engine moves from one source, or can't."""
+    annotations = report["annotations"]
+    lines = [
+        f"{row['format']}: copy to the keeper"
+        for row in report["formats"]["added"]
+        if row["book"] == source
+    ]
+    lines += [
+        f"{row['format']}: keeper already carries it, format stays"
+        if row["reason"] == "kept_book_has_it"
+        else f"{row['format']}: FILE MISSING, not copied"
+        for row in report["formats"]["skipped"]
+        if row["book"] == source
+    ]
+    for row in report["files"]:
+        if row["book"] == source:
+            moved = row["written_as"]
+            lines.append(
+                f"{row['relpath']}: copy to the keeper"
+                + (f" as {moved}" if moved != row["relpath"] else "")
+            )
+    for row in annotations["carried"]:
+        if row["book"] != source:
+            continue
+        lines.append(
+            f"{row['format']}: copy {row['written']} highlight(s) and bookmark(s)"
+            + (f", {row['unchanged']} already there" if row["unchanged"] else "")
+        )
+        lines += [
+            f"{row['format']}: bookmark {old!r} becomes {new!r}"
+            for old, new in row["renamed"].items()
+        ]
+    for word, key in (("CAN'T MERGE", "problems"), ("LOST", "warnings")):
+        lines += [
+            f"{word}: {text}"
+            for book, text in _problem_lines(report[key], annotations)
+            if book == source
+        ]
+    return lines
+
+
+def _plan_merge(context, keeper, sources, fields, *, uncarried="refuse", quiet=False):
+    """Return the actions, report lines, the engine's file report, and what
+    each source leaves behind.
+
+    The engine moves the files and annotations and trashes the sources; this
+    plugin's own metadata rules follow in the same batch. Return no actions
+    plan when the keeper is missing, and no report when every source is.
     """
     from cquarry.helpers import normalize_rating
 
     db = context.db
     keeper_row = _book_row(db, keeper)
     if keeper_row is None:
-        return None, [], [], 0
+        return None, [], None, []
     registered_formats = db.get_formats(keeper)
-    keeper_formats = set(registered_formats)
-    format_actions: list = []
+    source_rows = {source: _book_row(db, source) for source in sources}
+    found = [source for source, row in source_rows.items() if row is not None]
+    for source in found:
+        for fmt, detail in db.get_formats(source).items():
+            if (
+                (registered := registered_formats.get(fmt))
+                and registered.get("path")
+                and detail.get("path")
+                and not _readable_format(Path(registered["path"]))
+                and _readable_format(Path(detail["path"]))
+            ):
+                raise ValueError(
+                    f"keeper #{keeper} has no readable {fmt} file; "
+                    f"source #{source} has a usable copy. Repair the keeper's "
+                    "format entry before merging."
+                )
+    # Trashing an absorbed book takes its whole folder, so a folder that a
+    # remaining book also uses would take that book's files with it.
+    kept_folders = {
+        row["path"]: book_id
+        for book_id, row in _books_by_id(db).items()
+        if book_id not in found and row.get("path")
+    }
+    for source in found:
+        owner = kept_folders.get(source_rows[source].get("path"))
+        if owner is not None:
+            raise ValueError(
+                f"source #{source} and book #{owner} use the same folder, so "
+                "moving the source to the trash would take both. Repair the "
+                "folder entry before merging."
+            )
+    report = (
+        context.plan.preview_merge_books(
+            context.db_path, keeper, found, uncarried=uncarried
+        )
+        if found
+        else None
+    )
     scalar_actions: list = []
-    remove_actions: list = []
+    left_behind: list[dict] = []
     lines: list[str] = [
         f"merge: keeper #{keeper} {keeper_row['title']!r}; "
         f"sources: {', '.join('#' + str(s) for s in sources)}"
     ]
-    copies: list[tuple[str, Path]] = []
     orig_lists = {
         f: list(keeper_row.get(f) or []) for f in ("authors", "tags", "languages")
     }
@@ -98,51 +238,12 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
     }
 
     for source in sources:
-        source_row = _book_row(db, source)
+        source_row = source_rows[source]
         if source_row is None:
             lines.append(f"  #{source}: MISSING BOOK, skipped")
             continue
         lines.append(f"  source #{source} {source_row['title']!r}:")
-        source_formats = db.get_formats(source)
-        for fmt, detail in source_formats.items():
-            src_rel = detail.get("path")
-            if not src_rel:
-                lines.append(f"    {fmt}: no catalogued path, skipped")
-                continue
-            src_path = Path(src_rel)
-            if fmt in keeper_formats:
-                registered = registered_formats.get(fmt)
-                registered_rel = (registered or {}).get("path")
-                if (
-                    registered is not None
-                    and registered_rel
-                    and not _readable_format(Path(registered_rel))
-                    and _readable_format(src_path)
-                ):
-                    raise ValueError(
-                        f"keeper #{keeper} has no readable {fmt} file; "
-                        f"source #{source} has a usable copy. Repair the keeper's "
-                        "format entry before merging."
-                    )
-                lines.append(f"    {fmt}: keeper already carries it, format stays")
-                continue
-            if not src_path.exists():
-                lines.append(f"    {fmt}: FILE MISSING ({src_path}), skipped")
-                continue
-            copies.append((fmt, src_path))
-            # replace=False keeps any residual data-row collision a loud
-            # refusal instead of an overwrite; the engine's journalled
-            # copy aborts the whole batch on one refused install.
-            format_actions.append(
-                context.plan.plan_add_format_file(
-                    keeper, fmt, src_path, replace=False, quiet=quiet
-                )
-            )
-            lines.append(
-                f"    {fmt}: install {src_path.name} on keeper"
-                " through the engine's journalled copy"
-            )
-            keeper_formats.add(fmt)
+        lines += [f"    {line}" for line in _file_lines(report, source)]
         for field in fields:
             source_value = source_row.get(field)
             if field in ("authors", "tags", "languages"):
@@ -206,13 +307,16 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
                     lines.append(f"    {field}: fill from source -> {source_value!r}")
             else:
                 _field_action(context, keeper, field, source_value)
-        remove_actions.append(
-            context.plan.plan_remove_book(
-                source, delete_files="trash" if trash else None
-            )
-        )
-        action = " (move files to trash)" if trash else " (the merge absorbs it)"
-        lines.append(f"    row: remove #{source}{action}")
+        if missed := _not_copied(db, keeper_row, source_row):
+            left_behind.append({"book": source, "fields": missed})
+            lines.append(f"    not copied: {', '.join(missed)}")
+        lines.append(f"    row: remove #{source} (move files to trash)")
+    if report:
+        lines += [
+            f"  CAN'T MERGE: {text}"
+            for book, text in _problem_lines(report["problems"], report["annotations"])
+            if book == keeper
+        ]
 
     list_actions: list = []
     if cur_lists["authors"] != orig_lists["authors"]:
@@ -226,9 +330,14 @@ def _plan_merge(context, keeper, sources, fields, *, trash=False, quiet=False):
         list_actions.append(
             _field_action(context, keeper, "languages", cur_lists["languages"])
         )
-    # Register copied formats before set_authors (which may re-lay the book dir).
-    actions = format_actions + scalar_actions + list_actions + remove_actions
-    return actions, lines, copies, len(remove_actions)
+    if not found:
+        return [], lines, None, []
+    # The engine refuses a merge after other changes to the same books' files,
+    # and set_authors may move the keeper's folder.
+    merge_action = context.plan.plan_merge_books(
+        keeper, found, uncarried=uncarried, quiet=quiet
+    )
+    return [merge_action, *scalar_actions, *list_actions], lines, report, left_behind
 
 
 def _field_action(context, book_id, field, value):
@@ -252,9 +361,10 @@ def _field_action(context, book_id, field, value):
 
 
 def merge(context, argv: list[str]) -> int:
-    """Calibre's merge behind the gates: formats move (files copied),
-    chosen fields fill/union into the keeper, absorbed rows are removed.
-    One transaction for the row mutations; the dry run is the prompt."""
+    """Merge books into a keeper behind the gates: the engine copies formats,
+    extra files, highlights and bookmarks and trashes the absorbed books, and
+    the chosen fields fill/union into the keeper. One transaction; the dry run
+    is the prompt."""
     parser = argparse.ArgumentParser(prog="find_duplicates merge")
     parser.add_argument("--keeper", type=int, required=True)
     parser.add_argument(
@@ -262,10 +372,13 @@ def merge(context, argv: list[str]) -> int:
     )
     parser.add_argument("--fields", default=",".join(MERGEABLE_FIELDS))
     parser.add_argument(
-        "--trash",
+        "--drop-uncarried",
         action="store_true",
-        help="move removed book files to .caltrash with --apply",
+        help="merge even when highlights, bookmarks or files would be lost",
     )
+    # Absorbed books always go to the trash now (#247); the old opt-in is
+    # accepted with a warning, like --dry-run.
+    parser.add_argument("--trash", action="store_true", help=argparse.SUPPRESS)
     # The legacy --dry-run shadow of the host's own dry-run rail is
     # deprecated (#228): hidden from help, a warning on use, still honored
     # until a removal release.
@@ -274,6 +387,12 @@ def merge(context, argv: list[str]) -> int:
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
+    if args.trash:
+        print(
+            "WARNING: merge --trash is deprecated; absorbed books always go to"
+            " the trash",
+            file=sys.stderr,
+        )
     fields = [f.strip() for f in args.fields.split(",") if f.strip()]
     unknown_fields = [f for f in fields if f not in MERGEABLE_FIELDS]
     if unknown_fields:
@@ -296,10 +415,15 @@ def merge(context, argv: list[str]) -> int:
         return 2
     json_mode = args.quiet or args.format == "json"
     try:
-        actions, lines, copies, found_sources = _plan_merge(
-            context, args.keeper, sources, fields, trash=args.trash, quiet=json_mode
+        actions, lines, report, left_behind = _plan_merge(
+            context,
+            args.keeper,
+            sources,
+            fields,
+            uncarried="drop" if args.drop_uncarried else "refuse",
+            quiet=json_mode,
         )
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     if actions is None:
@@ -315,42 +439,51 @@ def merge(context, argv: list[str]) -> int:
         if not args.quiet:
             for line in lines:
                 print(line)
+    problems = report["problems"] if report else []
+    added = report["formats"]["added"] if report else []
+    files = report["files"] if report else []
+    payload = {
+        "action_count": len(actions),
+        "actions": [label for label, _act in actions],
+        "annotations": report["annotations"] if report else None,
+        "applied": False,
+        "dry_run": not effective_write,
+        "exit_code": 1 if problems else 0,
+        "file_copies": len(added) + len(files),
+        "files": files,
+        "keeper": args.keeper,
+        "lost": report["warnings"] if report else [],
+        "not_copied": left_behind,
+        "plan_lines": lines,
+        "problems": problems,
+        "sources": sources,
+    }
+    if problems:
+        if _emit_json(context, args, payload):
+            return 2
+        print(
+            "ERROR: the merge is refused, and nothing was changed: "
+            + "; ".join(
+                f"#{book} {text}"
+                for book, text in _problem_lines(problems, report["annotations"])
+            ),
+            file=sys.stderr,
+        )
+        if all(problem["kind"] in _DROPPABLE for problem in problems):
+            print("--drop-uncarried merges anyway and loses them.", file=sys.stderr)
+        return 1
     if not effective_write:
-        if _emit_json(
-            context,
-            args,
-            {
-                "action_count": len(actions),
-                "actions": [label for label, _act in actions],
-                "applied": False,
-                "dry_run": True,
-                "exit_code": 0,
-                "file_copies": len(copies),
-                "keeper": args.keeper,
-                "plan_lines": lines,
-                "sources": sources,
-            },
-        ):
+        if _emit_json(context, args, payload):
             return 2
         if args.format != "json":
             print(f"plan: {len(actions)} action(s) in one transaction")
         return 0
     code = _apply_actions(context, actions, json_mode=json_mode) if actions else 0
-    if _emit_json(
-        context,
-        args,
-        {
-            "action_count": len(actions),
-            "actions": [label for label, _act in actions],
-            "applied": bool(actions) and code == 0,
-            "dry_run": False,
-            "exit_code": code,
-            "file_copies": len(copies) if code == 0 else 0,
-            "keeper": args.keeper,
-            "plan_lines": lines,
-            "sources": sources,
-        },
-    ):
+    payload["applied"] = bool(actions) and code == 0
+    payload["exit_code"] = code
+    if code:
+        payload["file_copies"] = 0
+    if _emit_json(context, args, payload):
         return 2
     if args.format == "json":
         return code
@@ -358,8 +491,8 @@ def merge(context, argv: list[str]) -> int:
         print("nothing to merge")
     elif code == 0:
         print(
-            f"merged {found_sources} source book(s) into #{args.keeper}: "
-            f"{len(actions)} action(s), {len(copies)} file copy(ies)"
+            f"merged {len(report['removed'])} source book(s) into #{args.keeper}: "
+            f"{len(actions)} action(s), {payload['file_copies']} file copy(ies)"
         )
     return code
 

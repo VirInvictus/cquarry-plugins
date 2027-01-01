@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.44.1. The plugin system is Phase 21 of the
+Updated as of v0.45.0. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -82,3 +82,4 @@ Each links to its issue. None is scheduled.
 | v0.43.0 | 2027-01-01 | Add scored name pairs to the Find Duplicates variations report. |
 | v0.44.0 | 2027-01-01 | Look up Library Codes by title and author for books without an ISBN. |
 | v0.44.1 | 2027-01-01 | Keep a renamed name in one piece in Quality Check and Find Duplicates. |
+| v0.45.0 | 2027-01-01 | Carry highlights, bookmarks and extra files through a Find Duplicates merge. |
