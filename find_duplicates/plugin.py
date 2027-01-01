@@ -35,7 +35,8 @@ Verbs (dry-run by default; mutating verbs require --apply):
           [--trash] [--output-format text|json]
   delete  (--ids ID,... | --search QUERY) [--trash] [--format text|json]
   variations [--item authors|series|publishers|tags]
-          [--match similar|soundex|fuzzy] [--format text|json]
+          [--match similar|soundex|fuzzy|scored] [--threshold N] [--limit N]
+          [--format text|json]
   rename  --kind authors|series|publishers|tags --from OLD --to NEW
           [--ids ID,... | --search QUERY] [--format text|json]
 
@@ -441,18 +442,91 @@ def _unique_names(db, item):
     )
 
 
+def _scored_variations(context, args) -> int:
+    """Report cquarry's scored name pairs. Similarity does not chain, so the
+    pairs are never joined into clusters."""
+    from cquarry.curation import find_similar_entities
+
+    threshold = 0.84 if args.threshold is None else args.threshold
+    limit = 200 if args.limit is None else args.limit
+    found = find_similar_entities(
+        context.db, args.item, threshold=threshold, max_candidates=sys.maxsize
+    )
+    # The engine also pairs names that no book uses. Drop them before
+    # counting, so the total matches what this verb would list.
+    pairs = [
+        pair
+        for pair in found.to_dict()["pairs"]
+        if pair["first"]["book_count"] and pair["second"]["book_count"]
+    ]
+    shown = pairs[:limit]
+    if _emit_json(
+        context,
+        args,
+        {
+            "item": args.item,
+            "match": args.match,
+            "threshold": threshold,
+            "pair_count": len(pairs),
+            "pairs": shown,
+        },
+    ):
+        return 2
+    if args.format == "json":
+        return 0
+    if not pairs:
+        print(f"no {args.item} variations under {args.match}")
+        return 0
+    print(f"variations: {args.item} under {args.match}")
+    if not args.quiet:
+        for pair in shown:
+            first, second = pair["first"], pair["second"]
+            print(
+                f"  {pair['score']:.2f}  {pair['reason']:<12}  "
+                f"{first['name']} ({first['book_count']}) | "
+                f"{second['name']} ({second['book_count']})"
+            )
+    more = f", first {len(shown)} listed" if len(shown) < len(pairs) else ""
+    print(f"summary: {len(pairs)} pair(s){more}")
+    return 0
+
+
 def variations(context, argv: list[str]) -> int:
     """Upstream's variation report: clusters of one field's names that the
-    chosen matcher considers the same (the rename verb's supply)."""
+    chosen matcher considers the same (the rename verb's supply). The scored
+    matcher is a CLI extension that lists pairs instead."""
     parser = argparse.ArgumentParser(prog="find_duplicates variations")
     parser.add_argument("--item", default="authors", choices=VARIATION_ITEMS)
     parser.add_argument(
-        "--match", default="similar", choices=("similar", "soundex", "fuzzy")
+        "--match",
+        default="similar",
+        choices=("similar", "soundex", "fuzzy", "scored"),
+    )
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        help="lowest spelling score to list, 0.5 to 1 (scored only, default 0.84)",
+    )
+    parser.add_argument(
+        "--limit", type=int, help="most pairs to list (scored only, default 200)"
     )
     parser.add_argument("--format", default="text", choices=("text", "json"))
     args, parse_code = _parse_args(context, parser, argv)
     if parse_code is not None:
         return parse_code
+    problem = None
+    if args.match != "scored":
+        if args.threshold is not None or args.limit is not None:
+            problem = "--threshold and --limit need --match scored"
+    elif args.threshold is not None and not 0.5 <= args.threshold <= 1:
+        problem = "--threshold must be from 0.5 to 1"
+    elif args.limit is not None and args.limit < 1:
+        problem = "--limit must be positive"
+    if problem:
+        print(f"ERROR: {problem}", file=sys.stderr)
+        return 2
+    if args.match == "scored":
+        return _scored_variations(context, args)
     db = context.db
     names = _unique_names(db, args.item)
     clusters: dict = defaultdict(set)

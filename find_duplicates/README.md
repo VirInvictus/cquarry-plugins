@@ -87,6 +87,26 @@ usage error.
 `variations` groups the names of `--item authors|series|publishers|tags`
 (default `authors`) with `--match similar|soundex|fuzzy` (default `similar`).
 
+`--match scored` is not part of the upstream plugin. It lists pairs of names
+with a score from 0 to 1, a reason, and the number of books under each name:
+
+```text
+cquarry plugin run --library METADATA_DB find_duplicates variations --item series --match scored --limit 20
+```
+
+| Reason | The two names |
+|---|---|
+| `same-words` | Differ only in word order, case, accents, or punctuation |
+| `same-letters` | Also differ in spacing |
+| `spelling` | Score at least `--threshold` (0.5 to 1, default 0.84) |
+| `contained` | One has every word of the other. Not reported for tags |
+
+Pairs are never joined into groups, because A close to B and B close to C does
+not make A close to C. Names whose numbers or symbols differ stay apart.
+`--limit` sets how many pairs are listed (default 200), and the summary and
+JSON `pair_count` still give the total. The search is fast but approximate, so
+it can miss an unusual pair. Check each pair before you rename anything.
+
 `rename --kind KIND --from OLD --to NEW` acts on that report. `--kind` defaults
 to `authors` and also accepts `#label` for editable normalized custom columns.
 A rename covers the whole library unless a selector limits it to those books.
