@@ -200,21 +200,6 @@ def _plan_merge(context, keeper, sources, fields, *, uncarried="refuse", quiet=F
                     f"source #{source} has a usable copy. Repair the keeper's "
                     "format entry before merging."
                 )
-    # Trashing an absorbed book takes its whole folder, so a folder that a
-    # remaining book also uses would take that book's files with it.
-    kept_folders = {
-        row["path"]: book_id
-        for book_id, row in _books_by_id(db).items()
-        if book_id not in found and row.get("path")
-    }
-    for source in found:
-        owner = kept_folders.get(source_rows[source].get("path"))
-        if owner is not None:
-            raise ValueError(
-                f"source #{source} and book #{owner} use the same folder, so "
-                "moving the source to the trash would take both. Repair the "
-                "folder entry before merging."
-            )
     report = (
         context.plan.preview_merge_books(
             context.db_path, keeper, found, uncarried=uncarried
@@ -665,6 +650,22 @@ def remove_duplicate_formats(context, argv: list[str]) -> int:
     return code
 
 
+def _shared_folders(books_by_id, ids) -> dict[int, list[int]]:
+    """The other books that use each given book's folder, matched as
+    remove_book() does: either slash, and ASCII letters in either case."""
+    users = defaultdict(list)
+    for book_id, book in books_by_id.items():
+        if path := book.get("path"):
+            users[path.replace("\\", "/").encode().lower()].append(book_id)
+    return {
+        book_id: sorted(other for other in group if other != book_id)
+        for group in users.values()
+        if len(group) > 1
+        for book_id in group
+        if book_id in ids
+    }
+
+
 def delete_books(context, argv: list[str]) -> int:
     """Upstream's Delete key behind the gates: remove the named rows."""
     from cquarry.search import ParseException
@@ -706,8 +707,12 @@ def delete_books(context, argv: list[str]) -> int:
         print("ERROR: delete needs at least one target book id", file=sys.stderr)
         return 2
     books_by_id = _books_by_id(db)
+    # The engine refuses to trash a folder that another book uses. Say so in
+    # the dry run, and before an apply takes a backup.
+    shared = _shared_folders(books_by_id, set(ids)) if args.trash else {}
     actions = []
     lines = []
+    problems = []
     targets_payload = []
     for book_id in ids:
         book = _book_entry(db, book_id, books_by_id)
@@ -727,9 +732,43 @@ def delete_books(context, argv: list[str]) -> int:
         if args.trash:
             target["delete_files"] = "trash"
             action = "remove and move files to trash"
+        if others := shared.get(book_id):
+            problems.append(
+                {
+                    "book": book_id,
+                    "kind": "book",
+                    "name": "folder",
+                    "reason": f"it is shared with book(s) {others}",
+                }
+            )
+            action = f"CAN'T TRASH: its folder is shared with book(s) {others}"
         targets_payload.append(target)
         lines.append(f"  #{book_id} {title!r}: {action}")
     effective_write = context.can_write and not args.dry_run
+    if problems:
+        if _emit_json(
+            context,
+            args,
+            {
+                "applied": False,
+                "dry_run": not effective_write,
+                "exit_code": 1,
+                "problems": problems,
+                "targets": targets_payload,
+            },
+        ):
+            return 2
+        if args.format != "json" and not args.quiet:
+            for line in lines:
+                print(line)
+        print(
+            "ERROR: the removal is refused, and nothing was changed: "
+            + "; ".join(f"#{p['book']} folder: {p['reason']}" for p in problems)
+            + ". Without --trash, only the catalogue entry is removed and the "
+            "files stay.",
+            file=sys.stderr,
+        )
+        return 1
     if not effective_write:
         if _emit_json(
             context,
@@ -738,6 +777,7 @@ def delete_books(context, argv: list[str]) -> int:
                 "applied": False,
                 "dry_run": True,
                 "exit_code": 0,
+                "problems": [],
                 "targets": targets_payload,
             },
         ):
@@ -759,6 +799,7 @@ def delete_books(context, argv: list[str]) -> int:
                 "applied": False,
                 "dry_run": False,
                 "exit_code": 0,
+                "problems": [],
                 "targets": [],
             },
         ):
@@ -777,6 +818,7 @@ def delete_books(context, argv: list[str]) -> int:
             "applied": code == 0,
             "dry_run": False,
             "exit_code": code,
+            "problems": [],
             "targets": targets_payload,
         },
     ):

@@ -756,31 +756,105 @@ class TestActions(PluginTestCase):
         with self._context(False) as context:
             self.assertEqual(set(context.db.all_ids()), {keeper, source})
 
-    def test_merge_refuses_a_source_that_shares_a_remaining_books_folder(self) -> None:
+    def _share_folder(self, owner, book_id, change=str):
+        """Point `book_id` at `owner`'s folder, its path altered by `change`."""
+        with db_connect(self.scratch) as conn:
+            (path,) = conn.execute(
+                "SELECT path FROM books WHERE id = ?", (owner,)
+            ).fetchone()
+            conn.execute(
+                "UPDATE books SET path = ? WHERE id = ?", (change(path), book_id)
+            )
+
+    def test_merge_refuses_a_source_that_shares_another_books_folder(self) -> None:
         _seed_library(
             self.scratch,
             [(title, ["Author"], None) for title in ("Keeper", "Source", "Other")],
         )
         with self._context(False) as context:
             keeper, source, other = sorted(context.db.all_ids())
-        for owner in (keeper, other):
-            with self.subTest(owner=owner):
-                with db_connect(self.scratch) as conn:
-                    conn.execute(
-                        "UPDATE books SET path ="
-                        " (SELECT path FROM books WHERE id = ?) WHERE id = ?",
-                        (owner, source),
-                    )
-                file = _install_format(self.scratch, owner, "EPUB", b"kept")
+        files = {
+            owner: _install_format(self.scratch, owner, "EPUB", b"kept")
+            for owner in (keeper, other)
+        }
+        for owner, change in ((keeper, str), (other, str), (other, str.upper)):
+            with self.subTest(owner=owner, change=change):
+                self._share_folder(owner, source, change)
                 for apply in (False, True):
                     code, out, err = self.run_verb(
                         ["merge", "--keeper", str(keeper), "--ids", str(source)]
-                        + ["--drop-uncarried"],
+                        + ["--drop-uncarried", "--format", "json"],
                         apply=apply,
                     )
                     self.assertEqual(code, 1, (out, err))
-                    self.assertIn(f"book #{owner} use the same folder", err)
-                self.assertEqual(file.read_bytes(), b"kept")
+                    self.assertIn(f"shared with book(s) [{owner}]", err)
+                    self.assertNotIn("merges anyway", err)
+                    (problem,) = json.loads(out)["problems"]
+                    self.assertEqual(
+                        (problem["book"], problem["name"]), (source, "folder")
+                    )
+                self.assertEqual(files[owner].read_bytes(), b"kept")
+
+    def test_delete_trash_refuses_a_folder_another_book_uses(self) -> None:
+        _seed_library(
+            self.scratch, [(t, ["Author"], None) for t in ("Kept", "Extra", "Alone")]
+        )
+        with self._context(False) as context:
+            kept, extra, alone = sorted(context.db.all_ids())
+        file = _install_format(self.scratch, kept, "EPUB", b"kept")
+        argv = ["delete", "--ids", f"{extra},{alone}"]
+        for change in (str, str.upper, lambda path: path.replace("/", "\\")):
+            self._share_folder(kept, extra, change)
+            for apply in (False, True):
+                with self.subTest(change=change, apply=apply):
+                    with mock.patch(
+                        "cquarry_cli.plugins.gates.WriteGate.apply"
+                    ) as write:
+                        code, out, err = self.run_verb(
+                            [*argv, "--trash", "--format", "json"], apply=apply
+                        )
+                    write.assert_not_called()
+                    self.assertEqual(code, 1, (out, err))
+                    self.assertIn(f"#{extra} folder: it is shared", err)
+                    report = json.loads(out)
+                    self.assertFalse(report["applied"])
+                    self.assertEqual([p["book"] for p in report["problems"]], [extra])
+        code, out, err = self.run_verb([*argv, "--trash"])
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(f"CAN'T TRASH: its folder is shared with book(s) [{kept}]", out)
+
+        # Removing only the entry is how such a library is repaired.
+        code, out, err = self.run_verb(argv, apply=True)
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(file.read_bytes(), b"kept")
+        with self._context(False) as context:
+            self.assertEqual(set(context.db.all_ids()), {kept})
+
+    def test_delete_trash_is_refused_when_the_folder_is_shared_after_planning(
+        self,
+    ) -> None:
+        """The engine rechecks inside the write, from cquarry 3.21.1 (#250)."""
+        from cquarry_cli.plugins.gates import WriteGate
+
+        _seed_library(self.scratch, [(t, ["Author"], None) for t in ("Kept", "Extra")])
+        with self._context(False) as context:
+            kept, extra = sorted(context.db.all_ids())
+        file = _install_format(self.scratch, kept, "EPUB", b"kept")
+        apply = WriteGate.apply
+
+        def share_then_apply(*args, **kwargs):
+            self._share_folder(kept, extra)
+            return apply(*args, **kwargs)
+
+        with mock.patch.object(WriteGate, "apply", share_then_apply):
+            code, out, err = self.run_verb(
+                ["delete", "--ids", str(extra), "--trash"], apply=True
+            )
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn("shared with book(s)", err)
+        self.assertEqual(file.read_bytes(), b"kept")
+        with self._context(False) as context:
+            self.assertEqual(set(context.db.all_ids()), {kept, extra})
 
     def test_merge_reports_the_metadata_it_leaves_behind(self) -> None:
         from cquarry.write import WritableCalibreDB

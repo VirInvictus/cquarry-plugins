@@ -136,8 +136,9 @@ rating, pubdate, publisher, and comments.
   for byte. Their positions mean nothing in a different file.
 - When highlights, bookmarks or files can't be copied, the merge is refused and
   the dry run exits 1. `--drop-uncarried` merges anyway and loses them.
-- A merge is always refused when an absorbed book and one that stays use the
-  same folder, because the trash would take both.
+- A merge is always refused when another book uses an absorbed book's folder,
+  because the trash would take both. See
+  [Books that share a folder](#books-that-share-a-folder).
 - Covers, series and custom columns are never copied. The plan lists the ones
   an absorbed book has as `not copied`. Last-read positions aren't copied or
   listed.
@@ -160,6 +161,14 @@ bookmarks. Pass `--trash` with `--apply` to move removed book directories or
 format files to Calibre's recoverable `.caltrash`.
 A format file that another catalogue entry also names is left in place and
 marked `shared_file` in the report.
+
+### Books that share a folder
+
+In a damaged library, two books can point to the same folder. `merge` and
+`delete --trash` refuse those books and change nothing, and the dry run exits 1.
+To repair the library, run `delete` on the extra book without `--trash`. That
+removes its catalogue entry, highlights and bookmarks, and leaves the files in
+place.
 
 If Calibre is busy writing, see
 [Locking behavior](../README.md#locking-behavior). It applies to the `--against`
