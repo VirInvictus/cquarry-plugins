@@ -353,14 +353,15 @@ def _scan_books(context, args, books, progress) -> int:
                 )
                 continue
             stored = info.get("size_bytes")
-            if stored is not None and int(stored) != size:
-                defects.append(
-                    row_base
-                    | {
-                        "check": "SIZE-MISMATCH",
-                        "detail": f"catalogued {stored} bytes, disk holds {size}",
-                    }
+            if stored is not None and stored != size:
+                # A damaged row can hold text or a blob here (#241).
+                detail = (
+                    f"catalogued {stored} bytes, disk holds {size}"
+                    if isinstance(stored, (int, float))
+                    else f"catalogued size {stored!r} is not a number, "
+                    f"disk holds {size} bytes"
                 )
+                defects.append(row_base | {"check": "SIZE-MISMATCH", "detail": detail})
             try:
                 found = progress.get(path, lambda p, f=fmt: _check_content(p, f, args))
             except OSError:

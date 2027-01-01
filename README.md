@@ -34,18 +34,18 @@ supported engine and host versions.
 | [`compress_pdf`](compress_pdf/) | 0.5.0 | >=2.1.5 | >=5.13.2 | Inspect PDFs and export derived reading copies |
 | [`content_duplicates`](content_duplicates/) | 0.4.0 | >=2.19.2 | >=5.13.2 | Find near-duplicates and compare explicit book formats and omnibus segments |
 | [`conversion_overrides`](conversion_overrides/) | 0.4.0 | >=2.19.2 | >=5.13.2 | List books with manual conversion recipes |
-| [`count_pages`](count_pages/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Estimate or download page counts and report text metrics |
+| [`count_pages`](count_pages/) | 0.3.1 | >=2.19.2 | >=5.31.1 | Estimate or download page counts and report text metrics |
 | [`extract_isbn`](extract_isbn/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Scan book formats and adopt non-conflicting ISBNs |
 | [`find_duplicates`](find_duplicates/) | 0.12.1 | >=2.19.2 | >=5.13.2 | Group duplicates and plan guarded merge or removal actions |
 | [`import_list`](import_list/) | 0.2.1 | >=2.19.2 | >=5.26.0 | Match a book list against the library, and update or add books |
 | [`library_codes`](library_codes/) | 0.5.0 | >=2.19.2 | >=5.13.2 | Look up and store LCC or Dewey classifications |
 | [`manage_series`](manage_series/) | 0.3.0 | >=2.19.2 | >=5.13.2 | Plan ordered and fractional series indices |
 | [`modify_epub`](modify_epub/) | 0.7.0 | >=2.19.2 | >=5.13.2 | Preview, apply, or export EPUB transforms on scratch copies |
-| [`quality_check`](quality_check/) | 0.13.2 | >=2.19.2 | >=5.13.2 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
+| [`quality_check`](quality_check/) | 0.13.3 | >=2.19.2 | >=5.13.2 | Audit metadata, covers, EPUB, and MOBI, with guarded repairs |
 | [`resize_cover`](resize_cover/) | 0.2.0 | >=2.19.2 | >=5.13.2 | Resize covers in bulk and keep the originals |
 | [`spot_check`](spot_check/) | 0.4.0 | >=1.32.0 | >=5.13.2 | Build sampled review bundles and import verdicts |
 | [`tag_mapper`](tag_mapper/) | 0.2.0 | >=2.19.2 | >=5.13.2 | Rewrite tags, publishers, series, and authors from a rule file |
-| [`verify_formats`](verify_formats/) | 0.5.1 | >=3.4.0 | >=5.13.2 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |
+| [`verify_formats`](verify_formats/) | 0.5.2 | >=3.4.0 | >=5.13.2 | Scan formats, track a SHA-256 baseline, and reconcile replica copies |
 
 ## Install and use
 
@@ -63,7 +63,7 @@ backup rail. Use `cquarry plugin verify NAME` to re-verify and approve a
 specific plugin. Install and update check each plugin's declared minimum
 host and engine versions. Check the minimum in the table before updating.
 The host sets its own engine minimum too: CalibreQuarry 5.13.2 already requires
-cquarry 3.4.0, and 5.26.0 requires 3.12.0.
+cquarry 3.4.0, 5.26.0 requires 3.12.0, and 5.31.1 requires 3.18.0.
 
 For a single read-only curation tool, register the source and install it by name:
 

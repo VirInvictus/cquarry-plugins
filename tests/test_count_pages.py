@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import shutil
+import socket
 import unittest
 import zipfile
 from http.client import BadStatusLine, IncompleteRead
@@ -66,6 +67,27 @@ class TestCountPages(PluginTestCase):
         )
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(output)["metrics"]["pages"]["total"], 144)
+
+    def test_an_https_connection_failure_is_a_row_error(self):
+        # The other download tests replace the opener, which hid a crash in
+        # the host's https handler (#242). This one runs the real handler.
+        with db_connect(self.scratch) as db:
+            db.execute(
+                "INSERT INTO identifiers(book, type, val) VALUES (1, 'goodreads', '123')"
+            )
+        address = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))
+        refused = ConnectionRefusedError("refused by the fixture")
+        with (
+            mock.patch.object(socket, "getaddrinfo", return_value=[address]),
+            mock.patch.object(socket.socket, "connect", side_effect=refused) as connect,
+        ):
+            rc, output, err = self.run_verb(
+                ["download", "--ids", "1", "--native-pages", "--format", "json"],
+                capabilities=("read", "write", "network"),
+            )
+        connect.assert_called()
+        self.assertEqual(rc, 1, err)
+        self.assertIn("refused by the fixture", output)
 
     def test_download_keeps_counts_after_http_failure_and_missing_local_format(self):
         with db_connect(self.scratch) as db:

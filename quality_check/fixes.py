@@ -267,7 +267,7 @@ def _run_fix_normalize_notes(context, args, *, effective_write: bool) -> int:
     json_mode = args.quiet or args.format == "json"
     op = context.plan.plan_notes(nfc_normalize_docs=True)
     try:
-        rows = _preview_notes(context.db, op)
+        from cquarry.writenotes import NotesWriteError
     except ImportError:
         print(
             "ERROR: the notes write seam needs cquarry >= 2.15.0 (the"
@@ -275,7 +275,10 @@ def _run_fix_normalize_notes(context, args, *, effective_write: bool) -> int:
             file=sys.stderr,
         )
         return 2
-    except ValueError as exc:
+    try:
+        rows = _preview_notes(context.db, op)
+    except (NotesWriteError, ValueError) as exc:
+        # A linked sidecar or a planning I/O failure is a typed refusal (#239).
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     actions = [f"{row['target']}: {row['effect']}" for row in rows]

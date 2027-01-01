@@ -233,6 +233,24 @@ class ScanTests(PluginTestCase):
         self.assertEqual([(d["book_id"], d["format"]) for d in catalogue], [(1, "")])
         self.assertEqual([d for d in payload["defects"] if d["book_id"] == 2], [])
 
+    def test_a_stored_size_that_is_not_a_number_is_a_defect(self):
+        # Text there used to end the whole scan without a report (#241).
+        _install_format(self.scratch, 1, "PDF", _healthy_pdf_bytes())
+        _install_format(self.scratch, 2, "PDF", b"not a pdf at all")
+        with db_connect(self.scratch) as conn:
+            conn.execute("UPDATE data SET uncompressed_size = 'big' WHERE book = 1")
+        code, out, err = self.run_verb(
+            ["scan", "--format", "json"], capabilities=("read",)
+        )
+        self.assertEqual(code, 1, err)
+        payload = json.loads(out)
+        self.assertEqual(payload["files_scanned"], 2)
+        self.assertEqual(
+            [(d["book_id"], d["check"]) for d in payload["defects"]],
+            [(1, "SIZE-MISMATCH"), (2, "MAGIC")],
+        )
+        self.assertIn("'big' is not a number", payload["defects"][0]["detail"])
+
     def test_a_tiny_file_gets_a_real_magic_verdict(self):
         # A file smaller than the tail window still reports its magic, not
         # a seek error (#212).

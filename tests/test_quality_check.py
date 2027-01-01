@@ -1844,6 +1844,29 @@ class TestFixAndSearch(PluginTestCase):
             ).fetchone()[0]
         self.assertEqual(got, nfd_doc)
 
+    def test_fix_normalize_notes_reports_a_snapshot_refusal(self) -> None:
+        # The engine raises this for a linked sidecar or a failed read, and
+        # it is not a ValueError (#239).
+        from cquarry.writenotes import NotesSnapshotError
+
+        for apply in (False, True):
+            with (
+                self.subTest(apply=apply),
+                mock.patch(
+                    "cquarry.writenotes.NotesWriter.plan_notes",
+                    side_effect=NotesSnapshotError("Linked path is not allowed"),
+                ),
+                mock.patch(
+                    "cquarry_cli.plugins.gates.WriteGate.apply_notes"
+                ) as dispatch,
+            ):
+                result = self.run_verb(
+                    ["fix", "--key", "fix_normalize_notes", "--format", "json"],
+                    apply=apply,
+                )
+                self.assertEqual(result, (2, "", "ERROR: Linked path is not allowed\n"))
+                dispatch.assert_not_called()
+
     def test_fix_normalize_notes_without_a_sidecar_is_a_noop(self) -> None:
         code, out, err = self.run_verb(
             ["fix", "--key", "fix_normalize_notes", "--format", "json"]

@@ -1,5 +1,19 @@
 # Patchnotes
 
+## v0.42.3 (2027-01-01): Fix Count Pages downloads, and stop three failures from escaping
+
+- Count Pages 0.3.1 now needs CalibreQuarry 5.31.1 or newer. On 5.27.1 to
+  5.31.0, every https download crashed and stopped the command (#242). If you
+  have an older host, update CalibreQuarry before this plugin.
+- Verify Formats 0.5.2: when a damaged database holds text instead of a
+  format's size, `scan` reports that format as `SIZE-MISMATCH` and carries on.
+  It used to stop without a report (#241).
+- Quality Check 0.13.3: `fix --key fix_normalize_notes` prints a one-line error
+  and exits 2 when the notes folder is a link or can't be read. It used to end
+  in a traceback. Nothing is applied in that case (#239).
+
+CI's minimum-version job now runs CalibreQuarry 5.31.1 with cquarry 3.18.0.
+
 ## v0.42.2 (2026-12-30): Correct the docs against the code
 
 No verb changes what it does in this release. Plugins whose files changed ask
