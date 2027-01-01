@@ -1,5 +1,26 @@
 # Patchnotes
 
+## v0.45.1 (2027-01-01): Keep shared book files when deleting to the trash
+
+In a damaged library, two books can point to the same folder. Find Duplicates
+0.14.1 no longer takes the other book's files when you run `delete --trash` on
+one of them (#250).
+
+- `delete --trash` refuses the whole selection and changes nothing. The dry run
+  shows which books share a folder and exits 1.
+- `merge` already refused this. It now also catches folder paths that differ
+  only in letter case or slash direction, and two absorbed books that share a
+  folder. The refusal is included in the JSON report.
+- To repair such a library, run `delete` on the extra book without `--trash`.
+  Only its catalogue entry is removed, and the files stay.
+- JSON reports from `delete` add `problems`, and the verb's contract moves to
+  version 2.
+
+Find Duplicates now needs cquarry 3.21.1 or newer. It still works with
+CalibreQuarry 5.34.0, but that version doesn't update cquarry for you.
+CalibreQuarry 5.35.1 does. CI's minimum-version job runs cquarry 3.21.1 with
+CalibreQuarry 5.34.0.
+
 ## v0.45.0 (2027-01-01): Keep highlights and extra files when merging books
 
 Find Duplicates 0.14.0 no longer loses an absorbed book's highlights, bookmarks

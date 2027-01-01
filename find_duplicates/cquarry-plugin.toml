@@ -4,7 +4,7 @@
 
 schema = 1
 name = "find_duplicates"
-version = "0.14.0"
+version = "0.14.1"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write"]
@@ -12,7 +12,7 @@ entry = "plugin:register"
 description = "Find duplicate books across the matcher ladder (identical/similar/soundex/fuzzy), byte-identical formats, and identifiers, with group reports and gated merge actions (a 1:1 port of kiwidude68's Find Duplicates)."
 
 [requires]
-cquarry = ">=3.21.0"       # merge_books
+cquarry = ">=3.21.1"       # refuses to trash a shared folder
 calibrequarry = ">=5.34.0" # PlanGate.plan_merge_books
 
 [upstream]
@@ -260,11 +260,11 @@ type = "string"
 summary = "Remove the named rows (the Delete key behind the gates)."
 effects = ["library_read", "library_write", "file_write"]
 scope = "required"
-version = 1
+version = 2
 
 [verbs.delete.output]
 type = "object"
-required = ["applied", "dry_run", "exit_code", "targets"]
+required = ["applied", "dry_run", "exit_code", "problems", "targets"]
 
 [verbs.delete.input.properties.ids]
 type = "array"
