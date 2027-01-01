@@ -1,6 +1,6 @@
 schema = 1
 name = "library_codes"
-version = "0.5.0"
+version = "0.6.0"
 api_version = 4
 license = "GPL-3.0-only"
 capabilities = ["read", "write", "network"]
@@ -72,6 +72,11 @@ default = false
 type = "boolean"
 default = false
 flag = "--sru-fallback"
+
+[verbs.scan.input.properties.title-author]
+type = "boolean"
+default = false
+description = "Also look up books that have no ISBN, by title and first author"
 
 [verbs.scan.input.properties.delay]
 type = "number"

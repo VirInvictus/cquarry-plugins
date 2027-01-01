@@ -233,7 +233,9 @@ Uses the bounded network gate and plans identifier changes before apply.
 Explicit cache and misses paths are validated before the selection is
 processed, and default paths before they are used. Work fallback requires a
 full title match and compatible author evidence, and caches the result by full
-title and author. An interrupted lookup cancels identifier writes and retains
+title and author. Books without an ISBN are looked up only with
+`--title-author`, under the same match rule and always as work-level. Editions
+with different codes are held. An interrupted lookup cancels identifier writes and retains
 responses when caching is enabled. Existing classification codes are preserved
 unless the operator requests a refresh.
 

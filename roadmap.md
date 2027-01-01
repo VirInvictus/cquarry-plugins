@@ -1,6 +1,6 @@
 # cquarry-plugins Roadmap
 
-Updated as of v0.43.0. The plugin system is Phase 21 of the
+Updated as of v0.44.0. The plugin system is Phase 21 of the
 [CalibreQuarry roadmap](https://github.com/VirInvictus/CalibreQuarry/blob/main/roadmap.md).
 See [patchnotes](patchnotes.md) for release detail and issue references.
 
@@ -19,7 +19,6 @@ Each links to its issue. None is scheduled.
 - New plugins: [Reading List port](https://github.com/VirInvictus/cquarry-plugins/issues/124),
   [cover generator](https://github.com/VirInvictus/cquarry-plugins/issues/123), and
   [EpubMerge port](https://github.com/VirInvictus/cquarry-plugins/issues/122).
-- Library Codes: [title and author lookup for books without an ISBN](https://github.com/VirInvictus/cquarry-plugins/issues/237).
 - Evidence and review tools:
   [passage extraction](https://github.com/VirInvictus/cquarry-plugins/issues/133),
   [author authority](https://github.com/VirInvictus/cquarry-plugins/issues/134),
@@ -81,3 +80,4 @@ Each links to its issue. None is scheduled.
 | v0.42.2 | 2026-12-30 | Correct the docs against the code, and regroup three plugin READMEs around usage. |
 | v0.42.3 | 2027-01-01 | Require a host with working https downloads for Count Pages, and report bad stored sizes and notes refusals instead of stopping. |
 | v0.43.0 | 2027-01-01 | Add scored name pairs to the Find Duplicates variations report. |
+| v0.44.0 | 2027-01-01 | Look up Library Codes by title and author for books without an ISBN. |
