@@ -1,8 +1,6 @@
 # cquarry-plugins
 
-GPL-3 plugins for the [CalibreQuarry](https://github.com/VirInvictus/CalibreQuarry)
-plugin system. They check, clean, and curate a Calibre library from the command
-line, and preview every change before writing it.
+cquarry-plugins is a collection of 19 specialized GPL-3 plugins for [CalibreQuarry](https://github.com/VirInvictus/CalibreQuarry), covering library curation, bibliographic metadata, ebook quality assurance and digital preservation. Identify duplicate editions and overlapping text, extract and verify ISBNs, estimate page counts, assign library classifications, organize series and tags, transform EPUBs, export compressed PDF reading copies and reconcile files against checksum baselines. Write-capable library operations use the host's preview, approval and backup mechanisms.
 
 Eight are 1:1 ports of the same-named plugins from
 [kiwidude68/calibre_plugins](https://github.com/kiwidude68/calibre_plugins)
